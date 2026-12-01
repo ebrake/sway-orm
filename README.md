@@ -78,4 +78,4 @@ See the [changelog](https://github.com/ebrake/sway-orm/blob/main/docs/changelog.
 
 ## License
 
-Sway ORM is available under the [MIT license](https://github.com/ebrake/sway-orm/blob/main/LICENSE). The bundled SQLx PostgreSQL driver carries its MIT and Apache-2.0 licenses.
+Sway ORM is available under the [MIT license](https://github.com/ebrake/sway-orm/blob/main/LICENSE.md). The bundled SQLx PostgreSQL driver carries its MIT and Apache-2.0 licenses.

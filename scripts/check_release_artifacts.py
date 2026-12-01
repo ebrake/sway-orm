@@ -16,9 +16,11 @@ CONFIG = ROOT / "pyproject.toml"
 
 
 def expected_licenses() -> dict[str, bytes]:
-    licenses = {"project MIT": (ROOT / "LICENSE").read_bytes()}
+    licenses = {"project MIT": (ROOT / "LICENSE.md").read_bytes()}
     if b"Copyright (c) 2025 Nikita Ryzhenkov" not in licenses["project MIT"]:
         raise ValueError("Original copyright notice is missing")
+    if b"Copyright (c) 2026 E Brake" not in licenses["project MIT"]:
+        raise ValueError("Sway ORM copyright notice is missing")
     for name in ("LICENSE-MIT", "LICENSE-APACHE"):
         licenses[f"SQLx {name}"] = (ROOT / "vendor/sqlx-postgres" / name).read_bytes()
     return licenses
