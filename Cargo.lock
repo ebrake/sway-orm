@@ -1034,95 +1034,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "sway-codec"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "rmp-serde",
- "rmpv",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "sway-core-py"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "chrono",
- "futures",
- "mimalloc",
- "once_cell",
- "sway-codec",
- "sway-driver",
- "sway-migrate",
- "sway-sql",
- "pyo3",
- "pyo3-async-runtimes",
- "rmpv",
- "sea-query",
- "serde_json",
- "sqlx",
- "tikv-jemallocator",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "sway-driver"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "arrayvec",
- "async-trait",
- "bigdecimal",
- "chrono",
- "futures",
- "once_cell",
- "sway-codec",
- "sway-sql",
- "rmp",
- "rmp-serde",
- "rmpv",
- "rust_decimal",
- "sea-query",
- "serde_json",
- "sqlx",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "sway-migrate"
-version = "1.0.0"
-dependencies = [
- "sway-codec",
- "serde_json",
-]
-
-[[package]]
-name = "sway-sql"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "chrono",
- "insta",
- "sway-codec",
- "sway-migrate",
- "rmpv",
- "rust_decimal",
- "sea-query",
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
-]
-
-[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1921,6 +1832,95 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "sway-codec"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "rmp-serde",
+ "rmpv",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "sway-core-py"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures",
+ "mimalloc",
+ "once_cell",
+ "pyo3",
+ "pyo3-async-runtimes",
+ "rmpv",
+ "sea-query",
+ "serde_json",
+ "sqlx",
+ "sway-codec",
+ "sway-driver",
+ "sway-migrate",
+ "sway-sql",
+ "tikv-jemallocator",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "sway-driver"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "arrayvec",
+ "async-trait",
+ "bigdecimal",
+ "chrono",
+ "futures",
+ "once_cell",
+ "rmp",
+ "rmp-serde",
+ "rmpv",
+ "rust_decimal",
+ "sea-query",
+ "serde_json",
+ "sqlx",
+ "sway-codec",
+ "sway-sql",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "sway-migrate"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
+ "sway-codec",
+]
+
+[[package]]
+name = "sway-sql"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "insta",
+ "rmpv",
+ "rust_decimal",
+ "sea-query",
+ "serde",
+ "serde_json",
+ "sway-codec",
+ "sway-migrate",
+ "thiserror",
+ "uuid",
+]
 
 [[package]]
 name = "syn"
