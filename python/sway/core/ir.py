@@ -59,7 +59,7 @@ Example IR (SELECT):
 
 Rust Processing:
     IR bytes → sway-codec::QueryIR → sway-sql::build_sql() → SQL string
-    SQL → sway-driver::execute_query() → rows → MessagePack bytes → Python
+    SQL and typed bindings → Psycopg → Python rows
 """
 
 from __future__ import annotations

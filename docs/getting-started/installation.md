@@ -8,8 +8,10 @@
 
 ## Install from PyPI
 
+Install into a Python 3.15 virtual environment.
+
 ```bash
-pip install 'sway-orm[binary]'
+uv pip install 'sway-orm[binary]'
 ```
 
 `sway-orm` installs the Python ORM and its Rust extension together.
@@ -35,7 +37,7 @@ cd sway-orm
 ### 2. Create Virtual Environment
 
 ```bash
-python -m venv .venv
+uv venv --python 3.15
 source .venv/bin/activate  # Linux/macOS
 # or
 .venv\Scripts\activate     # Windows
@@ -45,7 +47,7 @@ source .venv/bin/activate  # Linux/macOS
 
 ```bash
 # Run from the repository root. rust-toolchain.toml pins the Rust toolchain.
-pip install maturin
+uv pip install maturin
 maturin develop --release
 ```
 
@@ -61,7 +63,7 @@ print(sway.__version__)
 
 Sway uses Psycopg 3 as its PostgreSQL driver. The `binary` extra installs
 Psycopg's compiled implementation and bundled libpq. On free-threaded Python,
-install system libpq and use `pip install sway-orm`.
+install system libpq and use `uv pip install sway-orm`.
 
 On Windows, run async database code on a selector event loop. For a script,
 use `asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)`.

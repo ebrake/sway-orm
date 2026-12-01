@@ -93,7 +93,7 @@ pub const IR_PROTO_VERSION: u32 = 1;
 /// Canonical column-type contract between Python and the Rust core.
 ///
 /// This is the single semantic taxonomy used for value binding (sway-sql),
-/// row decoding (sway-driver) and canonical DDL rendering (sway-migrate).
+/// row decoding (the Python backend) and canonical DDL rendering (sway-migrate).
 /// Python computes it once per column from the field annotation and `db_type`
 /// (see `core/column_types.py`) and sends it as a tagged dict, e.g.
 /// `{"kind": "decimal", "precision": 10, "scale": 2}`.

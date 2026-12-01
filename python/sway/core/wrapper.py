@@ -51,100 +51,51 @@ Functions Exported:
 from __future__ import annotations
 
 import importlib
-import inspect
 import sys
 from collections.abc import Callable
 from typing import Any
 
 # Expected ABI version - must match __abi_version__ in Rust module
-EXPECTED_ABI_VERSION = 5
+EXPECTED_ABI_VERSION = 6
 
 _REINSTALL_CORE = "Reinstall sway-orm, or run make build-core-dev in a source checkout."
 
-# Function registry: (rust_name, export_name, is_async, is_noop_fallback)
-# - rust_name: name in the sway._sway_core module
-# - export_name: name to export (usually same, but explain -> explain_query)
-# - is_async: True for async functions
-# - is_noop_fallback: True if stub should be no-op instead of raising
-_FUNCTION_REGISTRY: list[tuple[str, str, bool, bool]] = [
-    # Pool management
-    ("init_pool", "init_pool", True, False),
-    ("init_pool_overwrite", "init_pool_overwrite", True, False),
-    ("close_pool", "close_pool", True, False),
-    ("close_all_pools", "close_all_pools", True, False),
-    # Notifications
-    ("listen", "listen", True, False),
-    # Query execution
-    ("execute", "execute", True, False),
-    ("execute_in_transaction", "execute_in_transaction", True, False),
-    ("execute_rows", "execute_rows", True, False),
-    ("execute_rows_in_transaction", "execute_rows_in_transaction", True, False),
-    ("_prefetch_distinct", "_prefetch_distinct", False, False),
-    ("_prefetch_reverse", "_prefetch_reverse", False, False),
-    ("_prefetch_many", "_prefetch_many", False, False),
-    # Write-value serialization
-    ("serialize_column_values", "serialize_column_values", False, False),
-    # Transactions
-    ("begin_transaction", "begin_transaction", True, False),
-    ("commit_transaction", "commit_transaction", True, False),
-    ("rollback_transaction", "rollback_transaction", True, False),
-    ("create_savepoint", "create_savepoint", True, False),
-    ("rollback_to_savepoint", "rollback_to_savepoint", True, False),
-    ("release_savepoint", "release_savepoint", True, False),
-    # Pool introspection
-    ("pool_backend", "pool_backend", True, False),
-    # Debug/introspection
-    ("render_sql", "render_sql", True, False),
-    ("render_sql_debug", "render_sql_debug", False, False),
-    ("prepare_postgres", "prepare_postgres", False, False),
-    ("explain", "explain_query", True, False),  # Renamed for API consistency
-    # Migrations
-    ("ModelKeys", "ModelKeys", False, False),
-    ("SchemaReplay", "SchemaReplay", False, False),
-    ("migration_compute_diff", "migration_compute_diff", False, False),
-    ("migration_to_sql", "migration_to_sql", False, False),
-    ("migration_validate_schema", "migration_validate_schema", False, False),
-    (
-        "migration_validate_extension_name",
-        "migration_validate_extension_name",
-        False,
-        True,
-    ),
-    ("migration_infer_name", "migration_infer_name", False, False),
-    # Validation (no-op - not implemented in Rust, kept for compatibility)
-    ("register_validator", "register_validator", False, True),
-]
+_FUNCTIONS = (
+    "_prefetch_distinct",
+    "_prefetch_reverse",
+    "_prefetch_many",
+    "serialize_column_values",
+    "render_sql_debug",
+    "prepare_postgres",
+    "ModelKeys",
+    "SchemaReplay",
+    "migration_compute_diff",
+    "migration_to_sql",
+    "migration_validate_schema",
+    "migration_validate_extension_name",
+    "migration_infer_name",
+    "register_validator",
+)
+_NOOP_FUNCTIONS = {"migration_validate_extension_name", "register_validator"}
 
 
-def _make_stub(name: str, is_async: bool, is_noop: bool) -> Callable[..., Any]:
-    """Create a stub function that either raises RuntimeError or is a no-op."""
-    if is_noop:
+def _make_stub(name: str) -> Callable[..., Any]:
+    """Create a fallback for a function unavailable in the Rust extension."""
+    if name in _NOOP_FUNCTIONS:
 
         def noop_stub(*args: Any, **kwargs: Any) -> None:
             pass
 
         noop_stub.__name__ = name
-        noop_stub.__doc__ = f"No-op stub for {name} (Rust module not available)"
         return noop_stub
 
-    error_msg = f"Rust core module not available or missing '{name}'. {_REINSTALL_CORE}"
+    def missing_stub(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(
+            f"Rust core module not available or missing '{name}'. {_REINSTALL_CORE}"
+        )
 
-    if is_async:
-
-        async def async_stub(*args: Any, **kwargs: Any) -> Any:
-            raise RuntimeError(error_msg)
-
-        async_stub.__name__ = name
-        async_stub.__doc__ = f"Stub for {name} - raises RuntimeError"
-        return async_stub
-    else:
-
-        def sync_stub(*args: Any, **kwargs: Any) -> Any:
-            raise RuntimeError(error_msg)
-
-        sync_stub.__name__ = name
-        sync_stub.__doc__ = f"Stub for {name} - raises RuntimeError"
-        return sync_stub
+    missing_stub.__name__ = name
+    return missing_stub
 
 
 def _load_functions() -> dict[str, Callable[..., Any]]:
@@ -168,13 +119,9 @@ def _load_functions() -> dict[str, Callable[..., Any]]:
         if hasattr(core, "serialize_filter_list"):
             exports["serialize_filter_list"] = core.serialize_filter_list
 
-        # Load each function from registry
-        for rust_name, export_name, is_async, is_noop in _FUNCTION_REGISTRY:
-            if hasattr(core, rust_name):
-                exports[export_name] = getattr(core, rust_name)
-            else:
-                # Function missing in Rust module (older version?)
-                exports[export_name] = _make_stub(export_name, is_async, is_noop)
+        for name in _FUNCTIONS:
+            function = getattr(core, name, None)
+            exports[name] = function if function is not None else _make_stub(name)
 
     except ImportError as e:
         print(
@@ -184,8 +131,8 @@ def _load_functions() -> dict[str, Callable[..., Any]]:
         print("Sway ORM will not be fully functional.", file=sys.stderr)
 
         # Create all stubs
-        for _, export_name, is_async, is_noop in _FUNCTION_REGISTRY:
-            exports[export_name] = _make_stub(export_name, is_async, is_noop)
+        for name in _FUNCTIONS:
+            exports[name] = _make_stub(name)
 
     return exports
 
@@ -211,47 +158,7 @@ serialize_filter_list = _exports.get("serialize_filter_list")
 serialize_column_values = _exports["serialize_column_values"]
 
 
-_EXPLAIN_IO_UNSUPPORTED = (
-    f"The installed Rust core does not support explain(io=True). {_REINSTALL_CORE}"
-)
-
-
-def _accepts_keyword(function: Callable[..., Any], name: str) -> bool:
-    """Whether ``function`` accepts keyword ``name``; False when unknowable."""
-    try:
-        parameters = inspect.signature(function).parameters.values()
-    except TypeError, ValueError:
-        return False
-    return any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD
-        or (
-            parameter.name == name
-            and parameter.kind is not inspect.Parameter.POSITIONAL_ONLY
-        )
-        for parameter in parameters
-    )
-
-
-async def explain_query(
-    pool_name: str,
-    ir_bytes: bytes,
-    analyze: bool = False,
-    format: str = "text",
-    io: bool = False,
-) -> Any:
-    native = _exports["explain_query"]
-    if not io:
-        return await native(pool_name, ir_bytes, analyze=analyze, format=format)
-    # Older native cores predate the ``io`` keyword; fail before PostgreSQL.
-    if not _accepts_keyword(native, "io"):
-        raise RuntimeError(_EXPLAIN_IO_UNSUPPORTED)
-    return await native(pool_name, ir_bytes, analyze=analyze, format=format, io=True)
-
-
-# ── Core exception classes ────────────────────────────────────────────────
-# Raised by the Rust core; constraint classification happens in the driver
-# (sqlx ErrorKind), never by matching error message text. Stubs keep
-# isinstance() checks working when the extension is unavailable.
+# The Python backend uses these exception types to report PostgreSQL errors.
 try:
     from sway._sway_core import (  # type: ignore[import-untyped, import-not-found, unused-ignore]
         CheckViolationError,
@@ -312,7 +219,7 @@ rollback_to_savepoint = _psycopg.rollback_to_savepoint
 release_savepoint = _psycopg.release_savepoint
 pool_backend = _psycopg.pool_backend
 render_sql = _psycopg.render_sql
-_exports["explain_query"] = _psycopg.explain
+explain_query = _psycopg.explain
 
 
 __all__ = [

@@ -31,8 +31,10 @@ Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr
 
 ## Installation
 
+Install into a Python 3.15 virtual environment.
+
 ```bash
-pip install 'sway-orm[binary]'
+uv pip install 'sway-orm[binary]'
 ```
 
 `sway-orm` includes the Python ORM and its Rust extension, `sway._sway_core`, and installs Psycopg and its async pool. The `binary` extra installs Psycopg's compiled implementation with bundled libpq on supported platforms. For free-threaded Python, install `sway-orm` with system libpq. The ORM import and CLI are both `sway`.
@@ -87,4 +89,4 @@ See the [1.1 upgrade notes](https://github.com/ebrake/sway-orm/blob/main/docs/ch
 
 ## License
 
-Sway ORM is available under the MIT license. The vendored SQLx crate retains its MIT and Apache-2.0 licenses. [License](https://github.com/ebrake/sway-orm/blob/main/LICENSE.md)
+Sway ORM is available under the MIT license. [License](https://github.com/ebrake/sway-orm/blob/main/LICENSE.md)

@@ -344,9 +344,7 @@ class TestCreate:
 
     @pytest.mark.asyncio
     async def test_duplicate_unique_raises_typed_integrity_error(self, db):
-        """Constraint violations are classified by the driver (sqlx ErrorKind),
-        so all dialects raise UniqueViolationError — a subclass of
-        IntegrityError — without any error-message matching."""
+        """A PostgreSQL uniqueness violation maps to the public IntegrityError subtype."""
         await Author.create(name="Dup", email="dup@test.com", using=db.name)
         with pytest.raises(UniqueViolationError) as exc_info:
             await Author.create(

@@ -21,8 +21,6 @@ def expected_licenses() -> dict[str, bytes]:
         raise ValueError("Original copyright notice is missing")
     if b"Copyright (c) 2026 E Brake" not in licenses["project MIT"]:
         raise ValueError("Sway ORM copyright notice is missing")
-    for name in ("LICENSE-MIT", "LICENSE-APACHE"):
-        licenses[f"SQLx {name}"] = (ROOT / "vendor/sqlx-postgres" / name).read_bytes()
     return licenses
 
 
@@ -36,9 +34,10 @@ def dependency_name(requirement: str) -> str:
 def validate_artifact(path: Path, package: str, version: str) -> None:
     if path.suffix == ".whl":
         with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
             files = {
                 name: archive.read(name)
-                for name in archive.namelist()
+                for name in names
                 if "license" in name.lower() or name.endswith(".dist-info/METADATA")
             }
         metadata = [
@@ -48,6 +47,7 @@ def validate_artifact(path: Path, package: str, version: str) -> None:
         ]
     elif path.name.endswith(".tar.gz"):
         with tarfile.open(path) as archive:
+            names = archive.getnames()
             files = {}
             for member in archive.getmembers():
                 if member.isfile() and (
@@ -62,6 +62,10 @@ def validate_artifact(path: Path, package: str, version: str) -> None:
         ]
     else:
         raise ValueError(f"Unsupported release artifact: {path.name}")
+
+    for name in names:
+        if {"sqlx-postgres", "sway-driver"}.intersection(name.split("/")):
+            raise ValueError(f"{path.name}: retired SQLx driver content: {name}")
 
     if not metadata:
         raise ValueError(f"{path.name}: package metadata is missing")

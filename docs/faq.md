@@ -37,8 +37,10 @@ Sway is suitable for production use with these considerations:
 
 ### How do I install Sway?
 
+Install into a Python 3.15 virtual environment.
+
 ```bash
-pip install 'sway-orm[binary]'
+uv pip install 'sway-orm[binary]'
 ```
 
 ### What are the system requirements?
@@ -58,7 +60,7 @@ cd sway-orm
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Build and install from the repository root in an activated virtual environment
-pip install maturin
+uv pip install maturin
 maturin develop --release
 ```
 

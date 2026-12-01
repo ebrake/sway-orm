@@ -4,7 +4,7 @@
 
 ### PostgreSQL driver
 
-- Sway executes PostgreSQL queries with Psycopg 3.3.9 or later and its native asynchronous connection pool. Psycopg also handles transactions, savepoints, and dedicated notification connections.
+- Sway executes PostgreSQL queries with Psycopg 3.3.9 or later and its native asynchronous connection pool. Psycopg also handles transactions, savepoints, and dedicated notification connections. The bundled SQLx driver was removed.
 - Install `sway-orm[binary]` for Psycopg with bundled libpq. Free-threaded Python uses `sway-orm` with system libpq. [Installation](getting-started/installation.md)
 - Rust compiles queries and plans migrations. The PyO3 extension supplies SQL, parameter types, and result metadata to the Python execution layer. [Internals](advanced/internals.md)
 

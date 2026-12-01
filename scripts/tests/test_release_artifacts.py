@@ -23,6 +23,7 @@ class ReleaseArtifactTests(unittest.TestCase):
         *,
         source=False,
         omit=None,
+        unexpected_path=None,
         version="0.1.0",
         author=True,
         windows_newlines=False,
@@ -49,6 +50,8 @@ class ReleaseArtifactTests(unittest.TestCase):
                 if windows_newlines:
                     contents = contents.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
                 files[f"package/licenses/{label}"] = contents
+        if unexpected_path:
+            files[unexpected_path] = b"Retired driver content"
         if source:
             with tarfile.open(path, "w:gz") as archive:
                 for name, contents in files.items():
@@ -99,9 +102,7 @@ class ReleaseArtifactTests(unittest.TestCase):
 
     def test_absolute_description_links_are_allowed(self):
         checker.validate_artifact(
-            self.artifact(
-                description="[Sway ORM](https://github.com/ebrake/sway-orm)"
-            ),
+            self.artifact(description="[Sway ORM](https://github.com/ebrake/sway-orm)"),
             checker.PACKAGE,
             "0.1.0",
         )
@@ -115,11 +116,20 @@ class ReleaseArtifactTests(unittest.TestCase):
                     "0.1.0",
                 )
 
-    def test_each_vendored_notice_is_required(self):
-        for label in ("SQLx LICENSE-MIT", "SQLx LICENSE-APACHE"):
-            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "SQLx"):
+    def test_retired_driver_content_fails(self):
+        for source, path in (
+            (True, "package/vendor/sqlx-postgres/src/lib.rs"),
+            (True, "package/crates/sway-driver/Cargo.toml"),
+            (False, "package.dist-info/licenses/vendor/sqlx-postgres/LICENSE-APACHE"),
+        ):
+            with (
+                self.subTest(path=path),
+                self.assertRaisesRegex(ValueError, "retired SQLx"),
+            ):
                 checker.validate_artifact(
-                    self.artifact(omit=label), checker.PACKAGE, "0.1.0"
+                    self.artifact(source=source, unexpected_path=path),
+                    checker.PACKAGE,
+                    "0.1.0",
                 )
 
     def test_wrong_version_fails(self):
@@ -153,9 +163,7 @@ class ReleaseArtifactTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "undeclared dependency"),
             ):
                 checker.validate_artifact(
-                    self.artifact(
-                        source=source, requires_dist="unlisted-package>=1.0"
-                    ),
+                    self.artifact(source=source, requires_dist="unlisted-package>=1.0"),
                     checker.PACKAGE,
                     "0.1.0",
                 )

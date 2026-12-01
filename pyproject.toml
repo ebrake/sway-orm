@@ -8,7 +8,7 @@ version = "1.1.0"
 description = "Type-safe asynchronous ORM for PostgreSQL with a Rust core"
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE.md", "vendor/sqlx-postgres/LICENSE-MIT", "vendor/sqlx-postgres/LICENSE-APACHE"]
+license-files = ["LICENSE.md"]
 requires-python = ">=3.15"
 authors = [
     {name = "E Brake", email = "ebrake123@icloud.com"},
@@ -68,8 +68,6 @@ python-source = "python"
 module-name = "sway._sway_core"
 features = ["pyo3/extension-module"]
 
-# Keep the patched driver and its licenses in source releases.
-include = [{ path = "vendor/sqlx-postgres/**/*", format = "sdist" }]
 exclude = [{ path = "python/sway/tests/**", format = "wheel" }]
 
 # Ruff configuration (replaces black, isort, flake8)

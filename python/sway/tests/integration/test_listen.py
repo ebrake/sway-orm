@@ -45,7 +45,7 @@ def proxy_url(postgres_url: str, port: int, *, plaintext: bool = False) -> str:
     url = urlsplit(postgres_url)
     userinfo, at_sign, _ = url.netloc.rpartition("@")
     parameters = parse_qsl(url.query, keep_blank_values=True)
-    # SQLx dials hostaddr but uses the hostname for TLS verification.
+    # libpq connects to hostaddr and uses the hostname for TLS verification.
     host = dict(parameters).get("host", url.hostname or "")
     if not host or unquote(host).startswith("/"):
         host = "127.0.0.1"
@@ -192,7 +192,7 @@ async def run_postgres_proxy(
                         if kind == b"C" and body == b"LISTEN\0":
                             listen_completed = True
                         elif listen_ready:
-                            # SQLx drains through ReadyForQuery when executing LISTEN.
+                            # A LISTEN command completes after ReadyForQuery.
                             if notification is not None:
                                 writer.write(notification)
                                 notification = None

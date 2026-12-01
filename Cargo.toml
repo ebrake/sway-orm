@@ -3,7 +3,6 @@ resolver = "2"
 members = [
     "crates/sway-codec",
     "crates/sway-sql",
-    "crates/sway-driver",
     "crates/sway-migrate",
     "crates/sway-core-py",
 ]
@@ -20,10 +19,8 @@ description = "Type-safe asynchronous ORM for PostgreSQL with a Rust core"
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["full"] }
 anyhow = "1.0.104"
 thiserror = "2.0.21"
-tracing = "0.1.44"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
@@ -43,9 +40,6 @@ match_same_arms = "allow"
 too_many_lines = "allow"
 implicit_hasher = "allow"
 struct_excessive_bools = "allow"
-
-[patch.crates-io]
-sqlx-postgres = { path = "vendor/sqlx-postgres" }
 
 # Avoid malformed Mach-O extension modules with the pinned Rust/macOS linker.
 # Keep debug information stripping out of Cargo's native library build path.

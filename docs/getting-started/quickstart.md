@@ -4,8 +4,10 @@ This guide will get you up and running with Sway from scratch.
 
 ## 1. Install Sway
 
+Install into a Python 3.15 virtual environment.
+
 ```bash
-pip install 'sway-orm[binary]'
+uv pip install 'sway-orm[binary]'
 ```
 
 ## 2. Project Structure

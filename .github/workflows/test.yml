@@ -27,7 +27,6 @@ jobs:
           filters: |
             rust:
               - 'crates/**'
-              - 'vendor/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'pyproject.toml'
@@ -70,46 +69,6 @@ jobs:
     needs: [changes, lint]
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: sway
-          POSTGRES_PASSWORD: sway
-          POSTGRES_DB: sway
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U sway"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      postgres-old:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: sway
-          POSTGRES_PASSWORD: sway
-          POSTGRES_DB: sway
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -U sway"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      postgres-19:
-        image: postgres:19-alpine
-        env:
-          POSTGRES_USER: sway
-          POSTGRES_PASSWORD: sway
-          POSTGRES_DB: sway
-        ports:
-          - 5434:5432
-        options: >-
-          --health-cmd "pg_isready -U sway"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v6.0.2
 
@@ -126,18 +85,6 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --no-default-features
-
-      - name: PostgreSQL 18 driver regressions
-        env:
-          SWAY_TEST_POSTGRES_URL: postgresql://sway:sway@localhost:5432/sway
-          SWAY_TEST_OLD_POSTGRES_URL: postgresql://sway:sway@localhost:5433/sway
-        run: cargo test -p sway-driver --lib --tests -- --ignored
-
-      - name: PostgreSQL 19 driver regressions
-        env:
-          SWAY_TEST_POSTGRES_URL: postgresql://sway:sway@localhost:5434/sway
-          SWAY_TEST_OLD_POSTGRES_URL: postgresql://sway:sway@localhost:5433/sway
-        run: cargo test -p sway-driver --lib --tests -- --ignored
 
   # Run Python tests
   test-python:

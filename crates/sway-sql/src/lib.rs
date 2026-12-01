@@ -3,7 +3,7 @@
 //! This is the single crate that renders SQL text. It converts QueryIR
 //! structures (sway-codec) into PostgreSQL DML with bound parameters,
 //! and MigrationOp lists into DDL statements. Consumers (sway-migrate,
-//! sway-driver, sway-core-py) never touch sea-query's builders themselves.
+//! sway-core-py) never touch sea-query's builders themselves.
 //!
 //! # Main Entry Points
 //!

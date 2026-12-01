@@ -92,11 +92,7 @@ _CORE_ERROR_MAP: tuple[tuple[type[BaseException], type[IntegrityError]], ...] = 
 
 
 def _translate_core_error(exc: BaseException) -> ManagerError | None:
-    """Map a Rust-core exception onto the sway hierarchy, if it is one.
-
-    Classification is done by the driver (sqlx ErrorKind) — no message-text
-    matching happens anywhere on the Python side.
-    """
+    """Map backend exception types onto the public Sway hierarchy."""
     for core_cls, sway_cls in _CORE_ERROR_MAP:
         if isinstance(exc, core_cls):
             return sway_cls(str(exc))
