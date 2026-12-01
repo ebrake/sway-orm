@@ -7,46 +7,14 @@ Sway ORM is a type-safe asynchronous ORM for PostgreSQL with Pydantic models, a 
   <img src="https://github.com/ebrake/sway-orm/actions/workflows/test.yml/badge.svg" alt="Tests">
   <img src="https://img.shields.io/pypi/v/sway-orm" alt="PyPI version">
   <img src="https://img.shields.io/pypi/pyversions/sway-orm" alt="Python versions">
-  <img src="https://static.pepy.tech/badge/sway-orm" alt="PyPI Downloads">
 </p>
 
 ## Quick Links
 
-<div class="grid cards" markdown>
-
--   :material-download:{ .lg .middle } **Installation**
-
-    ---
-
-    Install Sway and set up your environment
-
-    [:octicons-arrow-right-24: Getting started](getting-started/installation.md)
-
--   :material-rocket-launch:{ .lg .middle } **Quick Start**
-
-    ---
-
-    Build your first app in 5 minutes
-
-    [:octicons-arrow-right-24: Quick start](getting-started/quickstart.md)
-
--   :material-book-open-variant:{ .lg .middle } **Guide**
-
-    ---
-
-    Learn Sway step by step
-
-    [:octicons-arrow-right-24: User guide](guide/models.md)
-
--   :material-api:{ .lg .middle } **API Reference**
-
-    ---
-
-    Complete API documentation
-
-    [:octicons-arrow-right-24: Cheatsheet](cheatsheet.md)
-
-</div>
+- **[Installation](getting-started/installation.md)** — Install Sway and set up your environment
+- **[Quick Start](getting-started/quickstart.md)** — Build your first app in 5 minutes
+- **[User Guide](guide/models.md)** — Learn Sway step by step
+- **[Cheatsheet](cheatsheet.md)** — Common queries and patterns at a glance
 
 ## Features
 
