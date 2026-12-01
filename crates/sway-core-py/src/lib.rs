@@ -126,6 +126,7 @@ fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(execute::execute_in_transaction, m)?)?;
     m.add_function(wrap_pyfunction!(execute::render_sql, m)?)?;
     m.add_function(wrap_pyfunction!(execute::render_sql_debug, m)?)?;
+    m.add_function(wrap_pyfunction!(execute::prepare_postgres, m)?)?;
     m.add_function(wrap_pyfunction!(execute::explain, m)?)?;
 
     // Migration functions

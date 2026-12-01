@@ -1835,7 +1835,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sway-codec"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "rmp-serde",
@@ -1847,7 +1847,7 @@ dependencies = [
 
 [[package]]
 name = "sway-core-py"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1871,7 +1871,7 @@ dependencies = [
 
 [[package]]
 name = "sway-driver"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "arrayvec",
@@ -1898,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "sway-migrate"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde_json",
  "sway-codec",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "sway-sql"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "chrono",

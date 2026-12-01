@@ -1,6 +1,6 @@
 # Sway ORM
 
-Sway ORM is a type-safe asynchronous ORM for PostgreSQL, with Pydantic models and a Rust core. It requires **PostgreSQL 18+** and **Python 3.15+**.
+Sway ORM is a type-safe asynchronous ORM for PostgreSQL with Pydantic models, a Rust SQL compiler, and Psycopg as its native database driver. It requires **PostgreSQL 18+** and **Python 3.15+**.
 
 <p align="center">
   <img src="https://img.shields.io/github/license/ebrake/sway-orm" alt="License">
@@ -53,7 +53,8 @@ Sway ORM is a type-safe asynchronous ORM for PostgreSQL, with Pydantic models an
 - **Model queries** — Start directly with `Model.filter()`
 - **Pydantic v2 models** — Full validation, type hints, serialization
 - **Async-first** — Built for modern async Python with `asyncio`
-- **Rust performance** — SQL generation and execution in native Rust
+- **Rust compiler** — Query compilation, schema diffing, and migration DDL
+- **Psycopg driver** — Async PostgreSQL execution and native connection pools
 - **PostgreSQL 18+** — Native arrays, JSONB, enums, row locks, and `RETURNING`
 - **[Scalar expressions](guide/expressions.md)** — `Coalesce`, `Greatest`, `Concat`, `Value`, `RawSQL`, and `F` arithmetic in annotations and updates
 - **[Typed containment](guide/filtering.md#array-lookups)** — `contains`, `contained_by`, and `overlap` for arrays and JSON arrays
@@ -63,13 +64,13 @@ Sway ORM is a type-safe asynchronous ORM for PostgreSQL, with Pydantic models an
 - **[Migrations](guide/migrations.md#schema-replay)** — Rust schema replay, advisory locking, and Django-style migration commands
 - **[Generated stubs](guide/models.md#generated-type-stubs)** — Typed query methods with mypy, pyright, and ty coverage
 - **[Transaction depth](guide/transactions.md#inspecting-transaction-depth)** — Inspect the current task's nested `atomic()` blocks
-- **[PgBouncer support](guide/connections.md#postgresql-settings)** — Cache-disabled unnamed statements and deferred custom-type resolution
+- **[PgBouncer support](guide/connections.md#postgresql-settings)** — Unnamed statements with the statement cache disabled
 
 ## How Sway works
 
 ### Performance
 
-Sway's Rust core handles SQL generation and query execution, releasing Python's GIL during database I/O. This enables true parallelism for database operations.
+Sway compiles queries in Rust and executes them through Psycopg's asynchronous PostgreSQL driver. Psycopg decodes database rows into Python values, which Sway uses for projections and Pydantic model validation.
 
 ### Type Safety
 
@@ -85,7 +86,7 @@ await User.filter(age__gte=18).exclude(status="banned").order_by("-created_at").
 
 ### Async Native
 
-No sync wrappers or thread pools. Sway is async from the ground up:
+Sway uses the Psycopg async driver for database I/O.
 
 ```python
 from sway.db import transaction

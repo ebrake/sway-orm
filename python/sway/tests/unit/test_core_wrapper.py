@@ -63,10 +63,12 @@ async def test_stale_core_uses_raising_stubs(monkeypatch, capsys):
 def test_native_rows_exports():
     core = pytest.importorskip("sway._sway_core")
 
+    from sway.core import _psycopg
+
     assert core.__abi_version__ == 5
-    assert wrapper.execute_rows is core.execute_rows
-    assert wrapper.execute_rows_in_transaction is core.execute_rows_in_transaction
-    assert core.ResultRows.__module__ == "sway._sway_core"
+    assert wrapper.prepare_postgres is core.prepare_postgres
+    assert wrapper.execute_rows is _psycopg.execute_rows
+    assert wrapper.execute_rows_in_transaction is _psycopg.execute_rows_in_transaction
 
 
 class ExecuteOverride(AsyncDatabase):

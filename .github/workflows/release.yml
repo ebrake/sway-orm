@@ -188,7 +188,8 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: |
-          python -m pip install dist/sway_orm-*-cp315-cp315-*.whl
+          wheel=(dist/sway_orm-*-cp315-cp315-*.whl)
+          python -m pip install "${wheel[0]}[binary]"
           python -c "import sway, sway._sway_core"
 
       - name: Set up Python 3.15t (macOS/Windows)

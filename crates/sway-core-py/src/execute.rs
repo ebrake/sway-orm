@@ -792,6 +792,57 @@ pub(crate) fn render_sql_debug<'py>(
     PyTuple::new(py, &[sql_obj.into_any(), params_obj])
 }
 
+/// Compile the SQL and decode metadata needed by the PostgreSQL execution backend.
+#[pyfunction]
+pub(crate) fn prepare_postgres<'py>(
+    py: Python<'py>,
+    ir_bytes: &Bound<'py, PyBytes>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let ir = decode_ir(ir_bytes.as_bytes())?;
+    let (sql, params) = build_sql(&ir, Dialect::Postgres)
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    let encodings: HashMap<_, _> = result_encodings(&ir)
+        .into_iter()
+        .map(|(label, encoding)| {
+            let name = match encoding {
+                ResultEncoding::Wire => "wire",
+                ResultEncoding::Runtime => "runtime",
+                ResultEncoding::DurationMicros => "duration",
+                ResultEncoding::IntegerSum => "integer_sum",
+                ResultEncoding::Float => "float",
+                ResultEncoding::Decimal => "decimal",
+            };
+            (label, name)
+        })
+        .collect();
+    let relations: Vec<_> = relations_for(&ir)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|relation| {
+            serde_json::json!({
+                "prefix": relation.prefix,
+                "pk_index": relation.pk_index,
+                "fields": relation.field_names,
+                "types": relation.column_types,
+                "wire_indices": relation.text_columns,
+            })
+        })
+        .collect();
+    let metadata = serde_json::json!({
+        "types": decode_column_types(&ir),
+        "encodings": encodings,
+        "relations": relations,
+    });
+    PyTuple::new(
+        py,
+        [
+            PyString::new(py, &sql).into_any(),
+            values_to_py_tagged(py, &params)?,
+            json_to_py(py, &metadata)?.into_bound(py),
+        ],
+    )
+}
+
 /// Run EXPLAIN (ANALYZE) on a query, return plan as JSON or text → Coroutine.
 #[pyfunction]
 #[pyo3(signature = (pool_name, ir_bytes, analyze=None, format=None, io=None))]

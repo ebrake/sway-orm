@@ -27,7 +27,7 @@ Functions:
         Raises KeyError if not found.
 
     disconnect_all():
-        Close all pools (both Python registry and Rust pools).
+        Close all registered database pools.
         Clears the registry. Used at shutdown.
 
 Thread Safety:
@@ -101,7 +101,7 @@ async def disconnect_all() -> None:
     # Clear Python registry
     _CONNECTIONS.clear()
 
-    # Close all Rust pools (also rolls back active transactions)
+    # Close the Psycopg pools and roll back active transactions.
     await close_all_pools()
 
 

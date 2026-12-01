@@ -5,7 +5,7 @@ This guide will get you up and running with Sway from scratch.
 ## 1. Install Sway
 
 ```bash
-pip install sway-orm
+pip install 'sway-orm[binary]'
 ```
 
 ## 2. Project Structure

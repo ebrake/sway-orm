@@ -197,7 +197,7 @@ account_ids = await Account.values_list("id", flat=True).all()
 is_present = account.id in account_ids
 ```
 
-The Rust core keeps strings for fields annotated as `str` or `list[str]` over
+Sway keeps strings for fields annotated as `str` or `list[str]` over
 typed columns such as `UUID` or `UUID[]`, including optional and `Annotated`
 forms. This applies to direct projections, `F()` references, type-preserving
 `Coalesce()` and `Greatest()` calls, and `Min` and `Max`, including the terminal

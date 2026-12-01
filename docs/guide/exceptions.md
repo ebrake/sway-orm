@@ -287,7 +287,7 @@ class NotNullViolationError(IntegrityError):    # NOT NULL
 class CheckViolationError(IntegrityError):      # CHECK
 ```
 
-The kind is reported by the Rust driver through sqlx's PostgreSQL error kinds; no error-message text is parsed.
+Sway maps Psycopg's PostgreSQL constraint exceptions to the corresponding Sway exception classes.
 
 ```python
 from sway import UniqueViolationError, ForeignKeyViolationError

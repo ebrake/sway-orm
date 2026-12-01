@@ -9,7 +9,7 @@
 ## Install from PyPI
 
 ```bash
-pip install sway-orm
+pip install 'sway-orm[binary]'
 ```
 
 `sway-orm` installs the Python ORM and its Rust extension together.
@@ -59,7 +59,12 @@ print(sway.__version__)
 
 ## Database Drivers
 
-Sway uses SQLx under the hood. Database drivers are included — no additional installation required.
+Sway uses Psycopg 3 as its PostgreSQL driver. The `binary` extra installs
+Psycopg's compiled implementation and bundled libpq. On free-threaded Python,
+install system libpq and use `pip install sway-orm`.
+
+On Windows, run async database code on a selector event loop. For a script,
+use `asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)`.
 
 | Database | Connection URL |
 |----------|----------------|

@@ -1,6 +1,6 @@
 # Database Connections
 
-Sway ORM requires **PostgreSQL 18 or newer**. The Rust core checks `server_version_num` before registering a new pool. All APIs use PostgreSQL connection pools; both URL schemes below are accepted.
+Sway ORM requires **PostgreSQL 18 or newer**. Sway checks the server version before registering a new Psycopg `AsyncConnectionPool`. Both URL schemes below are accepted.
 
 ## Quick Start
 
@@ -167,12 +167,9 @@ settings = PoolSettings(
 ```
 
 !!! note "Server certificate verification"
-    `ssl_mode="verify-ca"` and `ssl_mode="verify-full"` trust the operating
-    system's certificate store by default. `verify-full` also checks the
-    server hostname. Set `ssl_root_cert` to trust an additional custom CA.
-    On Alpine and other musl-based images, install the `ca-certificates`
-    package to provide the system trust store. `ssl_mode="require"` encrypts
-    without verifying the certificate.
+    Psycopg follows libpq's TLS settings. Use `verify-full` to verify the
+    server certificate and hostname. Set `ssl_root_cert` to the CA file for
+    your PostgreSQL deployment. [PostgreSQL SSL support](https://www.postgresql.org/docs/18/libpq-ssl.html)
 
 ### PostgreSQL Settings
 
@@ -183,26 +180,9 @@ settings = PoolSettings(
 )
 ```
 
-With the statement cache enabled, SQLx invalidates cached plans that become
-stale after schema changes and retries the query outside transactions. Inside a
-transaction, SQLx returns the original error and the transaction must be
-rolled back.
-
-Set `pg_statement_cache_capacity=0` to execute ordinary parameterized queries
-with unnamed statements. Parse, Bind, Describe portal, Execute, and Close are
-sent in a single batch ending in one Sync. Queries use the current result shape
-after schema changes without accumulating named statements in PostgreSQL or
-PgBouncer. The single batch also supports PgBouncer transaction pooling.
-Explicitly prepared statement objects retain their existing preparation path.
-
-Built-in results and custom types already known to the connection stream normally.
-On the first binary result containing an unknown custom type, the driver buffers
-that result until its execution reaches ReadyForQuery, then resolves the type and
-its array elements or composite fields on the same connection before exposing
-rows. This cold path adds catalog round trips, delays the first row, and uses
-memory proportional to that result. Later reads reuse the connection's type
-cache. Metadata loading never replays the original query or mutation; a metadata
-failure after an autocommit mutation can occur after the write has committed.
+Sway maps the cache capacity to Psycopg's per-connection prepared statement
+limit. Set `pg_statement_cache_capacity=0` to use unnamed statements, for
+example when connecting through PgBouncer in transaction mode. [Psycopg prepared statements](https://www.psycopg.org/psycopg3/docs/advanced/prepare.html)
 
 ## Schema Management
 

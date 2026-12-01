@@ -96,6 +96,7 @@ _FUNCTION_REGISTRY: list[tuple[str, str, bool, bool]] = [
     # Debug/introspection
     ("render_sql", "render_sql", True, False),
     ("render_sql_debug", "render_sql_debug", False, False),
+    ("prepare_postgres", "prepare_postgres", False, False),
     ("explain", "explain_query", True, False),  # Renamed for API consistency
     # Migrations
     ("ModelKeys", "ModelKeys", False, False),
@@ -193,28 +194,12 @@ def _load_functions() -> dict[str, Callable[..., Any]]:
 _exports = _load_functions()
 
 # Export individual functions for IDE support and type checking
-execute = _exports["execute"]
-listen = _exports["listen"]
-execute_in_transaction = _exports["execute_in_transaction"]
-execute_rows = _exports["execute_rows"]
-execute_rows_in_transaction = _exports["execute_rows_in_transaction"]
 _prefetch_distinct = _exports["_prefetch_distinct"]
 _prefetch_reverse = _exports["_prefetch_reverse"]
 _prefetch_many = _exports["_prefetch_many"]
-init_pool = _exports["init_pool"]
-init_pool_overwrite = _exports["init_pool_overwrite"]
-close_pool = _exports["close_pool"]
-close_all_pools = _exports["close_all_pools"]
-begin_transaction = _exports["begin_transaction"]
-commit_transaction = _exports["commit_transaction"]
-rollback_transaction = _exports["rollback_transaction"]
-create_savepoint = _exports["create_savepoint"]
-rollback_to_savepoint = _exports["rollback_to_savepoint"]
-release_savepoint = _exports["release_savepoint"]
 register_validator = _exports["register_validator"]
-pool_backend = _exports["pool_backend"]
-render_sql = _exports["render_sql"]
 render_sql_debug = _exports["render_sql_debug"]
+prepare_postgres = _exports["prepare_postgres"]
 migration_compute_diff = _exports["migration_compute_diff"]
 migration_to_sql = _exports["migration_to_sql"]
 migration_validate_schema = _exports["migration_validate_schema"]
@@ -305,6 +290,29 @@ except ImportError:  # pragma: no cover - extension missing or older
 
     class UnsupportedServerVersionError(DatabaseError):  # type: ignore[no-redef]
         """Stub: Rust core does not expose feature version checks."""
+
+
+# The execution backend uses the SQL compiler and public error types above.
+from . import _psycopg  # noqa: E402
+
+execute = _psycopg.execute
+listen = _psycopg.listen
+execute_in_transaction = _psycopg.execute_in_transaction
+execute_rows = _psycopg.execute_rows
+execute_rows_in_transaction = _psycopg.execute_rows_in_transaction
+init_pool = _psycopg.init_pool
+init_pool_overwrite = _psycopg.init_pool_overwrite
+close_pool = _psycopg.close_pool
+close_all_pools = _psycopg.close_all_pools
+begin_transaction = _psycopg.begin_transaction
+commit_transaction = _psycopg.commit_transaction
+rollback_transaction = _psycopg.rollback_transaction
+create_savepoint = _psycopg.create_savepoint
+rollback_to_savepoint = _psycopg.rollback_to_savepoint
+release_savepoint = _psycopg.release_savepoint
+pool_backend = _psycopg.pool_backend
+render_sql = _psycopg.render_sql
+_exports["explain_query"] = _psycopg.explain
 
 
 __all__ = [

@@ -8,17 +8,13 @@ Common questions and answers about Sway.
 
 Sway ORM is an asynchronous Python ORM for PostgreSQL. It combines:
 
-- **Python API**: Pydantic v2 models with Django-style query syntax
-- **Rust Core**: High-performance SQL generation and execution via sqlx
-- **MessagePack Protocol**: Efficient binary communication
+- Pydantic v2 models with Django-style query syntax.
+- Rust query compilation and migration planning.
+- Psycopg's native PostgreSQL driver and asynchronous connection pool.
 
 ### Why Rust?
 
-The Rust core provides:
-
-- **Native execution**: SQL generation, typed binding, and connection pooling run in Rust
-- **Memory Safety**: No GC pauses during I/O operations
-- **Concurrency**: True async I/O that releases Python's GIL
+Rust validates Sway's query representation, generates SQL and parameter metadata, and computes migration schema diffs and DDL. Psycopg handles database I/O and transactions. [Internals](advanced/internals.md)
 
 ### Which databases are supported?
 
@@ -42,7 +38,7 @@ Sway is suitable for production use with these considerations:
 ### How do I install Sway?
 
 ```bash
-pip install sway-orm
+pip install 'sway-orm[binary]'
 ```
 
 ### What are the system requirements?

@@ -226,7 +226,7 @@ column name.
 Annotations that pass through a known column type use the same decoding as
 direct projections. `F("tags")` and `Coalesce("tags", None)` return an array as
 a list. `F("duration")` returns a `timedelta` for a duration field.
-The Rust core preserves strings for `str` and `list[str]` fields, including
+Sway preserves strings for `str` and `list[str]` fields, including
 `Annotated` and optional forms, in direct projections, `F()` references,
 type-preserving `Coalesce()` and `Greatest()` calls, and `Min` and `Max`,
 including terminal `.min()` and `.max()`. A type-preserving call can combine

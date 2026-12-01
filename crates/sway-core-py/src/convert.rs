@@ -147,6 +147,26 @@ fn value_to_py_tagged<'py>(py: Python<'py>, value: &QueryValue) -> PyResult<Boun
             (*v).into_pyobject(py).unwrap().unbind().into_any(),
         ),
         QueryValue::BigInt(None) => ("BigInt", py.None()),
+        QueryValue::TinyUnsigned(Some(v)) => (
+            "TinyUnsigned",
+            (*v).into_pyobject(py).unwrap().unbind().into_any(),
+        ),
+        QueryValue::TinyUnsigned(None) => ("TinyUnsigned", py.None()),
+        QueryValue::SmallUnsigned(Some(v)) => (
+            "SmallUnsigned",
+            (*v).into_pyobject(py).unwrap().unbind().into_any(),
+        ),
+        QueryValue::SmallUnsigned(None) => ("SmallUnsigned", py.None()),
+        QueryValue::Unsigned(Some(v)) => (
+            "Unsigned",
+            (*v).into_pyobject(py).unwrap().unbind().into_any(),
+        ),
+        QueryValue::Unsigned(None) => ("Unsigned", py.None()),
+        QueryValue::BigUnsigned(Some(v)) => (
+            "BigUnsigned",
+            (*v).into_pyobject(py).unwrap().unbind().into_any(),
+        ),
+        QueryValue::BigUnsigned(None) => ("BigUnsigned", py.None()),
         QueryValue::Float(Some(v)) => {
             ("Float", (*v).into_pyobject(py).unwrap().unbind().into_any())
         }
@@ -160,6 +180,11 @@ fn value_to_py_tagged<'py>(py: Python<'py>, value: &QueryValue) -> PyResult<Boun
             ("String", PyString::new(py, s.as_str()).unbind().into_any())
         }
         QueryValue::String(None) => ("String", py.None()),
+        QueryValue::Char(Some(c)) => (
+            "Char",
+            PyString::new(py, &c.to_string()).unbind().into_any(),
+        ),
+        QueryValue::Char(None) => ("Char", py.None()),
         QueryValue::Bytes(Some(bytes)) => (
             "Bytes",
             PyBytes::new(py, bytes.as_slice()).unbind().into_any(),

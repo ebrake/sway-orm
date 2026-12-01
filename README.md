@@ -1,10 +1,10 @@
 # Sway ORM
 
-Sway ORM is a type-safe, asynchronous ORM for PostgreSQL with Pydantic models and a Rust core.
+Sway ORM is a type-safe, asynchronous ORM for PostgreSQL. It uses Pydantic models, a Rust SQL compiler, and Psycopg as its native database driver.
 
-Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr-fatalyst/oxyde) by Nikita Ryzhenkov, and continues to push for high performance. Against Oxyde 0.9.0 on PostgreSQL 18, Sway delivered 40.9% higher throughput on simple joins (24.34 vs. 17.28 ops/s) and 45.1% higher throughput on filtered joins (26.78 vs. 18.45 ops/s).
+Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr-fatalyst/oxyde) by Nikita Ryzhenkov.
 
-**Requires PostgreSQL 18+ and Python 3.15+.** CI tests PostgreSQL 18 and 19. The Rust core checks the server version when connecting. Both `postgres://` and `postgresql://` connection URLs are supported.
+**Requires PostgreSQL 18+ and Python 3.15+.** CI tests PostgreSQL 18 and 19. Sway checks the server version when connecting. Both `postgres://` and `postgresql://` connection URLs are supported.
 
 ## Features
 
@@ -13,8 +13,8 @@ Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr
 - Pydantic v2 models with validation, type hints, and serialization.
 - Generated type stubs for models and queries, checked with mypy, pyright, and ty.
 - Familiar `Model.filter()` queries, joins, relationship prefetch, aggregates, and bulk operations.
-- Async SQL generation and execution in Rust, with native Python rows for ORM reads.
-- Named connection pools and FastAPI startup and shutdown with `db.lifespan()`.
+- Rust query compilation and migration planning, exposed to Python through PyO3.
+- Async query execution with Psycopg 3. Its native pool backs named connections and FastAPI lifecycle integration with `db.lifespan()`.
 - Async transactions with nested savepoints and public transaction-depth reporting.
 - `Q` and `F` expressions, raw SQL, `UNION` queries, and query plans with `explain()`.
 - Schema migrations with `sway makemigrations` and `sway migrate`. Apply pending migrations out of order when their declared dependencies are satisfied. See [migration dependencies](https://github.com/ebrake/sway-orm/blob/main/docs/guide/migrations.md#migration-dependencies).
@@ -27,15 +27,15 @@ Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr
 - Migration support for extension management, PostgreSQL advisory locks, and transactional DDL where supported.
 - `LISTEN`/`NOTIFY` subscriptions on dedicated connections with `db.listen()`.
 - Atomic get-or-create and scan I/O statistics on PostgreSQL 19.
-- Cache-disabled unnamed statements for PostgreSQL and PgBouncer, including cold custom-type decoding without replaying queries.
+- Unnamed statements for PostgreSQL and PgBouncer when the statement cache is disabled.
 
 ## Installation
 
 ```bash
-pip install sway-orm
+pip install 'sway-orm[binary]'
 ```
 
-`sway-orm` includes the Python ORM and its Rust extension, `sway._sway_core`. The ORM import and CLI are both `sway`.
+`sway-orm` includes the Python ORM and its Rust extension, `sway._sway_core`, and installs Psycopg and its async pool. The `binary` extra installs Psycopg's compiled implementation with bundled libpq on supported platforms. For free-threaded Python, install `sway-orm` with system libpq. The ORM import and CLI are both `sway`.
 
 To build this checkout:
 
@@ -87,4 +87,4 @@ See the [1.1 upgrade notes](https://github.com/ebrake/sway-orm/blob/main/docs/ch
 
 ## License
 
-Sway ORM is available under the [MIT license](https://github.com/ebrake/sway-orm/blob/main/LICENSE.md). The bundled SQLx PostgreSQL driver carries its MIT and Apache-2.0 licenses.
+Sway ORM is available under the MIT license. The vendored SQLx crate retains its MIT and Apache-2.0 licenses. [License](https://github.com/ebrake/sway-orm/blob/main/LICENSE.md)

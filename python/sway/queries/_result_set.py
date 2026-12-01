@@ -161,6 +161,50 @@ class MsgpackResultSet:
             self._kinds = None
 
 
+class _RootRefs:
+    def __init__(self, refs: list[int | None]) -> None:
+        self._refs = refs
+
+    def by_root(self) -> list[int | None]:
+        return self._refs
+
+
+class PostgresResultSet(MsgpackResultSet):
+    """Projected PostgreSQL rows and their deduplicated relations."""
+
+    def project_dicts(self, keys: list[str | None]) -> list[dict[str, Any]]:
+        if len(keys) != len(self.columns):
+            raise ValueError("projection width must match result columns")
+        self._convert_rows()
+        if None not in keys:
+            return self.dicts([key for key in keys if key is not None])
+        selected = [(i, key) for i, key in enumerate(keys) if key is not None]
+        return [{key: row[i] for i, key in selected} for row in self._rows]
+
+    def nested_relation(
+        self, prefix: str, parent_prefix: str
+    ) -> JoinRelationResult | None:
+        child = self.relation(prefix)
+        parent = self.relation(parent_prefix)
+        if child is None or parent is None:
+            return None
+        columns, rows, root_refs = child
+        _, parent_rows, parent_refs = parent
+        by_parent: dict[int, int | None] = {}
+        for parent_ref, child_ref in zip(parent_refs, root_refs, strict=True):
+            if parent_ref is not None:
+                # If a parent appeared with two different targets, retain
+                # root-by-root attachment and its original order.
+                if by_parent.setdefault(parent_ref, child_ref) != child_ref:
+                    return None
+        return (
+            columns,
+            rows,
+            [by_parent.get(i) for i in range(len(parent_rows))],
+            _RootRefs(root_refs),
+        )
+
+
 def _supports_execute_rows(client: SupportsExecute) -> bool:
     mro = type(client).__mro__
     i_exec = next((i for i, cls in enumerate(mro) if "execute" in vars(cls)), None)

@@ -1,46 +1,8 @@
-"""Connection pool wrapper and configuration.
+"""Named Psycopg connection pools and Sway execution clients.
 
-This module provides AsyncDatabase - the Python wrapper around the Rust
-connection pool managed by sqlx. It implements the SupportsExecute protocol.
-
-AsyncDatabase:
-    Wraps a Rust connection pool identified by name. The actual pool lives
-    in Rust; this class provides Python async interface.
-
-    Methods:
-        connect(): Initialize Rust pool with URL and settings.
-        disconnect(): Close Rust pool.
-        execute(ir): Send query IR to Rust, get MessagePack bytes back.
-
-    Usage:
-        db = AsyncDatabase("postgresql://...", name="default")
-        await db.connect()
-        result_bytes = await db.execute({"type": "select", ...})
-        await db.disconnect()
-
-PoolSettings:
-    Configuration dataclass for pool tuning.
-
-    PostgreSQL pool settings:
-        max_connections: Maximum pool size (default: auto)
-        min_connections: Minimum idle connections
-        acquire_timeout: Max wait time for connection
-        idle_timeout: Close idle connections after
-        max_lifetime: Max connection age
-        test_before_acquire: Ping before using connection
-
-    Transaction settings:
-        transaction_timeout: Max transaction duration (default: 5 min)
-        transaction_cleanup_interval: Cleanup check interval (default: 1 min)
-
-Rust Integration:
-    _init_pool(): Create pool in Rust registry
-    _execute(): Send IR bytes to Rust, execute via sqlx
-    close_pool(): Close specific pool
-    close_all_pools(): Close all pools (used by disconnect_all())
-
-URL Schemes:
-    postgres://, postgresql://  → PostgreSQL
+AsyncDatabase runs Sway queries through the native Psycopg pool.
+PoolSettings configures connection limits, timeouts, TLS, and the
+per-connection prepared statement cache.
 """
 
 from __future__ import annotations
@@ -51,64 +13,17 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from sway._msgpack import msgpack
+from sway.core import close_all_pools, close_pool
+from sway.core import execute as _execute
+from sway.core import execute_rows as _execute_rows
+from sway.core import init_pool as _init_pool
+from sway.core import init_pool_overwrite as _init_pool_overwrite
+from sway.core import pool_backend as _pool_backend
 from sway.core.types import serialize_value
 from sway.db.registry import register_connection
 
 if TYPE_CHECKING:
     from sway.queries._result_set import ResultSet
-
-try:
-    from sway.core import close_all_pools, close_pool
-    from sway.core import execute as _execute
-    from sway.core import execute_rows as _execute_rows
-    from sway.core import init_pool as _init_pool
-    from sway.core import init_pool_overwrite as _init_pool_overwrite
-    from sway.core import pool_backend as _pool_backend
-except ImportError:
-    # Stub for when the Rust module is not built
-    async def _execute(pool_name: str, ir_bytes: bytes) -> bytes:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _execute_rows(pool_name: str, ir_bytes: bytes) -> ResultSet:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _init_pool(name: str, url: str, settings: dict[str, Any] | None) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _init_pool_overwrite(
-        name: str, url: str, settings: dict[str, Any] | None
-    ) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def close_pool(name: str) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def close_all_pools() -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _pool_backend(pool_name: str) -> str:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
 
 
 def _msgpack_encoder(obj: Any) -> Any:

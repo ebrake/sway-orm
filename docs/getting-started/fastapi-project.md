@@ -5,7 +5,7 @@ Complete example of using Sway with FastAPI.
 ## Setup
 
 ```bash
-pip install sway-orm fastapi uvicorn
+pip install 'sway-orm[binary]' fastapi uvicorn
 ```
 
 ## Project Structure

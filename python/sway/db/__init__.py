@@ -1,7 +1,7 @@
 """Database connection management and transaction support.
 
 This module provides the primary interface for database connectivity in Sway.
-It wraps the Rust connection pool and provides Python-friendly APIs.
+It wraps Psycopg's asynchronous connection pool.
 
 High-Level Functions:
     init(**databases, settings=None):

@@ -1,26 +1,21 @@
 # Performance
 
-Sway is designed for high performance through its Rust core. This guide covers optimization techniques.
+Sway compiles queries in Rust and executes them through Psycopg's native asynchronous driver.
 
 ## Architecture Overview
 
 ```mermaid
 graph LR
-    Python["Python Layer<br/>Pydantic Models<br/>QuerySet"] -->|"MessagePack query IR"| Rust["Rust Core<br/>SQL Gen<br/>Connection Pool"]
-    Rust -->|"Native SELECT rows"| Python
-    Rust -->|"sqlx"| DB["Database<br/>PostgreSQL 18+"]
+    Python["Python query builder"] -->|"MessagePack query IR"| Rust["Rust SQL compiler"]
+    Rust -->|"SQL and parameter metadata"| Driver["Psycopg async pool"]
+    Driver <-->|"SQL and rows"| DB["PostgreSQL 18+"]
+    Driver -->|"Python rows"| Result["Sway projections and Pydantic models"]
 ```
 
-The Python layer sends a compact MessagePack query IR. Rust uses
-sea-query to build SQL and sqlx to reuse connections and fetch rows
-without holding the Python GIL.
-
-Model reads and projections use Rust to build dictionaries, tuples, or
-single-column lists directly. Dictionary rows share one key object per
-column without interning it. The core creates typed Python values before
-Pydantic validates model rows.
-Joins also reuse the related rows that share a primary key. Clients that
-return only MessagePack use the compatible Python result adapter.
+The compiler validates the query representation and uses SeaQuery to generate
+SQL. Psycopg reuses connections and decodes PostgreSQL rows into Python values.
+Sway applies projection and join metadata and validates full model reads with
+Pydantic. Use `.values()` or `.values_list()` for the columns you need.
 
 ## Query Optimization
 

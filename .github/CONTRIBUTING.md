@@ -4,42 +4,18 @@ Thank you for your interest in contributing to Sway! This guide covers developme
 
 ## Architecture Overview
 
-Sway is a hybrid Python/Rust project:
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│  Python Layer (python/sway/)                                │
-│  • Pydantic v2 models with database metadata                 │
-│  • Django-like QuerySet API                                  │
-│  • IR Builder (query → MessagePack)                          │
-│  • Data validation (Pydantic validates, Rust executes)       │
-└────────────────────────┬─────────────────────────────────────┘
-                         │ MessagePack IR
-                         ▼
-┌──────────────────────────────────────────────────────────────┐
-│  Rust Core (crates/)                                         │
-│  • sway-codec: IR protocol & validation                     │
-│  • sway-sql: SQL generation via sea_query                 │
-│  • sway-driver: Connection pools & execution via sqlx       │
-│  • sway-migrate: Schema diff computation                    │
-│  • sway-core-py: PyO3 bindings (Python ↔ Rust bridge)       │
-└────────────────────────┬─────────────────────────────────────┘
-                         │ SQL + parameters
-                         ▼
-┌──────────────────────────────────────────────────────────────┐
-│  Database (PostgreSQL 18+)                      │
-└──────────────────────────────────────────────────────────────┘
-```
+Python implements the model and query APIs, and Psycopg handles PostgreSQL
+I/O using its native asynchronous pool. Rust compiles SQL, produces
+parameter and result metadata, and plans schema migrations.
 
 ### Rust Crates
 
 | Crate | Purpose |
 |-------|---------|
-| `sway-codec` | Serialized contracts: QueryIR, ColumnTypeSpec, migration ops/snapshots |
-| `sway-sql` | All SQL generation via sea_query: DML from IR + migration DDL |
-| `sway-driver` | Connection pool management (sqlx), query execution |
-| `sway-migrate` | Schema diff computation |
-| `sway-core-py` | PyO3 async bindings exposing Rust functions to Python |
+| `sway-codec` | Query and migration representations and validation |
+| `sway-sql` | PostgreSQL query and DDL generation with SeaQuery |
+| `sway-migrate` | Schema replay and diff computation |
+| `sway-core-py` | PyO3 bindings to the compiler and schema tooling |
 
 ### Python Package Structure
 
@@ -187,12 +163,13 @@ avoid a red pipeline. `make format` applies formatting to both languages.
 
 ## Debugging
 
-### Enable Rust Logging
+### Inspect Pool Events
 
-```bash
-RUST_LOG=info python your_script.py
-RUST_LOG=debug python your_script.py
-RUST_LOG=sway_driver=debug python your_script.py
+```python
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logging.getLogger("psycopg.pool").setLevel(logging.DEBUG)
 ```
 
 ### Inspect MessagePack Payload
@@ -235,13 +212,7 @@ print(f"Params: {params}")
    }
    ```
 
-3. **Expose to Python** (`crates/sway-core-py/src/lib.rs`):
-   ```rust
-   #[pyfunction]
-   fn execute_new_operation(py: Python<'_>, ir_bytes: &[u8]) -> PyResult<...> {
-       // Deserialize IR, call driver
-   }
-   ```
+3. **Expose metadata to Python** in the PyO3 compiler output.
 
 4. **Add Python API** (`python/sway/queries/`):
    ```python
@@ -258,17 +229,13 @@ print(f"Params: {params}")
 
 ### Adding a New Column Type
 
-Column type semantics live in exactly two places — keep it that way:
-
 1. **Add a variant to `ColumnTypeSpec`** (`crates/sway-codec/src/lib.rs`) —
    the tagged enum that travels from Python to Rust.
 2. **Map it in Rust** (`crates/sway-sql/`):
    - `src/spec_sql.rs` — DDL type string per dialect (`resolve_spec_type`);
    - `src/utils/bind.rs` — value binding + typed NULL for the new kind;
-   - `crates/sway-driver/src/convert/postgres.rs` — row decoding.
-3. **Map it in Python** (`python/sway/core/column_types.py`) — the single
-   Python-side classification point (`compute_column_type`). Nothing else in
-   the Python layer may classify types.
+3. **Map model annotations** in `python/sway/core/column_types.py` and add a
+   Psycopg adapter when the default PostgreSQL conversion needs adjustment.
 4. **Freeze the DDL**: extend `crates/sway-sql/tests/golden_ddl.rs` and record
    the snapshots (see the golden workflow above), plus binding cases in
    `bind.rs` tests and `python/sway/tests/unit/test_db_types.py`.
@@ -278,10 +245,6 @@ Column type semantics live in exactly two places — keep it that way:
 ### Forgetting to Rebuild After Rust Changes
 
 Python won't see Rust changes until `make build-core` is run. Symptom: old behavior persists.
-
-### GIL-Related Performance Issues
-
-Rust async operations release the GIL via `pyo3_asyncio::tokio::future_into_py`. Don't add unnecessary Python callbacks in hot paths.
 
 ### MessagePack Size Limits
 
