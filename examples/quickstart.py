@@ -107,9 +107,9 @@ async def setup_tables(db: AsyncDatabase) -> None:
 
 async def cleanup(db: AsyncDatabase) -> None:
     """Clean up test data."""
-    await Comment.objects.filter().delete(using=db.name)
-    await Post.objects.filter().delete(using=db.name)
-    await Author.objects.filter().delete(using=db.name)
+    await Comment.filter().delete(using=db.name)
+    await Post.filter().delete(using=db.name)
+    await Author.filter().delete(using=db.name)
 
 
 # =============================================================================
@@ -137,7 +137,7 @@ async def main() -> None:
         print("\n1. Creating records...")
 
         # Single create
-        author = await Author.objects.create(
+        author = await Author.create(
             using=db.name,
             name="Ada Lovelace",
             email="ada@example.com",
@@ -145,7 +145,7 @@ async def main() -> None:
         print(f"   Created author: {author.name} (id={author.id})")
 
         # Create with relation
-        post = await Post.objects.create(
+        post = await Post.create(
             using=db.name,
             title="Introduction to Algorithms",
             content="Let's explore the beauty of algorithms...",
@@ -154,7 +154,7 @@ async def main() -> None:
         print(f"   Created post: {post.title} (id={post.id})")
 
         # Bulk create
-        comments = await Comment.objects.bulk_create(
+        comments = await Comment.bulk_create(
             [
                 {"post_id": post.id, "body": "Great article!"},
                 {"post_id": post.id, "body": "Very helpful, thanks!"},
@@ -170,25 +170,25 @@ async def main() -> None:
         print("\n2. Reading records...")
 
         # Get single record
-        fetched = await Author.objects.get(using=db.name, id=author.id)
+        fetched = await Author.get(using=db.name, id=author.id)
         print(f"   Fetched author: {fetched.name}")
 
         # Get or None (no exception if not found)
-        missing = await Author.objects.get_or_none(
+        missing = await Author.get_or_none(
             using=db.name, email="nobody@example.com"
         )
         print(f"   Missing author: {missing}")
 
         # Filter with lookups
-        active_comments = await Comment.objects.filter(likes__gte=0).all(using=db.name)
+        active_comments = await Comment.filter(likes__gte=0).all(using=db.name)
         print(f"   Found {len(active_comments)} comments with likes >= 0")
 
         # First/Last
-        first_comment = await Comment.objects.first(using=db.name)
+        first_comment = await Comment.first(using=db.name)
         print(f"   First comment: {first_comment.body[:30]}...")
 
         # Count
-        total = await Comment.objects.count(using=db.name)
+        total = await Comment.count(using=db.name)
         print(f"   Total comments: {total}")
 
         # ---------------------------------------------------------------------
@@ -197,7 +197,7 @@ async def main() -> None:
         print("\n3. Updating records...")
 
         # Update via filter
-        updated = await Post.objects.filter(id=post.id).update(
+        updated = await Post.filter(id=post.id).update(
             views=100,
             using=db.name,
         )
@@ -214,13 +214,13 @@ async def main() -> None:
         print("\n4. Deleting records...")
 
         # Delete via filter
-        deleted = await Comment.objects.filter(body__icontains="forward").delete(
+        deleted = await Comment.filter(body__icontains="forward").delete(
             using=db.name,
         )
         print(f"   Deleted {deleted} comment(s)")
 
         # Check remaining
-        remaining = await Comment.objects.count(using=db.name)
+        remaining = await Comment.count(using=db.name)
         print(f"   Remaining comments: {remaining}")
 
         # ---------------------------------------------------------------------
@@ -229,12 +229,12 @@ async def main() -> None:
         print("\n5. Relations (join & prefetch)...")
 
         # Create more data for demo
-        author2 = await Author.objects.create(
+        author2 = await Author.create(
             using=db.name,
             name="Grace Hopper",
             email="grace@example.com",
         )
-        post2 = await Post.objects.create(
+        post2 = await Post.create(
             using=db.name,
             title="Debugging Stories",
             content="The first actual bug...",
@@ -243,7 +243,7 @@ async def main() -> None:
         )
 
         # Join to load related author
-        posts = await Post.objects.join("author").all(using=db.name)
+        posts = await Post.join("author").all(using=db.name)
         for p in posts:
             author_name = p.author.name if p.author else "Unknown"
             print(f"   Post '{p.title}' by {author_name}")
@@ -254,11 +254,11 @@ async def main() -> None:
         print("\n6. Projections (values/values_list)...")
 
         # Get only specific fields as dicts
-        emails = await Author.objects.values("email").all(using=db.name)
+        emails = await Author.values("email").all(using=db.name)
         print(f"   Author emails: {[e['email'] for e in emails]}")
 
         # Get flat list of single field
-        titles = await Post.objects.values_list("title", flat=True).all(using=db.name)
+        titles = await Post.values_list("title", flat=True).all(using=db.name)
         print(f"   Post titles: {titles}")
 
         print("\n" + "=" * 60)

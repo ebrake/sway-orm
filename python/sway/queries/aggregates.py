@@ -20,20 +20,20 @@ Raw SQL:
 
 Usage with annotate():
     # Add computed columns to query results
-    query = User.objects.annotate(
+    query = User.annotate(
         post_count=Count("id"),
         total_score=Sum("score"),
     )
 
 Usage with group_by():
-    query = Order.objects.annotate(
+    query = Order.annotate(
         total=Sum("amount"),
     ).group_by("customer_id")
 
 Direct aggregates (execute immediately):
-    total = await User.objects.filter(active=True).count()
-    avg_age = await User.objects.avg("age")
-    max_score = await User.objects.max("score")
+    total = await User.filter(active=True).count()
+    avg_age = await User.avg("age")
+    max_score = await User.max("score")
 
 IR Format:
     Count("id").to_ir() returns:

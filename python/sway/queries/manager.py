@@ -1,8 +1,6 @@
-"""Django-style QueryManager for Model.objects interface.
+"""Model-bound query entry points.
 
-This module provides QueryManager - the class behind Model.objects that
-enables Django-like query syntax. Each Model gets a QueryManager
-instance automatically assigned to its `objects` attribute.
+Model classes delegate their query methods to a bound QueryManager.
 
 Design:
     QueryManager is a thin proxy that creates Query instances.
@@ -10,14 +8,13 @@ Design:
     Manager methods just return Query(model) with the appropriate method called.
 
 Example:
-    # Manager is auto-attached to models
     class User(Model):
         ...
 
     # All methods return Query objects or execute queries
-    users = await User.objects.all()
-    user = await User.objects.filter(id=1).get()
-    new_user = await User.objects.create(name="Alice")
+    users = await User.all()
+    user = await User.filter(id=1).get()
+    new_user = await User.create(name="Alice")
 """
 
 from __future__ import annotations
@@ -45,7 +42,7 @@ TModel = TypeVar("TModel", bound="Model")
 class QueryManager(Generic[TModel]):
     """Manager that provides Query access for a model.
 
-    All methods delegate to Query - this is just a factory/proxy.
+    The manager creates a fresh Query for each operation.
     """
 
     def __init__(self, model_class: type[TModel]) -> None:

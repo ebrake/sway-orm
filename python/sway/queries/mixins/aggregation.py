@@ -82,11 +82,11 @@ class AggregationMixin(Generic[TModel]):
 
         Examples:
             from sway.queries.aggregates import Count, Avg
-            User.objects.annotate(post_count=Count("posts"), avg_age=Avg("age"))
+            User.annotate(post_count=Count("posts"), avg_age=Avg("age"))
 
             from sway import Coalesce, Greatest
             await (
-                Product.objects
+                Product
                 .annotate(eff_min=Greatest(Coalesce("minimum_quantity", 1), 1))
                 .values("id", "eff_min")
                 .all()
@@ -118,7 +118,7 @@ class AggregationMixin(Generic[TModel]):
             *fields: Field names to group by
 
         Examples:
-            User.objects.group_by("status", "country")
+            User.query().group_by("status", "country")
         """
         clone = self._clone()
         clone._group_by_fields.extend(fields)
@@ -137,7 +137,7 @@ class AggregationMixin(Generic[TModel]):
             **kwargs: Field lookups
 
         Examples:
-            Post.objects.annotate(total=Sum("views")).group_by("author_id").having(total__gt=100)
+            Post.annotate(total=Sum("views")).group_by("author_id").having(total__gt=100)
         """
         clone = self._clone()
         conditions_to_add: list[ir.FilterNode] = []
@@ -299,7 +299,7 @@ class AggregationMixin(Generic[TModel]):
             int: Number of records
 
         Examples:
-            count = await User.objects.filter(is_active=True).count()
+            count = await User.filter(is_active=True).count()
         """
         exec_client = await _resolve_execution_client(using, client)
 

@@ -3,7 +3,7 @@
 Field and manager exceptions inherit from SwayError:
 
     try:
-        user = await User.objects.get(id=999)
+        user = await User.get(id=999)
     except SwayError as e:
         print(f"ORM error: {e}")
 

@@ -9,7 +9,7 @@ from typing_extensions import assert_type
 
 
 async def filter_by_enums() -> list[Shirt]:
-    return await Shirt.objects.filter(
+    return await Shirt.filter(
         color=Color.RED,
         size__in=[Size.S, Size.M],
         color__isnull=False,
@@ -17,11 +17,11 @@ async def filter_by_enums() -> list[Shirt]:
 
 
 async def exclude_by_enum() -> list[Shirt]:
-    return await Shirt.objects.exclude(size=Size.L).all()
+    return await Shirt.exclude(size=Size.L).all()
 
 
 async def create_with_enums() -> Shirt:
-    return await Shirt.objects.create(color=Color.BLUE, size=Size.S)
+    return await Shirt.create(color=Color.BLUE, size=Size.S)
 
 
 def enum_fields(shirt: Shirt) -> None:

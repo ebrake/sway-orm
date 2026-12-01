@@ -796,7 +796,6 @@ def _assemble_imports(
         "FlatValuesListQuery",
         "Model",
         "Query",
-        "QueryManager",
         "ValuesListQuery",
         "ValuesQuery",
     }
@@ -860,7 +859,6 @@ def _assemble_imports(
         "from sway.queries import (\n"
         "    FlatValuesListQuery,\n"
         "    Query,\n"
-        "    QueryManager,\n"
         "    ValuesListQuery,\n"
         "    ValuesQuery,\n"
         ")"
@@ -889,6 +887,7 @@ def _extract_custom_methods(class_def: ast.ClassDef) -> list[str]:
 def _generate_model_class_stub(
     model_class: type[Model],
     custom_methods: list[str],
+    declared_names: set[str],
 ) -> str:
     """Generate stub class definition for model (to avoid circular imports in .pyi)."""
     model_name = model_class.__name__
@@ -929,13 +928,13 @@ def _generate_model_class_stub(
         for raw_line in method_src.splitlines():
             lines.append(f"    {raw_line}" if raw_line else "")
 
-    # Add objects manager with proper type. The base Model declares
-    # `objects: ClassVar[QueryManager]`; narrowing it here is intentional,
-    # so silence pyright's invariant-variable-override check.
-    lines.append(
-        f"    objects: ClassVar[{model_name}Manager]"
-        "  # pyright: ignore[reportIncompatibleVariableOverride]"
-    )
+    query_methods = _generate_model_query_methods(model_class)
+    for name, method in query_methods:
+        if name not in declared_names:
+            lines.append("")
+            lines.extend(method.splitlines())
+    if len(lines) == 1:
+        lines.append("    ...")
 
     return "\n".join(lines)
 
@@ -948,8 +947,6 @@ def generate_model_stub(model_class: type[Model]) -> str:
     filter_params = _generate_filter_params(model_class)
     order_by_literal = _generate_order_by_literal(model_class)
     field_literal = _generate_field_literal(model_class)
-    create_params = _generate_create_params(model_class)
-
     queryset_class = f"""
 class {model_name}Query(Query[{model_name}]):
     \"\"\"Type-safe Query for {model_name} model.\"\"\"
@@ -1184,91 +1181,113 @@ class {model_name}Query(Query[{model_name}]):
         ...
 """
 
-    # The Manager's create deliberately narrows **data to known model fields.
-    # Its ty suppression uses the current rule name as of ty 0.0.100, renamed
-    # from invalid-method-override to incompatible-method-override.
-    manager_class = f"""
-class {model_name}Manager(QueryManager[{model_name}]):
-    \"\"\"Type-safe Manager for {model_name} model.\"\"\"
+    return queryset_class
 
-    # Query building methods (sync, return Query)
 
-    def query(self) -> {model_name}Query:
+def _generate_model_query_methods(model_class: type[Model]) -> list[tuple[str, str]]:
+    """Generate typed entry points for the model class."""
+    model_name = model_class.__name__
+    filter_params = _generate_filter_params(model_class)
+    order_by_literal = _generate_order_by_literal(model_class)
+    field_literal = _generate_field_literal(model_class)
+    create_params = _generate_create_params(model_class)
+    methods = f"""
+    @classmethod
+    def query(_cls, /) -> {model_name}Query:
         \"\"\"Return a Query builder for this model.\"\"\"
         ...
 
+    @classmethod
     def filter(
-        self,
+        _cls,
+        /,
         *args: Any,
 {filter_params}
     ) -> {model_name}Query:
         \"\"\"Filter by Q-expressions or field lookups.\"\"\"
         ...
 
+    @classmethod
     def exclude(
-        self,
+        _cls,
+        /,
         *args: Any,
 {filter_params}
     ) -> {model_name}Query:
         \"\"\"Exclude objects matching field lookups.\"\"\"
         ...
 
-    def values(self, *fields: {field_literal}) -> ValuesQuery[{model_name}]:
+    @classmethod
+    def values(_cls, /, *fields: {field_literal}) -> ValuesQuery[{model_name}]:
         \"\"\"Return dicts instead of models.\"\"\"
         ...
 
     @overload
-    def values_list(self, field: {field_literal}, /, *, flat: Literal[True]) -> FlatValuesListQuery[{model_name}]:
+    @classmethod
+    def values_list(_cls, field: {field_literal}, /, *, flat: Literal[True]) -> FlatValuesListQuery[{model_name}]:
         ...
 
     @overload
-    def values_list(self, *fields: {field_literal}, flat: Literal[False] = ...) -> ValuesListQuery[{model_name}]:
+    @classmethod
+    def values_list(_cls, /, *fields: {field_literal}, flat: Literal[False] = ...) -> ValuesListQuery[{model_name}]:
         ...
 
     @overload
-    def values_list(self, *fields: {field_literal}, flat: bool) -> ValuesListQuery[{model_name}] | FlatValuesListQuery[{model_name}]:
+    @classmethod
+    def values_list(_cls, /, *fields: {field_literal}, flat: bool) -> ValuesListQuery[{model_name}] | FlatValuesListQuery[{model_name}]:
         ...
 
-    def distinct(self, distinct: bool = True) -> {model_name}Query:
+    @classmethod
+    def distinct(_cls, /, distinct: bool = True) -> {model_name}Query:
         \"\"\"Return distinct results.\"\"\"
         ...
 
-    def join(self, *paths: str) -> {model_name}Query:
+    @classmethod
+    def join(_cls, /, *paths: str) -> {model_name}Query:
         \"\"\"Perform LEFT JOIN for relations.\"\"\"
         ...
 
-    def prefetch(self, *paths: str) -> {model_name}Query:
+    @classmethod
+    def prefetch(_cls, /, *paths: str) -> {model_name}Query:
         \"\"\"Prefetch related objects (separate queries).\"\"\"
         ...
 
-    def for_update(self) -> {model_name}Query:
+    @classmethod
+    def for_update(_cls, /) -> {model_name}Query:
         \"\"\"Add FOR UPDATE lock to query.\"\"\"
         ...
 
-    def for_share(self) -> {model_name}Query:
+    @classmethod
+    def for_share(_cls, /) -> {model_name}Query:
         \"\"\"Add FOR SHARE lock to query.\"\"\"
         ...
 
-    def order_by(self, *fields: {order_by_literal}) -> {model_name}Query:
+    @classmethod
+    def order_by(_cls, /, *fields: {order_by_literal}) -> {model_name}Query:
         \"\"\"Order results by fields ("?" = random order).\"\"\"
         ...
 
-    def limit(self, value: int) -> {model_name}Query:
+    @classmethod
+    def limit(_cls, /, value: int) -> {model_name}Query:
         \"\"\"Limit number of results.\"\"\"
         ...
 
-    def offset(self, value: int) -> {model_name}Query:
+    @classmethod
+    def offset(_cls, /, value: int) -> {model_name}Query:
         \"\"\"Skip first value results.\"\"\"
         ...
 
-    def annotate(self, **annotations: Any) -> {model_name}Query:
+    @classmethod
+    def annotate(_cls, /, **annotations: Any) -> {model_name}Query:
         \"\"\"Add computed fields using aggregate functions.\"\"\"
         ...
 
     # Terminal methods (async, execute query)
 
+    @classmethod
     async def get(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = None,
         using: str | None = None,
@@ -1277,8 +1296,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get single object matching lookups.\"\"\"
         ...
 
+    @classmethod
     async def get_or_none(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = None,
         using: str | None = None,
@@ -1287,8 +1308,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get object or None if not found.\"\"\"
         ...
 
+    @classmethod
     async def get_or_create(
-        self,
+        _cls,
+        /,
         *,
         defaults: dict[str, Any] | None = None,
         client: Any | None = None,
@@ -1298,8 +1321,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get object or create if not found. Returns (object, created).\"\"\"
         ...
 
+    @classmethod
     async def update_or_create(
-        self,
+        _cls,
+        /,
         *,
         defaults: dict[str, Any] | None = None,
         client: Any | None = None,
@@ -1309,8 +1334,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get object, create if missing, or update it when defaults are provided.\"\"\"
         ...
 
+    @classmethod
     async def exists(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = None,
         using: str | None = None,
@@ -1319,8 +1346,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         ...
 
     @overload
+    @classmethod
     async def all(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = ...,
         using: str | None = ...,
@@ -1329,8 +1358,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         ...
 
     @overload
+    @classmethod
     async def all(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = ...,
         using: str | None = ...,
@@ -1338,8 +1369,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
     ) -> Any:
         ...
 
+    @classmethod
     async def first(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = None,
         using: str | None = None,
@@ -1347,8 +1380,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get first object.\"\"\"
         ...
 
+    @classmethod
     async def last(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = None,
         using: str | None = None,
@@ -1356,8 +1391,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get last object.\"\"\"
         ...
 
+    @classmethod
     async def count(
-        self,
+        _cls,
+        /,
         *,
         client: Any | None = None,
         using: str | None = None,
@@ -1365,8 +1402,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Count all objects.\"\"\"
         ...
 
+    @classmethod
     async def sum(
-        self,
+        _cls,
+        /,
         field: str,
         *,
         client: Any | None = None,
@@ -1375,8 +1414,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Calculate sum of field values.\"\"\"
         ...
 
+    @classmethod
     async def avg(
-        self,
+        _cls,
+        /,
         field: str,
         *,
         client: Any | None = None,
@@ -1385,8 +1426,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Calculate average of field values.\"\"\"
         ...
 
+    @classmethod
     async def max(
-        self,
+        _cls,
+        /,
         field: str,
         *,
         client: Any | None = None,
@@ -1395,8 +1438,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get maximum field value.\"\"\"
         ...
 
+    @classmethod
     async def min(
-        self,
+        _cls,
+        /,
         field: str,
         *,
         client: Any | None = None,
@@ -1405,8 +1450,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Get minimum field value.\"\"\"
         ...
 
-    async def create(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
-        self,
+    @classmethod
+    async def create(
+        _cls,
+        /,
         *,
         instance: {model_name} | None = None,
         client: Any | None = None,
@@ -1417,8 +1464,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Create new object.\"\"\"
         ...
 
+    @classmethod
     async def bulk_create(
-        self,
+        _cls,
+        /,
         objects: Iterable[{model_name} | dict[str, Any]],
         *,
         batch_size: int | None = None,
@@ -1428,8 +1477,10 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Bulk create objects.\"\"\"
         ...
 
+    @classmethod
     async def bulk_update(
-        self,
+        _cls,
+        /,
         objects: Iterable[{model_name}],
         fields: Iterable[str],
         *,
@@ -1439,8 +1490,18 @@ class {model_name}Manager(QueryManager[{model_name}]):
         \"\"\"Bulk update objects.\"\"\"
         ...
 """
-
-    return queryset_class + manager_class
+    # Extract the methods with their decorators and preserve template formatting.
+    source = "class _Model:\n" + methods
+    definitions = ast.parse(source).body[0]
+    assert isinstance(definitions, ast.ClassDef)
+    lines = source.splitlines()
+    result = []
+    for node in definitions.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            assert node.end_lineno is not None
+            start = node.decorator_list[0].lineno - 1
+            result.append((node.name, "\n".join(lines[start : node.end_lineno])))
+    return result
 
 
 def _build_stub(file_path: Path, models: list[type[Model]]) -> str:
@@ -1476,6 +1537,7 @@ def _build_stub(file_path: Path, models: list[type[Model]]) -> str:
             _generate_model_class_stub(
                 model,
                 custom_methods_by_model.get(model.__name__, []),
+                set(model.model_fields).union(*(vars(base) for base in model.__mro__)),
             )
         )
         body_parts.append("")

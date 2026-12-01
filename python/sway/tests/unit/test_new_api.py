@@ -105,7 +105,7 @@ def test_raw_sql():
 
 def test_query_introspection():
     """Test sql() and query() methods."""
-    query = SampleModel.objects.filter(age__gte=18)
+    query = SampleModel.filter(age__gte=18)
     sql, params = query.sql()
     assert isinstance(sql, str)
     assert isinstance(params, list)
@@ -117,8 +117,8 @@ def test_query_introspection():
 
 def test_query_methods():
     """Test that new query methods exist."""
-    # Get the query builder via Manager.query()
-    query = SampleModel.objects.filter()
+    # Start a query on the model
+    query = SampleModel.filter()
 
     # Check methods exist
     assert hasattr(query, "exclude")
@@ -136,24 +136,35 @@ def test_query_methods():
     assert hasattr(query, "explain")
 
 
-def test_manager_methods():
-    """Test that new manager methods exist."""
-    manager = SampleModel.objects
+def test_class_query_methods():
+    """Query entry points are exposed on model classes."""
+    assert callable(SampleModel.bulk_create)
+    assert callable(SampleModel.filter)
+    assert callable(SampleModel.all)
+    assert callable(SampleModel.get)
+    assert callable(SampleModel.get_or_create)
+    assert callable(SampleModel.update_or_create)
+    assert callable(SampleModel.create)
+    assert not hasattr(SampleModel, "objects")
 
-    # Check manager methods
-    assert hasattr(manager, "bulk_create")
-    assert hasattr(manager, "filter")
-    assert hasattr(manager, "all")
-    assert hasattr(manager, "get")
-    assert hasattr(manager, "get_or_create")
-    assert hasattr(manager, "update_or_create")
-    assert hasattr(manager, "create")
+    query = SampleModel.filter(id=1)
+    assert callable(query.update)
+    assert callable(query.delete)
+    assert callable(query.increment)
 
-    # Note: update/delete/increment are on Query (via MutationMixin), accessed through filter()
-    query = manager.filter(id=1)
-    assert hasattr(query, "update")
-    assert hasattr(query, "delete")
-    assert hasattr(query, "increment")
+
+def test_query_method_does_not_shadow_inherited_field_defaults():
+    class Entry(SampleModel):
+        count: int
+
+    class Derived(Entry):
+        pass
+
+    assert Entry.model_fields["count"].is_required()
+    assert Derived.model_fields["count"].is_required()
+    assert not hasattr(Entry, "count")
+    assert not hasattr(Derived, "count")
+    assert Derived.query().model_class is Derived
 
 
 def test_model_methods():

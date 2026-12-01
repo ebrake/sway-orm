@@ -92,22 +92,22 @@ class PostCreate(BaseModel):
 
 @router.get("/users")
 async def list_users():
-    return await User.objects.all()
+    return await User.all()
 
 @router.get("/users/{id}")
 async def get_user(id: int):
-    user = await User.objects.get_or_none(id=id)
+    user = await User.get_or_none(id=id)
     if not user:
         raise HTTPException(404, "User not found")
     return user
 
 @router.post("/users", status_code=201)
 async def create_user(data: UserCreate):
-    return await User.objects.create(**data.model_dump())
+    return await User.create(**data.model_dump())
 
 @router.patch("/users/{id}")
 async def update_user(id: int, data: UserCreate):
-    user = await User.objects.get_or_none(id=id)
+    user = await User.get_or_none(id=id)
     if not user:
         raise HTTPException(404, "User not found")
     user.name = data.name
@@ -117,7 +117,7 @@ async def update_user(id: int, data: UserCreate):
 
 @router.delete("/users/{id}", status_code=204)
 async def delete_user(id: int):
-    count = await User.objects.filter(id=id).delete()
+    count = await User.filter(id=id).delete()
     if not count:
         raise HTTPException(404, "User not found")
 
@@ -125,18 +125,18 @@ async def delete_user(id: int):
 
 @router.get("/posts")
 async def list_posts():
-    return await Post.objects.all()
+    return await Post.all()
 
 @router.get("/users/{user_id}/posts")
 async def list_user_posts(user_id: int):
-    return await Post.objects.filter(author_id=user_id).all()
+    return await Post.filter(author_id=user_id).all()
 
 @router.post("/posts", status_code=201)
 async def create_post(data: PostCreate):
     # Verify author exists
-    if not await User.objects.filter(id=data.author_id).exists():
+    if not await User.filter(id=data.author_id).exists():
         raise HTTPException(400, "Author not found")
-    return await Post.objects.create(**data.model_dump())
+    return await Post.create(**data.model_dump())
 ```
 
 ## Run
@@ -155,8 +155,8 @@ from sway.db import transaction
 @router.post("/users/with-post", status_code=201)
 async def create_user_with_post(data: UserCreate, post_title: str):
     async with transaction.atomic():
-        user = await User.objects.create(**data.model_dump())
-        post = await Post.objects.create(
+        user = await User.create(**data.model_dump())
+        post = await Post.create(
             title=post_title,
             content="First post!",
             author_id=user.id
@@ -170,8 +170,8 @@ async def create_user_with_post(data: UserCreate, post_title: str):
 @router.get("/posts/paginated")
 async def list_posts_paginated(page: int = 1, per_page: int = 10):
     offset = (page - 1) * per_page
-    posts = await Post.objects.order_by("-id").offset(offset).limit(per_page).all()
-    total = await Post.objects.count()
+    posts = await Post.order_by("-id").offset(offset).limit(per_page).all()
+    total = await Post.count()
     return {
         "items": posts,
         "total": total,

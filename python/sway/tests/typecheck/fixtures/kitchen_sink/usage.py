@@ -13,153 +13,153 @@ from typing_extensions import assert_type
 
 
 async def mgr_filter() -> list[Post]:
-    return await Post.objects.filter(title__icontains="hi", views__gte=10).all()
+    return await Post.filter(title__icontains="hi", views__gte=10).all()
 
 
 async def mgr_exclude() -> list[Post]:
-    return await Post.objects.exclude(published=False).all()
+    return await Post.exclude(published=False).all()
 
 
 async def mgr_values() -> list[dict[str, Any]]:
-    return await Post.objects.values("id", "title").all()
+    return await Post.values("id", "title").all()
 
 
 async def mgr_values_first() -> dict[str, Any] | None:
-    return await Post.objects.values("id").first()
+    return await Post.values("id").first()
 
 
 async def mgr_values_get() -> tuple[dict[str, Any], dict[str, Any] | None]:
-    q = Post.objects.filter(id=1).values("id", "title")
+    q = Post.filter(id=1).values("id", "title")
     return await q.get(), await q.get_or_none()
 
 
 async def mgr_values_list_terminals() -> tuple[tuple[Any, ...] | None, Any]:
     return (
-        await Post.objects.values_list("id", "title").last(),
-        await Post.objects.values_list("id", flat=True).first(),
+        await Post.values_list("id", "title").last(),
+        await Post.values_list("id", flat=True).first(),
     )
 
 
 async def mgr_values_list() -> list[tuple[Any, ...]]:
-    return await Post.objects.values_list("id", "title").all()
+    return await Post.values_list("id", "title").all()
 
 
 async def mgr_values_list_flat() -> list[Any]:
-    return await Post.objects.values_list("id", flat=True).all()
+    return await Post.values_list("id", flat=True).all()
 
 
 async def mgr_values_chained() -> list[dict[str, Any]]:
-    return await Post.objects.values("id").order_by("-id").limit(3).all()
+    return await Post.values("id").order_by("-id").limit(3).all()
 
 
 async def mode_switch_chain() -> (
     tuple[list[tuple[Any, ...]], list[dict[str, Any]], list[Any]]
 ):
-    tuples = await Post.objects.values("id").values_list("id", "title").all()
-    dicts = await Post.objects.values_list("id").values("id").all()
-    flat = await Post.objects.values("id").values_list("id", flat=True).all()
+    tuples = await Post.values("id").values_list("id", "title").all()
+    dicts = await Post.values_list("id").values("id").all()
+    flat = await Post.values("id").values_list("id", flat=True).all()
     return tuples, dicts, flat
 
 
 async def values_list_flat_flag(flag: bool) -> int:
-    rows = await Post.objects.values_list("id", flat=flag).all()
+    rows = await Post.values_list("id", flat=flag).all()
     return len(rows)
 
 
 async def mgr_distinct() -> list[Post]:
-    return await Post.objects.distinct().all()
+    return await Post.distinct().all()
 
 
 async def mgr_join() -> list[Post]:
-    return await Post.objects.join("author").all()
+    return await Post.join("author").all()
 
 
 async def mgr_prefetch() -> list[Post]:
-    return await Post.objects.prefetch("tags").all()
+    return await Post.prefetch("tags").all()
 
 
 async def mgr_for_update() -> list[Post]:
-    return await Post.objects.for_update().all()
+    return await Post.for_update().all()
 
 
 async def mgr_for_share() -> list[Post]:
-    return await Post.objects.for_share().all()
+    return await Post.for_share().all()
 
 
 # --- Manager-level terminals ---
 
 
 async def mgr_get() -> Post:
-    return await Post.objects.get(id=1)
+    return await Post.get(id=1)
 
 
 async def mgr_get_or_none() -> Post | None:
-    return await Post.objects.get_or_none(id=1)
+    return await Post.get_or_none(id=1)
 
 
 async def mgr_get_or_create() -> tuple[Post, bool]:
-    return await Post.objects.get_or_create(title="X", defaults={"views": 0})
+    return await Post.get_or_create(title="X", defaults={"views": 0})
 
 
 async def mgr_update_or_create() -> tuple[Post, bool]:
-    return await Post.objects.update_or_create(title="X", defaults={"views": 1})
+    return await Post.update_or_create(title="X", defaults={"views": 1})
 
 
 async def mgr_all() -> list[Post]:
-    return await Post.objects.all()
+    return await Post.all()
 
 
 async def mgr_first_last() -> tuple[Post | None, Post | None]:
-    return await Post.objects.first(), await Post.objects.last()
+    return await Post.first(), await Post.last()
 
 
 async def mgr_count() -> int:
-    return await Post.objects.count()
+    return await Post.count()
 
 
 async def mgr_aggregates() -> tuple[Any, Any, Any, Any]:
     return (
-        await Post.objects.sum("views"),
-        await Post.objects.avg("views"),
-        await Post.objects.min("views"),
-        await Post.objects.max("views"),
+        await Post.sum("views"),
+        await Post.avg("views"),
+        await Post.min("views"),
+        await Post.max("views"),
     )
 
 
 async def mgr_create() -> Post:
-    return await Post.objects.create(title="Hi", body="")
+    return await Post.create(title="Hi", body="")
 
 
 async def mgr_bulk_create(items: list[Post]) -> list[Post]:
-    return await Post.objects.bulk_create(items, batch_size=100)
+    return await Post.bulk_create(items, batch_size=100)
 
 
 async def mgr_bulk_create_mixed(post: Post) -> list[Post]:
-    return await Post.objects.bulk_create([post, {"title": "from-dict"}])
+    return await Post.bulk_create([post, {"title": "from-dict"}])
 
 
 async def mgr_bulk_update(items: list[Post]) -> int:
-    return await Post.objects.bulk_update(items, ["title"])
+    return await Post.bulk_update(items, ["title"])
 
 
 # --- Query-level methods (reached via .filter() or .query()) ---
 
 
 async def q_order_by() -> list[Post]:
-    return await Post.objects.filter().order_by("-views", "title").all()
+    return await Post.filter().order_by("-views", "title").all()
 
 
 async def q_limit_offset() -> list[Post]:
-    return await Post.objects.filter().limit(10).offset(5).all()
+    return await Post.filter().limit(10).offset(5).all()
 
 
 async def q_select() -> list[Post]:
-    return await Post.objects.filter().select("id", "title").all()
+    return await Post.filter().select("id", "title").all()
 
 
 async def q_group_by_having_annotate() -> list[Post]:
     return (
-        await Post.objects.filter()
+        await Post.filter()
         .group_by("published")
         .annotate(total=1)
         .having()
@@ -169,67 +169,67 @@ async def q_group_by_having_annotate() -> list[Post]:
 
 async def q_update_delete() -> tuple[int, int]:
     return (
-        await Post.objects.filter(id=1).update(title="X"),
-        await Post.objects.filter(id=1).delete(),
+        await Post.filter(id=1).update(title="X"),
+        await Post.filter(id=1).delete(),
     )
 
 
 async def q_update_returning() -> list[Post]:
-    return await Post.objects.filter(id=1).update(title="X", returning=True)
+    return await Post.filter(id=1).update(title="X", returning=True)
 
 
 async def q_get_family() -> tuple[Post, Post | None, bool]:
-    q = Post.objects.filter(id=1)
+    q = Post.filter(id=1)
     return await q.get(), await q.get_or_none(), await q.exists()
 
 
 async def q_increment() -> int:
-    return await Post.objects.filter(id=1).increment("views", by=1)
+    return await Post.filter(id=1).increment("views", by=1)
 
 
 async def q_query_builder() -> list[Post]:
-    return await Post.objects.query().filter().all()
+    return await Post.query().filter().all()
 
 
 # --- Relations: exercise FK / reverse FK / M2M returning correct model types ---
 
 
 async def rel_fk() -> list[Author]:
-    return await Author.objects.filter(active=True).all()
+    return await Author.filter(active=True).all()
 
 
 async def rel_tags() -> list[Tag]:
-    return await Tag.objects.filter(name__icontains="py").all()
+    return await Tag.filter(name__icontains="py").all()
 
 
 # --- Manager-level query builders that used to fall back to bare Query ---
 
 
 async def mgr_order_limit_offset() -> list[Post]:
-    return await Post.objects.order_by("-views").limit(5).offset(10).all()
+    return await Post.order_by("-views").limit(5).offset(10).all()
 
 
 async def mgr_annotate() -> list[Post]:
-    return await Post.objects.annotate(total=1).group_by("published").all()
+    return await Post.annotate(total=1).group_by("published").all()
 
 
 async def mgr_exists() -> bool:
-    return await Post.objects.exists()
+    return await Post.exists()
 
 
 # --- Runtime string escapes: "?" ordering, annotate aliases, FK traversal ---
 
 
 async def order_random() -> list[Post]:
-    return await Post.objects.filter().order_by("?").all()
+    return await Post.filter().order_by("?").all()
 
 
 async def order_by_annotate_alias() -> list[Post]:
-    return await Post.objects.filter().annotate(total=1).order_by("-total").all()
+    return await Post.filter().annotate(total=1).order_by("-total").all()
 
 
 async def filter_fk_traversal() -> list[Post]:
-    return await Post.objects.filter(author__name="Alice").all()
+    return await Post.filter(author__name="Alice").all()
 
 
 # --- Virtual relation fields exist on instances (filled by prefetch) ---
@@ -256,7 +256,7 @@ def construct_models() -> tuple[Post, Author, Tag]:
 
 async def field_types_filters() -> list[Post]:
     return await (
-        Post.objects.filter(
+        Post.filter(
             views__gte=0,
             score__lt=1.0,
             published=True,
@@ -286,7 +286,7 @@ async def field_types_filters() -> list[Post]:
 async def array_lookup_null_elements(names: list[str]) -> list[Post]:
     # None matches a null element; a list[str] variable must still be accepted.
     return await (
-        Post.objects.filter(
+        Post.filter(
             labels__contains=[None],
             labels__contained_by=names,
             labels__overlap=(None, "python"),
@@ -301,24 +301,24 @@ async def array_lookup_null_elements(names: list[str]) -> list[Post]:
 
 
 async def precise_terminal_types() -> None:
-    assert_type(await Post.objects.all(), list[Post])
-    assert_type(await Post.objects.first(), Post | None)
-    assert_type(await Post.objects.get(id=1), Post)
-    assert_type(await Post.objects.get_or_none(id=1), Post | None)
-    assert_type(await Post.objects.get_or_create(title="X"), tuple[Post, bool])
-    assert_type(await Post.objects.count(), int)
-    assert_type(await Post.objects.exists(), bool)
-    assert_type(await Post.objects.create(title="X"), Post)
-    assert_type(await Post.objects.values("id").all(), list[dict[str, Any]])
+    assert_type(await Post.all(), list[Post])
+    assert_type(await Post.first(), Post | None)
+    assert_type(await Post.get(id=1), Post)
+    assert_type(await Post.get_or_none(id=1), Post | None)
+    assert_type(await Post.get_or_create(title="X"), tuple[Post, bool])
+    assert_type(await Post.count(), int)
+    assert_type(await Post.exists(), bool)
+    assert_type(await Post.create(title="X"), Post)
+    assert_type(await Post.values("id").all(), list[dict[str, Any]])
     assert_type(
-        await Post.objects.values_list("id", "title").all(), list[tuple[Any, ...]]
+        await Post.values_list("id", "title").all(), list[tuple[Any, ...]]
     )
-    assert_type(await Post.objects.values_list("id", flat=True).all(), list[Any])
-    assert_type(await Post.objects.filter(id=1).update(title="X"), int)
+    assert_type(await Post.values_list("id", flat=True).all(), list[Any])
+    assert_type(await Post.filter(id=1).update(title="X"), int)
     assert_type(
-        await Post.objects.filter(id=1).update(title="X", returning=True), list[Post]
+        await Post.filter(id=1).update(title="X", returning=True), list[Post]
     )
-    assert_type(await Post.objects.filter(id=1).delete(), int)
+    assert_type(await Post.filter(id=1).delete(), int)
 
 
 def precise_field_types(post: Post, author: Author) -> None:
@@ -331,7 +331,7 @@ def precise_field_types(post: Post, author: Author) -> None:
 
 async def lookup_value_shapes() -> list[Post]:
     return await (
-        Post.objects.filter(
+        Post.filter(
             views__in=(1, 2),
             id__in={1, 2},
             views__between=[0, 100],

@@ -473,7 +473,7 @@ class TestPostSaveHook:
             ]
         )
 
-        await HookedModel.objects.create(instance=obj, client=stub)
+        await HookedModel.create(instance=obj, client=stub)
         assert (obj.id, obj._token) == (42, token)
 
         other = HookedModel(name="Bob")
@@ -514,7 +514,7 @@ class TestPostSaveHook:
         obj._local = "preserved"
         stub = StubExecuteClient([{"columns": ["id", "name"], "rows": [[42, "Alice"]]}])
 
-        assert await HookedModel.objects.create(instance=obj, client=stub) is obj
+        assert await HookedModel.create(instance=obj, client=stub) is obj
         assert states == [("user:42", "set by pre_save")]
         assert obj._local == "preserved"
 
@@ -708,7 +708,7 @@ class TestManagerCreateHooks:
                 hook_calls.append(f"post_save:is_create={is_create}")
 
         stub = StubExecuteClient([{"affected": 1, "inserted_ids": [1]}])
-        await HookedModel.objects.create(name="Test", client=stub)
+        await HookedModel.create(name="Test", client=stub)
 
         assert hook_calls == [
             "pre_save:is_create=True",
@@ -748,7 +748,7 @@ class TestGetOrCreateHooks:
                 {"affected": 1, "inserted_ids": [1]},  # create()
             ]
         )
-        obj, created = await HookedModel.objects.get_or_create(name="Test", client=stub)
+        obj, created = await HookedModel.get_or_create(name="Test", client=stub)
 
         assert created is True
         assert hook_calls == ["pre_save", "post_save"]
@@ -780,7 +780,7 @@ class TestGetOrCreateHooks:
                 [{"id": 1, "name": "Existing"}],  # get() returns existing
             ]
         )
-        obj, created = await HookedModel.objects.get_or_create(
+        obj, created = await HookedModel.get_or_create(
             name="Existing", client=stub
         )
 
@@ -819,7 +819,7 @@ class TestUpdateOrCreateHooks:
                 {"affected": 1, "inserted_ids": [1]},  # create()
             ]
         )
-        obj, created = await HookedModel.objects.update_or_create(
+        obj, created = await HookedModel.update_or_create(
             id=1,
             defaults={"name": "Test"},
             client=stub,
@@ -875,7 +875,7 @@ class TestUpdateOrCreateHooks:
                 },  # save() returning
             ]
         )
-        obj, created = await HookedModel.objects.update_or_create(
+        obj, created = await HookedModel.update_or_create(
             id=1,
             defaults={"name": "Updated"},
             client=stub,
@@ -921,7 +921,7 @@ class TestUpdateOrCreateHooks:
                 {"affected": 1, "inserted_ids": [1]},  # create()
             ]
         )
-        obj, created = await HookedModel.objects.update_or_create(
+        obj, created = await HookedModel.update_or_create(
             email="Alice@Example.COM",
             client=stub,
         )

@@ -213,8 +213,8 @@ class MutationMixin(Generic[TModel]):
             Number of affected rows
 
         Examples:
-            await Post.objects.filter(id=42).increment("views", by=1)
-            await User.objects.filter(is_active=True).increment("login_count")
+            await Post.filter(id=42).increment("views", by=1)
+            await User.filter(is_active=True).increment("login_count")
         """
         exec_client = await _resolve_execution_client(using, client)
         column_types = _build_column_types(self.model_class)
@@ -278,8 +278,8 @@ class MutationMixin(Generic[TModel]):
             if returning=True.
 
         Examples:
-            count = await Post.objects.filter(id=42).update(status="published")
-            posts = await Post.objects.filter(id=42).update(
+            count = await Post.filter(id=42).update(status="published")
+            posts = await Post.filter(id=42).update(
                 status="published", returning=True
             )
         """
@@ -327,8 +327,8 @@ class MutationMixin(Generic[TModel]):
             Number of affected rows
 
         Examples:
-            await Post.objects.filter(id=42).delete()
-            await User.objects.filter(is_active=False).delete()
+            await Post.filter(id=42).delete()
+            await User.filter(is_active=False).delete()
         """
         exec_client = await _resolve_execution_client(using, client)
         delete_ir = ir.build_delete_ir(
@@ -388,10 +388,10 @@ class MutationMixin(Generic[TModel]):
             Created model instance with populated PK
 
         Examples:
-            user = await User.objects.create(name="Alice", email="alice@example.com")
+            user = await User.create(name="Alice", email="alice@example.com")
             # Or with instance:
             user = User(name="Alice")
-            user = await User.objects.create(instance=user)
+            user = await User.create(instance=user)
         """
         if instance is not None and data:
             raise ManagerError(
@@ -693,10 +693,10 @@ class MutationMixin(Generic[TModel]):
             Number of affected rows
 
         Examples:
-            users = await User.objects.filter(is_active=True).all()
+            users = await User.filter(is_active=True).all()
             for user in users:
                 user.login_count += 1
-            await User.objects.bulk_update(users, ["login_count"])
+            await User.bulk_update(users, ["login_count"])
         """
         objects_list = list(objects)
         if not objects_list:

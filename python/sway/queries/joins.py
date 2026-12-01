@@ -31,7 +31,7 @@ Nested Joins:
 
 Usage:
     # Query uses these internally
-    query = Post.objects.join("author", "category")
+    query = Post.join("author", "category")
     for desc in query._join_specs:
         print(desc.path, desc.alias)  # "author" "t1", "category" "t2"
 """

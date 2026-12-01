@@ -1,7 +1,7 @@
 """Raw SQL execution with automatic connection resolution.
 
 This module provides execute_raw() - a function for executing arbitrary SQL
-while respecting the same connection resolution logic as Model.objects.
+while respecting the same connection resolution as model queries.
 
 Connection Resolution:
     1. Explicit client parameter (AsyncDatabase or AsyncTransaction)
@@ -17,7 +17,7 @@ Example:
 
     # Inside transaction - automatically uses same transaction
     async with transaction.atomic():
-        await User.objects.create(name="Alice")
+        await User.create(name="Alice")
         await execute_raw("INSERT INTO audit_log VALUES ($1, $2)", [1, "created"])
 
     # Specific connection
@@ -45,7 +45,7 @@ async def execute_raw(
     """
     Execute raw SQL query.
 
-    Uses the same connection resolution as Model.objects:
+    Uses the same connection resolution as model queries:
     - Active transaction (if inside atomic())
     - Named connection (using="alias")
     - Default connection
@@ -72,7 +72,7 @@ async def execute_raw(
 
         # Inside transaction (automatically uses same tx)
         async with transaction.atomic():
-            await User.objects.create(name="Alice")
+            await User.create(name="Alice")
             await execute_raw(
                 "INSERT INTO audit_log (user_id, action) VALUES ($1, $2)",
                 [1, "created"]

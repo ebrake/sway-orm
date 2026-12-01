@@ -6,10 +6,10 @@ Sway supports Django-style field lookups for filtering queries.
 
 ```python
 # Exact match (default)
-users = await User.objects.filter(status="active").all()
+users = await User.filter(status="active").all()
 
 # Multiple conditions (AND)
-users = await User.objects.filter(status="active", age__gte=18).all()
+users = await User.filter(status="active", age__gte=18).all()
 ```
 
 ## Lookup Syntax
@@ -40,7 +40,7 @@ filter(status__exact="active") # same
 
 ```python
 # Age between 18 and 65 (inclusive)
-users = await User.objects.filter(age__gte=18, age__lte=65).all()
+users = await User.filter(age__gte=18, age__lte=65).all()
 ```
 
 ## Range Lookups
@@ -49,7 +49,7 @@ users = await User.objects.filter(age__gte=18, age__lte=65).all()
 
 ```python
 # BETWEEN 18 AND 65
-users = await User.objects.filter(age__between=[18, 65]).all()
+users = await User.filter(age__between=[18, 65]).all()
 ```
 
 ### range
@@ -57,7 +57,7 @@ users = await User.objects.filter(age__between=[18, 65]).all()
 Alias for `between`:
 
 ```python
-users = await User.objects.filter(age__range=[18, 65]).all()
+users = await User.filter(age__range=[18, 65]).all()
 ```
 
 ## String Lookups
@@ -74,19 +74,19 @@ users = await User.objects.filter(age__range=[18, 65]).all()
 
 ```python
 # Contains (case-sensitive)
-users = await User.objects.filter(name__contains="john").all()
+users = await User.filter(name__contains="john").all()
 
 # Contains (case-insensitive)
-users = await User.objects.filter(name__icontains="john").all()
+users = await User.filter(name__icontains="john").all()
 
 # Starts with
-users = await User.objects.filter(email__startswith="admin@").all()
+users = await User.filter(email__startswith="admin@").all()
 
 # Ends with
-users = await User.objects.filter(email__endswith="@example.com").all()
+users = await User.filter(email__endswith="@example.com").all()
 
 # Exact (case-insensitive)
-users = await User.objects.filter(email__iexact="JOHN@EXAMPLE.COM").all()
+users = await User.filter(email__iexact="JOHN@EXAMPLE.COM").all()
 ```
 
 !!! note "Wildcard escaping"
@@ -98,21 +98,21 @@ users = await User.objects.filter(email__iexact="JOHN@EXAMPLE.COM").all()
 
 ```python
 # IS NULL
-users = await User.objects.filter(deleted_at__isnull=True).all()
+users = await User.filter(deleted_at__isnull=True).all()
 
 # IS NOT NULL
-users = await User.objects.filter(deleted_at__isnull=False).all()
+users = await User.filter(deleted_at__isnull=False).all()
 ```
 
 ## IN Lookup
 
 ```python
 # IN clause
-users = await User.objects.filter(status__in=["active", "pending"]).all()
+users = await User.filter(status__in=["active", "pending"]).all()
 
 # With subquery (manual)
-admin_ids = await User.objects.filter(role="admin").values_list("id", flat=True).all()
-posts = await Post.objects.filter(author_id__in=admin_ids).all()
+admin_ids = await User.filter(role="admin").values_list("id", flat=True).all()
+posts = await Post.filter(author_id__in=admin_ids).all()
 ```
 
 ## Date Lookups
@@ -123,13 +123,13 @@ Extract date parts:
 
 ```python
 # Posts from 2024
-posts = await Post.objects.filter(created_at__year=2024).all()
+posts = await Post.filter(created_at__year=2024).all()
 
 # Posts from December 2024
-posts = await Post.objects.filter(created_at__month=(2024, 12)).all()
+posts = await Post.filter(created_at__month=(2024, 12)).all()
 
 # Posts from December 25, 2024
-posts = await Post.objects.filter(created_at__day=(2024, 12, 25)).all()
+posts = await Post.filter(created_at__day=(2024, 12, 25)).all()
 ```
 
 ## Array Lookups
@@ -153,12 +153,12 @@ class Article(Model):
     class Meta:
         is_table = True
 
-await Article.objects.filter(tags__contains=["rust"]).all()
-await Article.objects.filter(tags__contained_by=("rust", "python", "go")).all()
-await Article.objects.filter(tags__overlap=["rust", "python"]).all()
+await Article.filter(tags__contains=["rust"]).all()
+await Article.filter(tags__contained_by=("rust", "python", "go")).all()
+await Article.filter(tags__overlap=["rust", "python"]).all()
 
 # Objects are compared as whole values (PostgreSQL)
-await Article.objects.filter(blocks__contains=[{"type": "code", "lang": "rust"}]).all()
+await Article.filter(blocks__contains=[{"type": "code", "lang": "rust"}]).all()
 ```
 
 How elements are compared:
@@ -207,15 +207,15 @@ For complex boolean logic (OR, NOT):
 from sway import Q
 
 # OR
-users = await User.objects.filter(
+users = await User.filter(
     Q(role="admin") | Q(role="moderator")
 ).all()
 
 # NOT
-users = await User.objects.filter(~Q(status="banned")).all()
+users = await User.filter(~Q(status="banned")).all()
 
 # Complex
-users = await User.objects.filter(
+users = await User.filter(
     Q(age__gte=18) & (Q(status="active") | Q(status="premium"))
 ).all()
 ```
@@ -230,12 +230,12 @@ users = await User.objects.filter(
 
 ```python
 # (age >= 18 AND status = 'active') OR role = 'admin'
-users = await User.objects.filter(
+users = await User.filter(
     (Q(age__gte=18) & Q(status="active")) | Q(role="admin")
 ).all()
 
 # NOT (status = 'banned' OR status = 'suspended')
-users = await User.objects.filter(
+users = await User.filter(
     ~(Q(status="banned") | Q(status="suspended"))
 ).all()
 ```
@@ -244,7 +244,7 @@ users = await User.objects.filter(
 
 ```python
 # Q expressions with keyword arguments
-users = await User.objects.filter(
+users = await User.filter(
     Q(role="admin") | Q(role="moderator"),
     status="active"  # AND with the Q expression
 ).all()
@@ -256,17 +256,17 @@ Negate conditions:
 
 ```python
 # NOT status = 'banned'
-users = await User.objects.exclude(status="banned").all()
+users = await User.exclude(status="banned").all()
 
 # Equivalent to
-users = await User.objects.filter(~Q(status="banned")).all()
+users = await User.filter(~Q(status="banned")).all()
 ```
 
 Chain with filter:
 
 ```python
 # status = 'active' AND NOT role = 'bot'
-users = await User.objects.filter(status="active").exclude(role="bot").all()
+users = await User.filter(status="active").exclude(role="bot").all()
 ```
 
 ## Lookup Reference by Type
@@ -319,14 +319,14 @@ Ordering does not necessarily reflect creation or commit time.
 ```python
 # Fetch the next page in UUID order.
 page = await (
-    Event.objects.filter(id__gt=cursor)
+    Event.filter(id__gt=cursor)
     .order_by("id")
     .limit(50)
     .all()
 )
 
 # Include both endpoints.
-events = await Event.objects.filter(id__range=(first_id, last_id)).all()
+events = await Event.filter(id__range=(first_id, last_id)).all()
 ```
 
 ## Common Patterns
@@ -336,7 +336,7 @@ events = await Event.objects.filter(id__range=(first_id, last_id)).all()
 ```python
 page = 2
 per_page = 20
-users = await User.objects.filter(
+users = await User.filter(
     status="active"
 ).order_by("-created_at").offset((page - 1) * per_page).limit(per_page).all()
 ```
@@ -345,7 +345,7 @@ users = await User.objects.filter(
 
 ```python
 query = "john"
-users = await User.objects.filter(
+users = await User.filter(
     Q(name__icontains=query) | Q(email__icontains=query)
 ).all()
 ```
@@ -358,7 +358,7 @@ from datetime import datetime, timedelta
 now = datetime.utcnow()
 last_week = now - timedelta(days=7)
 
-recent = await Post.objects.filter(
+recent = await Post.filter(
     created_at__gte=last_week,
     created_at__lt=now
 ).all()
@@ -368,10 +368,10 @@ recent = await Post.objects.filter(
 
 ```python
 # Active records only
-active = await User.objects.filter(deleted_at__isnull=True).all()
+active = await User.filter(deleted_at__isnull=True).all()
 
 # Include deleted
-all_users = await User.objects.all()
+all_users = await User.all()
 ```
 
 ## Related Field Lookups (FK Traversal)
@@ -380,13 +380,13 @@ Sway supports Django-style filtering through foreign key relationships:
 
 ```python
 # Filter posts by author's age (auto-joins author table)
-posts = await Post.objects.filter(author__age__gte=18).all()
+posts = await Post.filter(author__age__gte=18).all()
 
 # Filter by nested FK
-posts = await Post.objects.filter(author__company__name="Acme").all()
+posts = await Post.filter(author__company__name="Acme").all()
 
 # Combine with Q expressions
-posts = await Post.objects.filter(
+posts = await Post.filter(
     Q(author__age__gte=18) | Q(author__role="admin")
 ).all()
 ```
@@ -414,10 +414,10 @@ When using `join()`, filter on FK column to avoid ambiguity:
 
 ```python
 # May be ambiguous if both tables have 'id'
-posts = await Post.objects.join("author").filter(id__in=[1,2,3]).all()
+posts = await Post.join("author").filter(id__in=[1,2,3]).all()
 
 # Better: filter before join or use FK column
-posts = await Post.objects.filter(id__in=[1,2,3]).join("author").all()
+posts = await Post.filter(id__in=[1,2,3]).join("author").all()
 ```
 
 ## Next Steps

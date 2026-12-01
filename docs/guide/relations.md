@@ -28,7 +28,7 @@ This creates:
 
 ```python
 # Create with FK ID
-post = await Post.objects.create(
+post = await Post.create(
     title="Hello World",
     author_id=1  # Use the _id suffix
 )
@@ -40,7 +40,7 @@ print(post.author_id)  # 1
 You can also pass a related instance or assign it directly.
 
 ```python
-post = await Post.objects.create(title="Hello World", author=author)
+post = await Post.create(title="Hello World", author=author)
 post.author = other_author
 await post.save()
 ```
@@ -78,7 +78,7 @@ the relation to an already constructed model, you can save the related
 object after assigning it. The next save of the parent fills in the missing
 FK. An explicit update such as `post.save(update_fields=["title"])` only
 checks the columns it writes. Both `save(update_fields=["author"])` and
-`Post.objects.bulk_update(posts, ["author"])` write `author_id`.
+`Post.bulk_update(posts, ["author"])` write `author_id`.
 
 ### FK to Non-PK Field
 
@@ -131,7 +131,7 @@ Load related models in a single query (LEFT JOIN):
 
 ```python
 # Load author with each post
-posts = await Post.objects.join("author").all()
+posts = await Post.join("author").all()
 
 for post in posts:
     print(f"{post.title} by {post.author.name}")
@@ -142,7 +142,7 @@ Without `join()`, accessing `post.author` would require another query.
 ### Multiple Joins
 
 ```python
-posts = await Post.objects.join("author", "category").all()
+posts = await Post.join("author", "category").all()
 ```
 
 ### Nested Joins
@@ -151,7 +151,7 @@ Use `__` to traverse relations:
 
 ```python
 # Post -> Author -> Company
-posts = await Post.objects.join("author__company").all()
+posts = await Post.join("author__company").all()
 for post in posts:
     print(f"{post.title} by {post.author.name} at {post.author.company.name}")
 ```
@@ -187,7 +187,7 @@ Load reverse relations:
 
 ```python
 # Load all posts for each author
-authors = await Author.objects.prefetch("posts").all()
+authors = await Author.prefetch("posts").all()
 
 for author in authors:
     print(f"{author.name} has {len(author.posts)} posts")
@@ -236,7 +236,7 @@ The through model must have a foreign key to each model. For a plain junction wi
 
 ```python
 # Load posts with their tags
-posts = await Post.objects.prefetch("tags").all()
+posts = await Post.prefetch("tags").all()
 for post in posts:
     print(f"{post.title}: {[t.name for t in post.tags]}")
 ```
@@ -245,13 +245,13 @@ You can also work with the junction table directly:
 
 ```python
 # Add tag to post
-await PostTag.objects.create(post_id=post.id, tag_id=tag.id)
+await PostTag.create(post_id=post.id, tag_id=tag.id)
 
 # Remove tag from post
-await PostTag.objects.filter(post_id=post.id, tag_id=tag.id).delete()
+await PostTag.filter(post_id=post.id, tag_id=tag.id).delete()
 
 # Get all tags for a post (alternative approach)
-post_tags = await PostTag.objects.filter(post_id=post.id).join("tag").all()
+post_tags = await PostTag.filter(post_id=post.id).join("tag").all()
 tags = [pt.tag for pt in post_tags]
 ```
 
@@ -296,7 +296,7 @@ class Comment(Model):
         is_table = True
 
 # Query
-post_comments = await Comment.objects.filter(
+post_comments = await Comment.filter(
     commentable_type="post",
     commentable_id=post_id
 ).all()
@@ -315,7 +315,7 @@ class Post(Model):
         is_table = True
 
 # Query active posts with author
-posts = await Post.objects.filter(
+posts = await Post.filter(
     deleted_at__isnull=True
 ).join("author").all()
 ```
@@ -351,27 +351,27 @@ class Post(Model):
 async def main():
     async with db.connect("postgresql://localhost/app"):
         # Create author
-        author = await Author.objects.create(name="Alice")
+        author = await Author.create(name="Alice")
 
         # Create posts
-        await Post.objects.create(
+        await Post.create(
             title="First Post",
             content="Hello!",
             author_id=author.id
         )
-        await Post.objects.create(
+        await Post.create(
             title="Second Post",
             content="World!",
             author_id=author.id
         )
 
         # Load posts with author (JOIN)
-        posts = await Post.objects.join("author").all()
+        posts = await Post.join("author").all()
         for post in posts:
             print(f"{post.title} by {post.author.name}")
 
         # Load author with posts (prefetch)
-        authors = await Author.objects.prefetch("posts").all()
+        authors = await Author.prefetch("posts").all()
         for author in authors:
             print(f"{author.name}: {len(author.posts)} posts")
 ```

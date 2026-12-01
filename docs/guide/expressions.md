@@ -10,7 +10,7 @@ Without F expressions, you risk race conditions:
 
 ```python
 # BAD: Race condition
-post = await Post.objects.get(id=1)
+post = await Post.get(id=1)
 post.views = post.views + 1  # Read old value
 await post.save()            # Another request might have incremented too
 ```
@@ -20,7 +20,7 @@ With F expressions, the operation is atomic:
 ```python
 # GOOD: Atomic
 from sway import F
-await Post.objects.filter(id=1).update(views=F("views") + 1)
+await Post.filter(id=1).update(views=F("views") + 1)
 ```
 
 The SQL generated is `UPDATE posts SET views = views + 1 WHERE id = 1`.
@@ -56,10 +56,10 @@ Combine multiple columns:
 
 ```python
 # total = price * quantity
-await Order.objects.filter(id=1).update(total=F("price") * F("quantity"))
+await Order.filter(id=1).update(total=F("price") * F("quantity"))
 
 # score = base_score + bonus
-await Player.objects.filter(id=1).update(score=F("base_score") + F("bonus"))
+await Player.filter(id=1).update(score=F("base_score") + F("bonus"))
 ```
 
 ## Column Names
@@ -78,7 +78,7 @@ string literal. Enum members are literals, including string-based enums:
 ```python
 from sway import Coalesce, F, Greatest, Value
 
-await Item.objects.query().update(qty=Greatest(Coalesce("qty", F("default_qty")), 1))
+await Item.query().update(qty=Greatest(Coalesce("qty", F("default_qty")), 1))
 ```
 
 They also work in `annotate()`; see [Aggregation](aggregation.md).
@@ -92,7 +92,7 @@ and as fields of an expression [index](models.md#expression-indexes):
 ```python
 from sway import Lower
 
-rows = await User.objects.annotate(email_lc=Lower("email")).values("id", "email_lc").all()
+rows = await User.annotate(email_lc=Lower("email")).values("id", "email_lc").all()
 ```
 
 ## Use with annotate()
@@ -102,7 +102,7 @@ Compute a value for each row and select it with `.values()`:
 ```python
 from sway import Coalesce, F, Greatest
 
-rows = await Product.objects.annotate(
+rows = await Product.annotate(
     available=Greatest(Coalesce("stock", 0) - F("reserved"), 0),
 ).values("id", "available").order_by("-available").all()
 ```
@@ -120,7 +120,7 @@ scalar results. Model-returning `.all()`, `.first()`, and `.get()` raise
 ```python
 from sway import Concat, Value
 
-await User.objects.query().update(
+await User.query().update(
     display_name=Concat("first_name", "last_name", Value("(member)"), separator=" ")
 )
 ```
@@ -140,7 +140,7 @@ target column type, and enum values in `update()` are validated like raw values.
 An array column can supply the type of an empty list fallback:
 
 ```python
-await Article.objects.query().update(tags=Coalesce("tags", Value([])))
+await Article.query().update(tags=Coalesce("tags", Value([])))
 ```
 
 Incompatible array elements raise an error instead of silently becoming NULL
@@ -160,18 +160,18 @@ The most common use case:
 
 ```python
 # Increment
-await Post.objects.filter(id=1).update(views=F("views") + 1)
+await Post.filter(id=1).update(views=F("views") + 1)
 
 # Decrement
-await Product.objects.filter(id=1).update(stock=F("stock") - 1)
+await Product.filter(id=1).update(stock=F("stock") - 1)
 
 # Percentage increase
-await Product.objects.filter(category="sale").update(
+await Product.filter(category="sale").update(
     price=F("price") * 1.1  # 10% increase
 )
 
 # Percentage discount
-await Product.objects.filter(category="clearance").update(
+await Product.filter(category="clearance").update(
     price=F("price") * 0.5  # 50% off
 )
 ```
@@ -182,26 +182,26 @@ Shortcut for common increment pattern:
 
 ```python
 # These are equivalent:
-await Post.objects.filter(id=1).update(views=F("views") + 1)
-await Post.objects.filter(id=1).increment("views", by=1)
+await Post.filter(id=1).update(views=F("views") + 1)
+await Post.filter(id=1).increment("views", by=1)
 
 # Decrement
-await Post.objects.filter(id=1).increment("views", by=-1)
+await Post.filter(id=1).increment("views", by=-1)
 ```
 
 ## Bulk Updates
 
 F expressions work with bulk updates:
 
-Use `Model.objects.query().update(...)` to update every row, or start with
+Use `Model.query().update(...)` to update every row, or start with
 `filter(...)` to limit the rows. `update()` belongs to the query builder.
 
 ```python
 # Give everyone a 5% raise
-await Employee.objects.query().update(salary=F("salary") * 1.05)
+await Employee.query().update(salary=F("salary") * 1.05)
 
 # Reset all counters
-await Stats.objects.query().update(count=F("count") * 0)  # Set to 0
+await Stats.query().update(count=F("count") * 0)  # Set to 0
 ```
 
 ## Complex Expressions
@@ -210,12 +210,12 @@ Chain operations:
 
 ```python
 # (price * quantity) - discount
-await Order.objects.filter(id=1).update(
+await Order.filter(id=1).update(
     total=F("price") * F("quantity") - F("discount")
 )
 
 # Nested: ((base + bonus) * multiplier)
-await Score.objects.filter(id=1).update(
+await Score.filter(id=1).update(
     final=((F("base") + F("bonus")) * F("multiplier"))
 )
 ```
@@ -226,10 +226,10 @@ Mix F expressions with constants:
 
 ```python
 # Add flat fee
-await Order.objects.filter(id=1).update(total=F("subtotal") + 9.99)
+await Order.filter(id=1).update(total=F("subtotal") + 9.99)
 
 # Apply tax rate
-await Order.objects.filter(id=1).update(total=F("subtotal") * 1.08)
+await Order.filter(id=1).update(total=F("subtotal") * 1.08)
 ```
 
 ## Reverse Operations
@@ -238,10 +238,10 @@ F expressions support reverse operations:
 
 ```python
 # 100 - balance (instead of balance - 100)
-await Account.objects.filter(id=1).update(remaining=100 - F("spent"))
+await Account.filter(id=1).update(remaining=100 - F("spent"))
 
 # 2 * multiplier
-await Score.objects.filter(id=1).update(doubled=2 * F("base"))
+await Score.filter(id=1).update(doubled=2 * F("base"))
 ```
 
 ## Examples
@@ -250,19 +250,19 @@ await Score.objects.filter(id=1).update(doubled=2 * F("base"))
 
 ```python
 async def view_post(post_id: int):
-    await Post.objects.filter(id=post_id).increment("views")
+    await Post.filter(id=post_id).increment("views")
 ```
 
 ### Inventory Management
 
 ```python
 async def purchase(product_id: int, quantity: int):
-    await Product.objects.filter(id=product_id).update(
+    await Product.filter(id=product_id).update(
         stock=F("stock") - quantity
     )
 
 async def restock(product_id: int, quantity: int):
-    await Product.objects.filter(id=product_id).update(
+    await Product.filter(id=product_id).update(
         stock=F("stock") + quantity
     )
 ```
@@ -274,10 +274,10 @@ from sway.db import transaction
 
 async def transfer(from_id: int, to_id: int, amount: float):
     async with transaction.atomic():
-        await Account.objects.filter(id=from_id).update(
+        await Account.filter(id=from_id).update(
             balance=F("balance") - amount
         )
-        await Account.objects.filter(id=to_id).update(
+        await Account.filter(id=to_id).update(
             balance=F("balance") + amount
         )
 ```
@@ -286,7 +286,7 @@ async def transfer(from_id: int, to_id: int, amount: float):
 
 ```python
 # Apply 20% discount to all sale items
-await Product.objects.filter(on_sale=True).update(
+await Product.filter(on_sale=True).update(
     price=F("price") * 0.8
 )
 
@@ -296,7 +296,7 @@ await Product.objects.filter(on_sale=True).update(
 
 ```python
 # Calculate weighted score
-await Score.objects.query().update(
+await Score.query().update(
     total=F("correct") * 10 - F("wrong") * 5
 )
 ```
@@ -310,7 +310,7 @@ accepted as filter operands:
 
 ```python
 # This won't work
-# await User.objects.filter(balance__gt=F("credit_limit")).all()
+# await User.filter(balance__gt=F("credit_limit")).all()
 
 # Use raw SQL or application logic instead
 ```

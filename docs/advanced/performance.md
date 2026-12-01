@@ -28,20 +28,20 @@ return only MessagePack use the compatible Python result adapter.
 
 ```python
 # BAD: Loads all columns
-users = await User.objects.all()
+users = await User.all()
 
 # GOOD: Load only what you need
-users = await User.objects.values("id", "name").all()
+users = await User.values("id", "name").all()
 ```
 
 ### Use Limits
 
 ```python
 # BAD: Loads all records
-users = await User.objects.filter(status="active").all()
+users = await User.filter(status="active").all()
 
 # GOOD: Paginate
-users = await User.objects.filter(status="active").limit(100).all()
+users = await User.filter(status="active").limit(100).all()
 ```
 
 ### Batch Operations
@@ -49,34 +49,34 @@ users = await User.objects.filter(status="active").limit(100).all()
 ```python
 # BAD: N individual inserts
 for item in items:
-    await Item.objects.create(**item)
+    await Item.create(**item)
 
 # GOOD: Bulk insert
-await Item.objects.bulk_create([Item(**item) for item in items])
+await Item.bulk_create([Item(**item) for item in items])
 ```
 
 ### Use F Expressions
 
 ```python
 # BAD: Read-modify-write (race condition + 2 queries)
-post = await Post.objects.get(id=1)
+post = await Post.get(id=1)
 post.views += 1
 await post.save()
 
 # GOOD: Atomic update (1 query)
-await Post.objects.filter(id=1).update(views=F("views") + 1)
+await Post.filter(id=1).update(views=F("views") + 1)
 ```
 
 ### Avoid Querying in Loops
 
 ```python
 # BAD: Multiple queries
-posts = await Post.objects.all()
+posts = await Post.all()
 for post in posts:
-    author = await Author.objects.get(id=post.author_id)  # N queries!
+    author = await Author.get(id=post.author_id)  # N queries!
 
 # GOOD: Eager loading with join (1 query)
-posts = await Post.objects.join("author").all()
+posts = await Post.join("author").all()
 for post in posts:
     print(post.author.name)  # Data already loaded
 ```
@@ -167,11 +167,11 @@ Analyze query performance:
 
 ```python
 # Get query plan
-plan = await User.objects.filter(age__gte=18).explain()
+plan = await User.filter(age__gte=18).explain()
 print(plan)
 
 # With execution times
-plan = await User.objects.filter(age__gte=18).explain(analyze=True)
+plan = await User.filter(age__gte=18).explain(analyze=True)
 print(plan)
 ```
 
@@ -195,15 +195,15 @@ Add index if you see "Seq Scan" on large tables.
 import asyncio
 
 # BAD: Sequential
-user = await User.objects.get(id=1)
-posts = await Post.objects.filter(author_id=1).all()
-comments = await Comment.objects.filter(user_id=1).all()
+user = await User.get(id=1)
+posts = await Post.filter(author_id=1).all()
+comments = await Comment.filter(user_id=1).all()
 
 # GOOD: Concurrent
 user, posts, comments = await asyncio.gather(
-    User.objects.get(id=1),
-    Post.objects.filter(author_id=1).all(),
-    Comment.objects.filter(user_id=1).all(),
+    User.get(id=1),
+    Post.filter(author_id=1).all(),
+    Comment.filter(user_id=1).all(),
 )
 ```
 
@@ -211,8 +211,8 @@ user, posts, comments = await asyncio.gather(
 
 ```python
 async with asyncio.TaskGroup() as tg:
-    user_task = tg.create_task(User.objects.get(id=1))
-    posts_task = tg.create_task(Post.objects.filter(author_id=1).all())
+    user_task = tg.create_task(User.get(id=1))
+    posts_task = tg.create_task(Post.filter(author_id=1).all())
 
 user = user_task.result()
 posts = posts_task.result()
@@ -224,13 +224,13 @@ posts = posts_task.result()
 
 ```python
 # Warm up connection pool
-await User.objects.first()
+await User.first()
 
 # Then benchmark
 import time
 start = time.perf_counter()
 for _ in range(1000):
-    await User.objects.filter(status="active").all()
+    await User.filter(status="active").all()
 elapsed = time.perf_counter() - start
 print(f"1000 queries in {elapsed:.2f}s ({1000/elapsed:.0f} qps)")
 ```

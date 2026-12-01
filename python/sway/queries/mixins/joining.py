@@ -45,8 +45,8 @@ class JoiningMixin(Generic[TModel]):
             *paths: Relation paths (e.g., "author", "author__profile")
 
         Examples:
-            Post.objects.join("author")
-            Post.objects.join("author", "category")
+            Post.join("author")
+            Post.join("author", "category")
         """
         if not paths:
             raise ValueError("join() requires at least one relation path")
@@ -63,7 +63,7 @@ class JoiningMixin(Generic[TModel]):
             *paths: Relation paths for one-to-many relations
 
         Examples:
-            Author.objects.prefetch("posts")
+            Author.prefetch("posts")
         """
         if not paths:
             raise ValueError("prefetch() requires at least one relation path")

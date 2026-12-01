@@ -1,11 +1,11 @@
 """Query building system for Sway ORM.
 
-This module provides Django-style query building via Model.objects interface.
+This module builds and executes queries on model classes.
 Queries are converted to IR (Intermediate Representation) and sent to the
 Rust core for SQL generation.
 
 Query Building:
-    Use Model.objects for all queries:
+    Start queries on the model class:
         - filter(), exclude(): Add WHERE conditions
         - order_by(), limit(), offset(): Pagination
         - join(), prefetch(): Related objects
@@ -36,11 +36,11 @@ Aggregates:
 
 Example:
     # Get active adult users
-    users = await User.objects.filter(age__gte=18, status="active").all()
+    users = await User.filter(age__gte=18, status="active").all()
 
     # Complex query
     users = await (
-        User.objects
+        User
         .filter(Q(role="admin") | Q(is_superuser=True))
         .exclude(deleted=True)
         .order_by("-created_at")

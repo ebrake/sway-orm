@@ -1164,7 +1164,7 @@ def test_conflict_target_uses_declared_unique_column_sets():
         with pytest.raises(ValueError, match="invalid conflict target"):
             q.on_conflict_do_select(target)
     for action in [q.on_conflict_do_nothing, lambda: q.on_conflict_update(["code"])]:
-        with pytest.raises(ValueError, match="objects.create"):
+        with pytest.raises(ValueError, match=r"Model\.create"):
             action()
 
 

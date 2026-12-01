@@ -12,7 +12,7 @@ Public API:
 
     Queries:
         Query: SELECT query builder with Django-like filter syntax.
-        QueryManager: Model.objects manager for CRUD operations.
+        QueryManager: Model-bound query and CRUD methods.
         Q: Boolean expressions for complex filters (AND/OR/NOT).
         F: Database-side field references for expressions.
 
@@ -46,8 +46,8 @@ Example:
             is_table = True
 
     async with db.connect("postgresql://localhost/app"):
-        user = await User.objects.create(name="Alice")
-        users = await User.objects.filter(name__startswith="A").all()
+        user = await User.create(name="Alice")
+        users = await User.filter(name__startswith="A").all()
 """
 
 import warnings

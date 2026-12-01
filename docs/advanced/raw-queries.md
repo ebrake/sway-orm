@@ -22,7 +22,7 @@ for user in users:
 
 ### Connection Resolution
 
-`execute_raw()` uses the same connection resolution as `Model.objects`:
+`execute_raw()` uses the same connection resolution as `Model`:
 
 1. Active transaction (if inside `atomic()`)
 2. Named connection (`using="alias"`)
@@ -37,7 +37,7 @@ results = await execute_raw("SELECT * FROM metrics", using="analytics")
 
 # Inside transaction - automatically uses same transaction
 async with transaction.atomic():
-    await User.objects.create(name="Alice")
+    await User.create(name="Alice")
     await execute_raw(
         "INSERT INTO audit_log (user_id, action) VALUES ($1, $2)",
         [1, "created"]
@@ -53,12 +53,12 @@ Use raw SQL expressions in annotations:
 from sway import RawSQL
 
 # Custom SQL expression
-results = await User.objects.annotate(
+results = await User.annotate(
     name_length=RawSQL("LENGTH(name)")
 ).all()
 
 # Database-specific functions
-results = await User.objects.annotate(
+results = await User.annotate(
     created_date=RawSQL("DATE(created_at)")
 ).all()
 ```
@@ -68,7 +68,7 @@ results = await User.objects.annotate(
 Get the generated SQL without executing:
 
 ```python
-query = User.objects.filter(age__gte=18).order_by("-created_at").limit(10)
+query = User.filter(age__gte=18).order_by("-created_at").limit(10)
 
 # Get SQL and parameters
 sql, params = query.sql()
@@ -191,14 +191,14 @@ results = await execute_raw("""
 user_ids = [r["user_id"] for r in results]
 
 # Use in ORM query
-high_scorers = await User.objects.filter(id__in=user_ids).all()
+high_scorers = await User.filter(id__in=user_ids).all()
 ```
 
 ### Supplement ORM Queries
 
 ```python
 # ORM for basic query
-users = await User.objects.filter(status="active").all()
+users = await User.filter(status="active").all()
 
 # Raw SQL for complex aggregation
 user_ids = [u.id for u in users]
@@ -219,7 +219,7 @@ from sway import atomic, execute_raw
 
 async with atomic():
     # ORM operation
-    user = await User.objects.create(name="Alice")
+    user = await User.create(name="Alice")
 
     # Raw SQL in same transaction
     await execute_raw(
@@ -235,7 +235,7 @@ Analyze query performance:
 
 ```python
 # Using ORM explain
-plan = await User.objects.filter(age__gte=18).explain(analyze=True)
+plan = await User.filter(age__gte=18).explain(analyze=True)
 
 # Raw SQL explain
 results = await execute_raw("EXPLAIN ANALYZE SELECT * FROM users WHERE age >= 18")
@@ -247,7 +247,7 @@ results = await execute_raw("EXPLAIN ANALYZE SELECT * FROM users WHERE age >= 18
 
 ```python
 # Use ORM for standard operations
-users = await User.objects.filter(status="active").all()
+users = await User.filter(status="active").all()
 
 # Use raw SQL only for unsupported features
 results = await execute_raw(
@@ -296,7 +296,7 @@ Raw queries return raw values:
 
 ```python
 # ORM converts types
-user = await User.objects.get(id=1)
+user = await User.get(id=1)
 print(type(user.created_at))  # datetime
 
 # Raw may return strings (depends on driver and column type)
@@ -310,7 +310,7 @@ Raw queries return dictionaries, not model instances:
 
 ```python
 # ORM returns models
-users = await User.objects.all()
+users = await User.all()
 print(type(users[0]))  # User
 
 # Raw returns dicts

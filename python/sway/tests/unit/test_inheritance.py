@@ -195,11 +195,11 @@ class TestFieldMetadataInheritance:
         assert "price" in meta
 
 
-class TestManagerInheritance:
-    """Test that each model gets its own manager."""
+class TestQueryInheritance:
+    """Test that class-level queries bind to the model that invoked them."""
 
-    def test_each_model_has_own_manager(self):
-        """Test that each model class has its own manager instance."""
+    def test_each_model_builds_its_own_query(self):
+        """Test that unrelated models build queries for their own tables."""
 
         class ModelA(Model):
             id: int | None = Field(default=None, db_pk=True)
@@ -213,12 +213,11 @@ class TestManagerInheritance:
             class Meta:
                 is_table = True
 
-        assert ModelA.objects is not ModelB.objects
-        assert ModelA.objects.model_class is ModelA
-        assert ModelB.objects.model_class is ModelB
+        assert ModelA.query().model_class is ModelA
+        assert ModelB.query().model_class is ModelB
 
-    def test_subclass_has_own_manager(self):
-        """Test that subclass has its own manager."""
+    def test_subclass_query_binds_to_subclass(self):
+        """Test that inherited queries bind to the subclass."""
 
         class Parent(Model):
             id: int | None = Field(default=None, db_pk=True)
@@ -232,8 +231,8 @@ class TestManagerInheritance:
             class Meta:
                 is_table = True
 
-        assert Parent.objects is not Child.objects
-        assert Child.objects.model_class is Child
+        assert Parent.query().model_class is Parent
+        assert Child.query().model_class is Child
 
 
 class TestAbstractModels:
@@ -373,7 +372,7 @@ class TestQueryInheritance:
                 is_table = True
 
         # Should be able to filter on inherited 'level' field
-        ir = ErrorLog.objects.filter(level="ERROR").to_ir()
+        ir = ErrorLog.filter(level="ERROR").to_ir()
         assert ir["filter_tree"]["field"] == "level"
 
     def test_filter_on_child_field(self):
@@ -392,5 +391,5 @@ class TestQueryInheritance:
             class Meta:
                 is_table = True
 
-        ir = ClickEvent.objects.filter(element_id="btn-submit").to_ir()
+        ir = ClickEvent.filter(element_id="btn-submit").to_ir()
         assert ir["filter_tree"]["field"] == "element_id"

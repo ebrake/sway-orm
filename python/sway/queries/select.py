@@ -16,7 +16,7 @@ Architecture:
 Immutability:
     All methods return new Query instances via _clone(). The original is unchanged.
 
-    base = User.objects.filter(active=True)
+    base = User.filter(active=True)
     admins = base.filter(role="admin")  # base is unchanged
     users = base.filter(role="user")    # base is unchanged
 
@@ -41,7 +41,7 @@ Execution:
 
 Example:
     query = (
-        User.objects
+        User
         .filter(status="active")
         .exclude(role="bot")
         .order_by("-created_at")
@@ -187,7 +187,7 @@ class Query(
 
         Examples:
             async with atomic():
-                user = await User.objects.filter(id=1).for_update().first()
+                user = await User.filter(id=1).for_update().first()
                 user.balance -= 100
                 await user.save()
         """
@@ -208,7 +208,7 @@ class Query(
 
         Examples:
             async with atomic():
-                users = await User.objects.filter(status="active").for_share().all()
+                users = await User.filter(status="active").for_share().all()
                 # Other transactions can read but not modify these rows
         """
         clone = self._clone()

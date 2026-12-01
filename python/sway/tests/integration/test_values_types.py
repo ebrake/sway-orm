@@ -44,14 +44,14 @@ async def test_temporal_arrays_round_trip(db):
     durations = [timedelta(seconds=2, microseconds=3), timedelta(microseconds=-1)]
     dates = [date(2026, 11, 26)]
     times = [time(13, 4, 5, 6)]
-    await TemporalArray.objects.create(
+    await TemporalArray.create(
         using=db.name, durations=durations, dates=dates, times=times
     )
-    [row] = await TemporalArray.objects.all(using=db.name)
+    [row] = await TemporalArray.all(using=db.name)
     assert row.durations == durations
     assert row.dates == dates
     assert row.times == times
-    [projected] = await TemporalArray.objects.values().all(using=db.name)
+    [projected] = await TemporalArray.values().all(using=db.name)
     assert_matches_model(projected, row)
 
 
@@ -102,20 +102,20 @@ def assert_matches_model(projected, model):
     ],
 )
 async def test_values_match_hydrated_field_types(db, model, fields):
-    await model.objects.create(using=db.name, **fields)
-    [row] = await model.objects.all(using=db.name)
-    [values] = await model.objects.values().all(using=db.name)
+    await model.create(using=db.name, **fields)
+    [row] = await model.all(using=db.name)
+    [values] = await model.values().all(using=db.name)
     assert values.keys() == model.model_fields.keys()
     assert_matches_model(values, row)
 
 
 @pytest.mark.asyncio
 async def test_typed_terminals_and_union(db):
-    left = await AllTypes.objects.create(uuid_val=UUID_VALUE, using=db.name)
+    left = await AllTypes.create(uuid_val=UUID_VALUE, using=db.name)
     other_uuid = UUID(int=20)
-    right = await AllTypes.objects.create(uuid_val=other_uuid, using=db.name)
+    right = await AllTypes.create(uuid_val=other_uuid, using=db.name)
 
-    query = AllTypes.objects.filter(id=left.id)
+    query = AllTypes.filter(id=left.id)
     assert await query.values("uuid_val").first(using=db.name) == {
         "uuid_val": UUID_VALUE
     }
@@ -125,7 +125,7 @@ async def test_typed_terminals_and_union(db):
     )
 
     left_arm = query.values_list("uuid_val", flat=True)
-    right_arm = AllTypes.objects.filter(id=right.id).values_list("uuid_val", flat=True)
+    right_arm = AllTypes.filter(id=right.id).values_list("uuid_val", flat=True)
     assert await left_arm.get(using=db.name) == UUID_VALUE
     assert set(await left_arm.union(right_arm).all(using=db.name)) == {
         UUID_VALUE,
@@ -138,20 +138,20 @@ async def test_typed_terminals_and_union(db):
 
 @pytest.mark.asyncio
 async def test_typed_join_and_grouped_long_label(db):
-    tenant = await Tenant.objects.create(
+    tenant = await Tenant.create(
         uuid=UUID_VALUE, name="Acme", duration=timedelta(seconds=90), using=db.name
     )
     label = (
         "customer_facing_reporting_label_that_exceeds_the_postgresql_identifier_limit"
     )
-    await TenantItem.objects.create(
+    await TenantItem.create(
         tenant_uuid=tenant.uuid,
         exists=timedelta(seconds=15),
         customer_facing_reporting_label_that_exceeds_the_postgresql_identifier_limit="Acme West",
         using=db.name,
     )
 
-    joined = TenantItem.objects.join("tenant").values()
+    joined = TenantItem.join("tenant").values()
     [row] = await joined.all(using=db.name)
     assert row["tenant__uuid"] == UUID_VALUE
     assert row["tenant__duration"] == timedelta(seconds=90)
@@ -161,7 +161,7 @@ async def test_typed_join_and_grouped_long_label(db):
 
     group = (label, "tenant__uuid", "tenant__duration")
     [grouped] = await (
-        TenantItem.objects.filter()
+        TenantItem.filter()
         .group_by(*group)
         .annotate(n=Count("*"))
         .values(*group, "n")
@@ -180,8 +180,8 @@ async def test_typed_summary_annotations_and_shortcuts(db):
     first = timedelta(microseconds=2)
     last = timedelta(seconds=120, microseconds=3)
     for duration in (first, last):
-        await TdModel.objects.create(duration=duration, using=db.name)
-    query = TdModel.objects.filter()
+        await TdModel.create(duration=duration, using=db.name)
+    query = TdModel.filter()
     expected = {
         "duration": first,
         "maximum": last,
@@ -205,7 +205,7 @@ async def test_typed_summary_annotations_and_shortcuts(db):
     assert await query.avg("duration", using=db.name) == expected["average"]
 
     for number, price, day in [(2, "1.25", 1), (3, "2.50", 2)]:
-        await AllTypes.objects.create(
+        await AllTypes.create(
             int_val=number,
             float_val=number / 2,
             decimal_val=Decimal(price),
@@ -213,7 +213,7 @@ async def test_typed_summary_annotations_and_shortcuts(db):
             using=db.name,
         )
     [row] = await (
-        AllTypes.objects.annotate(
+        AllTypes.annotate(
             total=Sum("int_val"),
             average=Avg("int_val"),
             price=Avg("decimal_val"),
@@ -251,17 +251,17 @@ async def test_typed_summary_annotations_and_shortcuts(db):
         float,
         date,
     ]
-    assert type(await AllTypes.objects.sum("int_val", using=db.name)) is int
-    assert type(await AllTypes.objects.avg("int_val", using=db.name)) is float
-    assert await AllTypes.objects.sum("decimal_val", using=db.name) == Decimal("3.75")
-    assert await AllTypes.objects.avg("decimal_val", using=db.name) == Decimal("1.875")
+    assert type(await AllTypes.sum("int_val", using=db.name)) is int
+    assert type(await AllTypes.avg("int_val", using=db.name)) is float
+    assert await AllTypes.sum("decimal_val", using=db.name) == Decimal("3.75")
+    assert await AllTypes.avg("decimal_val", using=db.name) == Decimal("1.875")
 
-    await AllTypes.objects.create(int_val=2**63 - 1, bool_val=True, using=db.name)
-    await AllTypes.objects.create(int_val=1, bool_val=True, using=db.name)
+    await AllTypes.create(int_val=2**63 - 1, bool_val=True, using=db.name)
+    await AllTypes.create(int_val=1, bool_val=True, using=db.name)
     overflow = Decimal(2**63)
-    assert await AllTypes.objects.sum("int_val", using=db.name) == overflow + 5
+    assert await AllTypes.sum("int_val", using=db.name) == overflow + 5
     sums = await (
-        AllTypes.objects.filter()
+        AllTypes.filter()
         .group_by("bool_val")
         .annotate(total=Sum("int_val"))
         .values_list("bool_val", "total")
@@ -275,9 +275,9 @@ async def test_typed_summary_annotations_and_shortcuts(db):
 
 @pytest.mark.asyncio
 async def test_scalar_aliases_preserve_uuid(db):
-    await AllTypes.objects.create(uuid_val=UUID_VALUE, using=db.name)
+    await AllTypes.create(uuid_val=UUID_VALUE, using=db.name)
     [uuids] = await (
-        AllTypes.objects.annotate(
+        AllTypes.annotate(
             copy=F("uuid_val"), first_uuid=Coalesce("uuid_val", None)
         )
         .values("copy", "first_uuid")
@@ -319,7 +319,7 @@ async def test_timetz_and_untyped_uuid_array_values_and_kinds(db):
     )
 
     aware_time = time(12, 30, 0, 1, tzinfo=timezone(timedelta(hours=2)))
-    clocks = TypedWireRow.objects.values("clock", "clocks", "text_ids", "amount")
+    clocks = TypedWireRow.values("clock", "clocks", "text_ids", "amount")
     [row] = await clocks.all(client=db)
     assert row == {
         "clock": aware_time,
@@ -328,7 +328,7 @@ async def test_timetz_and_untyped_uuid_array_values_and_kinds(db):
         "amount": "1.00",
     }
 
-    aggregated = TypedWireRow.objects.annotate(ids=RawSQL("array_agg(id)")).values(
+    aggregated = TypedWireRow.annotate(ids=RawSQL("array_agg(id)")).values(
         "ids"
     )
     assert await aggregated.all(client=db) == [{"ids": [UUID_VALUE]}]
@@ -341,7 +341,7 @@ async def test_timetz_and_untyped_uuid_array_values_and_kinds(db):
     ]
 
     [aliases] = await (
-        TypedWireRow.objects.annotate(
+        TypedWireRow.annotate(
             copy=F("amount"),
             pass_through=Coalesce("amount", "backup"),
             dotted_copy=F("external_id"),
@@ -358,10 +358,10 @@ async def test_timetz_and_untyped_uuid_array_values_and_kinds(db):
         "text_ids_copy": [str(UUID_VALUE)],
         "widened": Decimal("1.5"),
     }
-    assert await TypedWireRow.objects.min("typed_wire_row.amount", client=db) == "1.00"
-    assert await TypedWireRow.objects.max("amount", client=db) == "1.00"
+    assert await TypedWireRow.min("typed_wire_row.amount", client=db) == "1.00"
+    assert await TypedWireRow.max("amount", client=db) == "1.00"
     [grouped] = await (
-        TypedWireRow.objects.filter()
+        TypedWireRow.filter()
         .group_by("amount")
         .annotate(smallest=Min("typed_wire_row.amount"), largest=Max("amount"))
         .values("amount", "smallest", "largest")
@@ -372,10 +372,10 @@ async def test_timetz_and_untyped_uuid_array_values_and_kinds(db):
 
 @pytest.mark.asyncio
 async def test_long_annotation_alias_keeps_wire_value(db):
-    await AllTypes.objects.create(uuid_val=UUID_VALUE, using=db.name)
+    await AllTypes.create(uuid_val=UUID_VALUE, using=db.name)
     alias = "é" * 32
     truncated = "é" * 31
-    annotated = AllTypes.objects.annotate(**{alias: F("uuid_val")}).values(alias)
+    annotated = AllTypes.annotate(**{alias: F("uuid_val")}).values(alias)
     assert await annotated.all(client=db) == [{truncated: str(UUID_VALUE)}]
     assert await annotated.values_list(alias, flat=True).all(client=db) == [None]
     assert await annotated.group_by(alias).all(client=db) == [
@@ -412,7 +412,7 @@ async def test_special_temporal_and_numeric_values_are_preserved(db):
         "ARRAY['Infinity'::numeric, '-Infinity'::numeric, NULL, 1.25], 9007199254740992)",
         client=db,
     )
-    query = SpecialValues.objects.filter()
+    query = SpecialValues.filter()
     [row] = await query.values(
         "stamp", "day", "clock", "clocks", "amount", "amounts"
     ).all(client=db)

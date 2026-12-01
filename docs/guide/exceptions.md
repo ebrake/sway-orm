@@ -10,7 +10,7 @@ All Sway exceptions inherit from `SwayError`, allowing catch-all handling:
 from sway import SwayError
 
 try:
-    user = await User.objects.get(id=999)
+    user = await User.get(id=999)
 except SwayError as e:
     print(f"ORM error: {e}")
 ```
@@ -68,7 +68,7 @@ class FieldError(SwayError):
 
 ```python
 try:
-    await User.objects.filter(nonexistent_field="value").all()
+    await User.filter(nonexistent_field="value").all()
 except FieldError as e:
     print(f"Field error: {e}")
     # "User has no field 'nonexistent_field'"
@@ -76,7 +76,7 @@ except FieldError as e:
 
 ```python
 try:
-    user = await User.objects.get(id=1)
+    user = await User.get(id=1)
     await user.save(update_fields=["invalid_field"])
 except FieldError as e:
     print(f"Invalid field: {e}")
@@ -97,7 +97,7 @@ class FieldLookupError(SwayError):
 
 ```python
 try:
-    await User.objects.filter(name__unknown="value").all()
+    await User.filter(name__unknown="value").all()
 except FieldLookupError as e:
     print(f"Lookup error: {e}")
     # "Unsupported lookup 'unknown' for field 'name'"
@@ -120,7 +120,7 @@ class FieldLookupValueError(FieldLookupError):
 
 ```python
 try:
-    await User.objects.filter(id__in="not_a_list").all()
+    await User.filter(id__in="not_a_list").all()
 except FieldLookupValueError as e:
     print(f"Value error: {e}")
     # "Lookup 'in' does not accept string values; use a sequence"
@@ -128,7 +128,7 @@ except FieldLookupValueError as e:
 
 ```python
 try:
-    await User.objects.filter(age__gte=None).all()
+    await User.filter(age__gte=None).all()
 except FieldLookupValueError as e:
     print(f"Value error: {e}")
     # "Lookup 'gte' requires a non-null value"
@@ -136,7 +136,7 @@ except FieldLookupValueError as e:
 
 ```python
 try:
-    await User.objects.filter(age__between=(18,)).all()
+    await User.filter(age__between=(18,)).all()
 except FieldLookupValueError as e:
     print(f"Value error: {e}")
     # "Lookup 'between' requires a tuple/list of two values"
@@ -159,7 +159,7 @@ class ManagerError(SwayError):
 
 ```python
 try:
-    await User.objects.create()  # No data provided
+    await User.create()  # No data provided
 except ManagerError as e:
     print(f"Manager error: {e}")
     # "create() requires an instance or field values"
@@ -188,7 +188,7 @@ class NotFoundError(ManagerError):
 
 ```python
 try:
-    user = await User.objects.get(id=999999)
+    user = await User.get(id=999999)
 except NotFoundError as e:
     print(f"Not found: {e}")
     # "User matching query not found"
@@ -198,13 +198,13 @@ except NotFoundError as e:
 
 ```python
 # Option 1: Use get_or_none
-user = await User.objects.get_or_none(id=user_id)
+user = await User.get_or_none(id=user_id)
 if user is None:
     return {"error": "User not found"}
 
 # Option 2: Catch exception
 try:
-    user = await User.objects.get(id=user_id)
+    user = await User.get(id=user_id)
 except NotFoundError:
     raise HTTPException(404, "User not found")
 ```
@@ -222,7 +222,7 @@ class MultipleObjectsReturned(ManagerError):
 
 ```python
 try:
-    user = await User.objects.get(status="active")  # Many active users!
+    user = await User.get(status="active")  # Many active users!
 except MultipleObjectsReturned as e:
     print(f"Multiple found: {e}")
     # "Query for User returned multiple objects"
@@ -232,10 +232,10 @@ except MultipleObjectsReturned as e:
 
 ```python
 # Use unique fields for get()
-user = await User.objects.get(email="alice@example.com")
+user = await User.get(email="alice@example.com")
 
 # Or use first() for non-unique queries
-user = await User.objects.filter(status="active").first()
+user = await User.filter(status="active").first()
 ```
 
 ### IntegrityError
@@ -254,7 +254,7 @@ class IntegrityError(ManagerError):
 
 ```python
 try:
-    await User.objects.create(email="duplicate@example.com")
+    await User.create(email="duplicate@example.com")
 except IntegrityError as e:
     print(f"Constraint violation: {e}")
     # May contain: "UNIQUE constraint failed: users.email"
@@ -265,12 +265,12 @@ except IntegrityError as e:
 ```python
 # Handle duplicate key
 try:
-    user = await User.objects.create(email=email)
+    user = await User.create(email=email)
 except IntegrityError:
-    user = await User.objects.get(email=email)
+    user = await User.get(email=email)
 
 # Or use get_or_create
-user, created = await User.objects.get_or_create(
+user, created = await User.get_or_create(
     email=email,
     defaults={"name": name}
 )
@@ -293,7 +293,7 @@ The kind is reported by the Rust driver through sqlx's PostgreSQL error kinds; n
 from sway import UniqueViolationError, ForeignKeyViolationError
 
 try:
-    await User.objects.create(email="alice@example.com")
+    await User.create(email="alice@example.com")
 except UniqueViolationError:
     raise HTTPException(409, "Email already registered")
 except ForeignKeyViolationError:
@@ -314,14 +314,14 @@ from sway import NotFoundError, IntegrityError, SwayError
 @app.get("/users/{user_id}")
 async def get_user(user_id: int):
     try:
-        return await User.objects.get(id=user_id)
+        return await User.get(id=user_id)
     except NotFoundError:
         raise HTTPException(404, "User not found")
 
 @app.post("/users")
 async def create_user(data: UserCreate):
     try:
-        return await User.objects.create(**data.model_dump())
+        return await User.create(**data.model_dump())
     except IntegrityError:
         raise HTTPException(409, "User already exists")
     except SwayError as e:
@@ -337,8 +337,8 @@ from sway.db import transaction
 async def transfer(from_id: int, to_id: int, amount: Decimal):
     try:
         async with transaction.atomic():
-            from_user = await User.objects.filter(id=from_id).for_update().first()
-            to_user = await User.objects.filter(id=to_id).for_update().first()
+            from_user = await User.filter(id=from_id).for_update().first()
+            to_user = await User.filter(id=to_id).for_update().first()
 
             if from_user is None or to_user is None:
                 raise NotFoundError("User not found")
@@ -346,8 +346,8 @@ async def transfer(from_id: int, to_id: int, amount: Decimal):
             if from_user.balance < amount:
                 raise ValueError("Insufficient balance")
 
-            await User.objects.filter(id=from_id).update(balance=F("balance") - amount)
-            await User.objects.filter(id=to_id).update(balance=F("balance") + amount)
+            await User.filter(id=from_id).update(balance=F("balance") - amount)
+            await User.filter(id=to_id).update(balance=F("balance") + amount)
 
     except IntegrityError:
         # Transaction automatically rolled back
@@ -359,7 +359,7 @@ async def transfer(from_id: int, to_id: int, amount: Decimal):
 ```python
 async def get_user_with_fallback(user_id: int) -> User | None:
     try:
-        return await User.objects.get(id=user_id)
+        return await User.get(id=user_id)
     except NotFoundError:
         return None
     except SwayError as e:

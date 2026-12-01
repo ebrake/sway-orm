@@ -60,28 +60,28 @@ async def _drop_enum_roundtrip_schema(database: AsyncDatabase, dialect: str) -> 
 class TestEnumRoundTrip:
     @pytest.mark.asyncio
     async def test_create_filter_update_fetch_scalar_and_array(self, enum_db):
-        created = await EnumRoundTrip.objects.create(
+        created = await EnumRoundTrip.create(
             status=LiveStatus.DRAFT,
             labels=[LiveStatus.DRAFT, LiveStatus.PUBLISHED],
             using=enum_db.name,
         )
 
-        fetched = await EnumRoundTrip.objects.get(id=created.id, using=enum_db.name)
+        fetched = await EnumRoundTrip.get(id=created.id, using=enum_db.name)
         assert fetched.status is LiveStatus.DRAFT
         assert fetched.labels == [LiveStatus.DRAFT, LiveStatus.PUBLISHED]
 
-        matched = await EnumRoundTrip.objects.filter(
+        matched = await EnumRoundTrip.filter(
             status=LiveStatus.DRAFT
         ).get(using=enum_db.name)
         assert matched.id == created.id
 
-        affected = await EnumRoundTrip.objects.filter(id=created.id).update(
+        affected = await EnumRoundTrip.filter(id=created.id).update(
             status="published",
             labels=["published", LiveStatus.ARCHIVED],
             using=enum_db.name,
         )
         assert affected == 1
 
-        updated = await EnumRoundTrip.objects.get(id=created.id, using=enum_db.name)
+        updated = await EnumRoundTrip.get(id=created.id, using=enum_db.name)
         assert updated.status is LiveStatus.PUBLISHED
         assert updated.labels == [LiveStatus.PUBLISHED, LiveStatus.ARCHIVED]

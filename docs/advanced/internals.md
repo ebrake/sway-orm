@@ -276,7 +276,7 @@ driver streams them.
 
 ```python
 # Python query
-User.objects.filter(age__gte=18, status="active").order_by("-created_at").limit(10)
+User.filter(age__gte=18, status="active").order_by("-created_at").limit(10)
 
 # Generated IR (Python dict → MessagePack)
 {
@@ -383,7 +383,7 @@ python your_script.py
 ### Inspect IR
 
 ```python
-query = User.objects.filter(age__gte=18)
+query = User.filter(age__gte=18)
 ir = query.to_ir()
 from pprint import pprint
 pprint(ir)

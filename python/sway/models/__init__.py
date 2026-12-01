@@ -5,7 +5,7 @@ This module provides the core model system built on Pydantic v2:
 Classes:
     Model: Base class for all database models. Provides:
         - Automatic table name generation from class name
-        - QueryManager via Model.objects for CRUD operations
+        - Class-level query and CRUD methods
         - save(), delete(), refresh() instance methods
         - Lifecycle hooks: pre_save, post_save, pre_delete, post_delete
 

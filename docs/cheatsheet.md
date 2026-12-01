@@ -36,14 +36,14 @@ Complete API reference.
 <tr><td><code>pre_delete()</code></td><td>override</td><td>—</td><td>Hook before delete</td></tr>
 <tr><td><code>post_delete()</code></td><td>override</td><td>—</td><td>Hook after delete</td></tr>
 <tr><th colspan="4">Manager Methods</th></tr>
-<tr><td><code>create()</code></td><td><code>User.objects.create(name="John")</code></td><td><code>Model</code></td><td>Insert + return</td></tr>
-<tr><td><code>bulk_create()</code></td><td><code>User.objects.bulk_create([...])</code></td><td><code>list[Model]</code></td><td>Bulk INSERT</td></tr>
-<tr><td><code>bulk_update()</code></td><td><code>User.objects.bulk_update([...], ["age"])</code></td><td><code>int</code></td><td>Bulk UPDATE</td></tr>
-<tr><td><code>get()</code></td><td><code>User.objects.get(id=42)</code></td><td><code>Model</code></td><td>Raises if 0 or &gt;1</td></tr>
-<tr><td><code>get_or_none()</code></td><td><code>User.objects.get_or_none(id=42)</code></td><td><code>Model | None</code></td><td>None if not found</td></tr>
-<tr><td><code>get_or_create()</code></td><td><code>User.objects.get_or_create(email="...")</code></td><td><code>(Model, bool)</code></td><td>Atomic</td></tr>
-<tr><td><code>update_or_create()</code></td><td><code>User.objects.update_or_create(email="...", defaults={"name": "A"})</code></td><td><code>(Model, bool)</code></td><td>Get, update, or create</td></tr>
-<tr><td><code>count()</code></td><td><code>User.objects.count()</code></td><td><code>int</code></td><td>Count all</td></tr>
+<tr><td><code>create()</code></td><td><code>User.create(name="John")</code></td><td><code>Model</code></td><td>Insert + return</td></tr>
+<tr><td><code>bulk_create()</code></td><td><code>User.bulk_create([...])</code></td><td><code>list[Model]</code></td><td>Bulk INSERT</td></tr>
+<tr><td><code>bulk_update()</code></td><td><code>User.bulk_update([...], ["age"])</code></td><td><code>int</code></td><td>Bulk UPDATE</td></tr>
+<tr><td><code>get()</code></td><td><code>User.get(id=42)</code></td><td><code>Model</code></td><td>Raises if 0 or &gt;1</td></tr>
+<tr><td><code>get_or_none()</code></td><td><code>User.get_or_none(id=42)</code></td><td><code>Model | None</code></td><td>None if not found</td></tr>
+<tr><td><code>get_or_create()</code></td><td><code>User.get_or_create(email="...")</code></td><td><code>(Model, bool)</code></td><td>Atomic</td></tr>
+<tr><td><code>update_or_create()</code></td><td><code>User.update_or_create(email="...", defaults={"name": "A"})</code></td><td><code>(Model, bool)</code></td><td>Get, update, or create</td></tr>
+<tr><td><code>count()</code></td><td><code>User.count()</code></td><td><code>int</code></td><td>Count all</td></tr>
 <tr><th colspan="4">Query Builder</th></tr>
 <tr><td><code>filter()</code></td><td><code>.filter(is_active=True, age__gte=18)</code></td><td><code>Query</code></td><td>WHERE conditions</td></tr>
 <tr><td><code>exclude()</code></td><td><code>.exclude(status="banned")</code></td><td><code>Query</code></td><td>WHERE NOT</td></tr>
@@ -102,10 +102,10 @@ Complete API reference.
 
 ```python
 # Simple query
-users = await User.objects.filter(is_active=True, age__gte=18).all()
+users = await User.filter(is_active=True, age__gte=18).all()
 
 # With prefetch and ordering
-users = await User.objects \
+users = await User \
     .prefetch("posts") \
     .filter(is_active=True) \
     .order_by("-created_at") \
@@ -113,39 +113,39 @@ users = await User.objects \
     .all()
 
 # Join for FK
-posts = await Post.objects.join("author").filter(status="draft").all()
+posts = await Post.join("author").filter(status="draft").all()
 
 # Get single object
-user = await User.objects.get(id=42)
-user = await User.objects.get_or_none(email="test@test.com")
+user = await User.get(id=42)
+user = await User.get_or_none(email="test@test.com")
 ```
 
 ### Complex Conditions
 
 ```python
 # Q expressions
-users = await User.objects.filter(
+users = await User.filter(
     Q(age__gte=18) & (Q(status="active") | Q(status="premium"))
 ).all()
 
 # Exclusion
-users = await User.objects.exclude(status="banned").all()
+users = await User.exclude(status="banned").all()
 ```
 
 ### Create
 
 ```python
 # Simple create
-user = await User.objects.create(name="John", age=25)
+user = await User.create(name="John", age=25)
 
 # Get or create
-user, created = await User.objects.get_or_create(
+user, created = await User.get_or_create(
     email="test@test.com",
     defaults={"name": "John", "age": 25}
 )
 
 # Bulk create
-users = await User.objects.bulk_create([
+users = await User.bulk_create([
     User(name="John", age=25),
     User(name="Jane", age=30),
 ])
@@ -159,19 +159,19 @@ user.age = 26
 await user.save()
 
 # Partial update via Query (returns affected row count)
-count = await User.objects.filter(is_active=False).update(status="archived")
+count = await User.filter(is_active=False).update(status="archived")
 
 # With returning=True to get updated model instances
-users = await User.objects.filter(is_active=False).update(status="archived", returning=True)
+users = await User.filter(is_active=False).update(status="archived", returning=True)
 
 # Atomic update with F()
-count = await User.objects.filter(id=42).update(views=F("views") + 1)
+count = await User.filter(id=42).update(views=F("views") + 1)
 
 # Atomic increment
-count = await Post.objects.filter(id=42).increment("views", by=1)
+count = await Post.filter(id=42).increment("views", by=1)
 
 # Bulk update
-count = await User.objects.bulk_update(
+count = await User.bulk_update(
     [user1, user2, user3],
     fields=["status", "updated_at"]
 )
@@ -184,57 +184,57 @@ count = await User.objects.bulk_update(
 await user.delete()
 
 # Bulk delete via Query
-count = await User.objects.filter(is_active=False).delete()
+count = await User.filter(is_active=False).delete()
 ```
 
 ### Aggregation
 
 ```python
 # Annotate - add computed fields
-users = await User.objects \
+users = await User \
     .annotate(posts_count=Count("posts")) \
     .filter(posts_count__gt=5) \
     .all()
 
 # Group by + having
-stats = await Post.objects \
+stats = await Post \
     .group_by("status") \
     .annotate(count=Count("id"), avg_views=Avg("views")) \
     .having(count__gte=10) \
     .all()
 
 # Terminal aggregates
-total_views = await Post.objects.filter(status="published").sum("views")
-avg_age = await User.objects.filter(is_active=True).avg("age")
-max_price = await Product.objects.max("price")
+total_views = await Post.filter(status="published").sum("views")
+avg_age = await User.filter(is_active=True).avg("age")
+max_price = await Product.max("price")
 ```
 
 ### Count & Exists
 
 ```python
 # Count with filters
-count = await User.objects.filter(is_active=True).count()
+count = await User.filter(is_active=True).count()
 
 # Count all
-count = await User.objects.count()
+count = await User.count()
 
 # Exists (faster than count for existence check)
-has_active = await User.objects.filter(is_active=True).exists()
+has_active = await User.filter(is_active=True).exists()
 ```
 
 ### Values & Values List
 
 ```python
 # Dictionaries instead of models (values is a builder, requires .all())
-users_data = await User.objects.filter(is_active=True).values("id", "name", "email").all()
+users_data = await User.filter(is_active=True).values("id", "name", "email").all()
 # [{"id": 1, "name": "John", "email": "..."}, ...]
 
 # Flat list
-user_ids = await User.objects.filter(is_active=True).values_list("id", flat=True).all()
+user_ids = await User.filter(is_active=True).values_list("id", flat=True).all()
 # [1, 2, 3, 4, ...]
 
 # Tuples
-user_pairs = await User.objects.values_list("id", "name").all()
+user_pairs = await User.values_list("id", "name").all()
 # [(1, "John"), (2, "Jane"), ...]
 ```
 
@@ -242,16 +242,16 @@ user_pairs = await User.objects.values_list("id", "name").all()
 
 ```python
 # Union
-active = User.objects.filter(status="active")
-premium = User.objects.filter(status="premium")
+active = User.filter(status="active")
+premium = User.filter(status="premium")
 combined = await active.union(premium).all()
 
 # Distinct
-unique_statuses = await Post.objects.distinct().values_list("status", flat=True).all()
+unique_statuses = await Post.distinct().values_list("status", flat=True).all()
 
 # First / Last
-newest = await Post.objects.order_by("-created_at").first()
-oldest = await Post.objects.order_by("created_at").first()
+newest = await Post.order_by("-created_at").first()
+oldest = await Post.order_by("created_at").first()
 ```
 
 ### Transactions
@@ -261,22 +261,22 @@ from sway.db import transaction
 
 # Django-style atomic transactions
 async with transaction.atomic():
-    user = await User.objects.create(name="John")
-    await Post.objects.create(author_id=user.id, title="First post")
+    user = await User.create(name="John")
+    await Post.create(author_id=user.id, title="First post")
     # Rollback on exception
 
 # Nested transactions (savepoints)
 async with transaction.atomic():
-    user = await User.objects.create(name="John")
+    user = await User.create(name="John")
     async with transaction.atomic():  # Creates savepoint
-        await Post.objects.create(author_id=user.id, title="First post")
+        await Post.create(author_id=user.id, title="First post")
 ```
 
 ### Introspection
 
 ```python
 # Get SQL query
-qs = User.objects.filter(age__gte=18).order_by("-created_at")
+qs = User.filter(age__gte=18).order_by("-created_at")
 sql, params = qs.sql()
 print(f"SQL: {sql}")
 print(f"Params: {params}")
@@ -297,10 +297,10 @@ plan = await qs.explain(analyze=True)
 
 ```python
 # Use replica for reading
-users = await User.objects.filter(is_active=True).all(using="replica")
+users = await User.filter(is_active=True).all(using="replica")
 
 # Write to master
-user = await User.objects.create(name="John", using="master")
+user = await User.create(name="John", using="master")
 ```
 
 ---
@@ -338,21 +338,21 @@ user = await User.objects.create(name="John", using="master")
 
 ```python
 # Reuse Query for multiple operations
-active = User.objects.filter(is_active=True)
+active = User.filter(is_active=True)
 count = await active.count()
 users = await active.all()
 
 # Use bulk operations for performance
-await User.objects.bulk_create([user1, user2, user3])
+await User.bulk_create([user1, user2, user3])
 
 # Use prefetch to load related objects
-users = await User.objects.prefetch("posts").all()
+users = await User.prefetch("posts").all()
 
 # Use F() for atomic updates
-await Post.objects.filter(id=42).update(views=F("views") + 1)
+await Post.filter(id=42).update(views=F("views") + 1)
 
 # Check existence with exists(), not count()
-if await User.objects.filter(email=email).exists():
+if await User.filter(email=email).exists():
     ...
 ```
 
@@ -360,12 +360,12 @@ if await User.objects.filter(email=email).exists():
 
 ```python
 # Don't query in a loop
-users = await User.objects.all()
+users = await User.all()
 for user in users:
-    posts = await Post.objects.filter(author_id=user.id).all()  # ❌ Multiple queries
+    posts = await Post.filter(author_id=user.id).all()  # ❌ Multiple queries
 
 # Use prefetch instead:
-users = await User.objects.prefetch("posts").all()  # ✅ Two queries total
+users = await User.prefetch("posts").all()  # ✅ Two queries total
 
 # Don't save() in a loop for bulk updates
 for user in users:
@@ -373,11 +373,11 @@ for user in users:
     await user.save()  # ❌
 
 # Use bulk_update or update():
-await User.objects.filter(id__in=ids).update(status="archived")  # ✅
+await User.filter(id__in=ids).update(status="archived")  # ✅
 
 # Don't forget .all() for Query
-users = await User.objects.filter(is_active=True)  # ❌ Returns Query
-users = await User.objects.filter(is_active=True).all()  # ✅
+users = await User.filter(is_active=True)  # ❌ Returns Query
+users = await User.filter(is_active=True).all()  # ✅
 ```
 
 ---
@@ -388,7 +388,7 @@ users = await User.objects.filter(is_active=True).all()  # ✅
 
 ```python
 # These methods DON'T execute SQL, they just build Query
-qs = User.objects.filter(is_active=True)  # Query object
+qs = User.filter(is_active=True)  # Query object
 qs = qs.prefetch("posts")                  # Query object
 qs = qs.order_by("-created_at")            # Query object
 
@@ -400,11 +400,11 @@ users = await qs.all()  # ← SELECT executes here
 
 ```python
 # join() - for FK (single query with JOIN)
-posts = await Post.objects.join("author").all()
+posts = await Post.join("author").all()
 # SQL: SELECT * FROM posts JOIN users ON ...
 
 # prefetch() - for reverse FK / M2M (separate query)
-users = await User.objects.prefetch("posts").all()
+users = await User.prefetch("posts").all()
 # SQL: SELECT * FROM users;
 #      SELECT * FROM posts WHERE author_id IN (...);
 ```

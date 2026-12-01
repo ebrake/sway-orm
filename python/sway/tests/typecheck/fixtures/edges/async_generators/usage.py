@@ -22,4 +22,4 @@ async def main(event: Event) -> None:
         assert_type(item, Event)
 
     assert_type(await count_events(), int)
-    assert_type(await Event.objects.create(_skip_hooks=True, kind="created"), Event)
+    assert_type(await Event.create(_skip_hooks=True, kind="created"), Event)

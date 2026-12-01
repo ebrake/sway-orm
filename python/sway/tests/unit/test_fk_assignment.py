@@ -95,7 +95,7 @@ async def test_default_non_pk_target_requires_provenance():
         _prepare_fk_columns(post, None)
 
     stub = StubExecuteClient([factory_author_row(author)])
-    await FactoryAuthor.objects.create(instance=author, client=stub)
+    await FactoryAuthor.create(instance=author, client=stub)
     _prepare_fk_columns(post, None)
     assert post.reviewer_code == author.code
 
@@ -299,7 +299,7 @@ async def test_create_kwargs_preserves_supplied_fk(returning):
     result = post_row(9) if returning else {"affected": 1, "inserted_ids": [1]}
     stub = StubExecuteClient([result])
 
-    post = await Post.objects.create(title="Post", author=author, client=stub)
+    post = await Post.create(title="Post", author=author, client=stub)
 
     assert stub.calls[0]["values"] == {"title": "Post", "author_id": 9}
     assert post.id == 1
@@ -312,7 +312,7 @@ async def test_create_kwargs_preserves_supplied_fk(returning):
 async def test_create_kwargs_discards_fk_object_when_returned_key_changes():
     stub = StubExecuteClient([post_row(10)])
 
-    post = await Post.objects.create(title="Post", author=Author(id=9), client=stub)
+    post = await Post.create(title="Post", author=Author(id=9), client=stub)
 
     assert post.author_id == 10
     assert post.author is None
@@ -340,7 +340,7 @@ async def test_create_kwargs_leaves_cached_validator_result_untouched(returning)
             if returning
             else {"affected": 1, "inserted_ids": [post_id]}
         )
-        post = await CachedPost.objects.create(
+        post = await CachedPost.create(
             title="Post", author=author, client=StubExecuteClient([result])
         )
         if post_id == 1:
@@ -379,7 +379,7 @@ async def test_create_kwargs_checks_returned_fk_before_validation(returned_key):
     tenant = Tenant(code="abc")
     result = {"columns": ["id", "tenant_id"], "rows": [[1, returned_key]]}
 
-    account = await Account.objects.create(
+    account = await Account.create(
         id=1, tenant=tenant, client=StubExecuteClient([result])
     )
 
@@ -397,7 +397,7 @@ async def test_create_kwargs_preserves_supplied_uuid_fk_from_returning():
     author = FactoryAuthor(id=uuid4())
     result = {"columns": ["id", "author_id"], "rows": [[1, str(author.id)]]}
 
-    post = await FactoryPost.objects.create(
+    post = await FactoryPost.create(
         author=author, client=StubExecuteClient([result])
     )
 
@@ -420,7 +420,7 @@ async def test_create_kwargs_records_only_supplied_reverse_relation(supplied):
     data = {"authors": [author]} if supplied else {}
     stub = StubExecuteClient([{"affected": 1, "inserted_ids": [1]}])
 
-    group = await FactoryGroup.objects.create(name="group", client=stub, **data)
+    group = await FactoryGroup.create(name="group", client=stub, **data)
 
     assert stub.calls[0]["values"] == {"name": "group"}
     assert group.id == 1
@@ -523,7 +523,7 @@ async def test_bulk_create_writes_fk_for_dicts_and_instances():
     author = Author(id=9)
     post = Post.model_validate({"author": author})
     stub = StubExecuteClient([{"inserted_ids": [1, 2]}])
-    await Post.objects.bulk_create([{"author": author}, post], client=stub)
+    await Post.bulk_create([{"author": author}, post], client=stub)
     assert [row["author_id"] for row in stub.calls[0]["bulk_values"]] == [9, 9]
 
 
@@ -533,7 +533,7 @@ async def test_bulk_update_resolves_fk_name_to_column():
     assigned.author = Author(id=9)
     loaded = Post(id=2, author_id=10)
     stub = StubExecuteClient([{"affected": 2}])
-    affected = await Post.objects.bulk_update(
+    affected = await Post.bulk_update(
         [assigned, loaded], ["author"], client=stub
     )
     assert affected == 2
@@ -547,9 +547,9 @@ async def test_bulk_update_resolves_fk_name_to_column():
 @pytest.mark.parametrize(
     "operation",
     [
-        lambda post, client: Post.objects.create(instance=post, client=client),
-        lambda post, client: Post.objects.bulk_create([post], client=client),
-        lambda post, client: Post.objects.bulk_update(
+        lambda post, client: Post.create(instance=post, client=client),
+        lambda post, client: Post.bulk_create([post], client=client),
+        lambda post, client: Post.bulk_update(
             [post], ["author"], client=client
         ),
     ],
@@ -566,7 +566,7 @@ async def test_mutations_reject_unsaved_related_object(operation):
 @pytest.mark.asyncio
 async def test_annotated_results_cannot_supply_related_keys():
     stub = StubExecuteClient([(["id"], [[9]])])
-    (author,) = await Author.objects.annotate(id=Count("id")).all(client=stub)
+    (author,) = await Author.annotate(id=Count("id")).all(client=stub)
     assert isinstance(author.model_fields_set, _AggregateFieldsSet)
     assert author.id == 9 and author.model_fields_set == {"id"}
     post = Post()
@@ -592,7 +592,7 @@ async def test_bulk_update_rejects_virtual_collections():
     stub = StubExecuteClient([])
     for field in ("replies", "related_posts"):
         with pytest.raises(FieldError, match="virtual relation field"):
-            await PostWithRelations.objects.bulk_update([post], [field], client=stub)
+            await PostWithRelations.bulk_update([post], [field], client=stub)
     assert stub.calls == []
 
 
@@ -601,7 +601,7 @@ async def test_update_or_create_updates_related_instance():
     stub = StubExecuteClient(
         [[{"id": 1, "title": "Post", "author_id": 8}], post_row(9)]
     )
-    post, created = await Post.objects.update_or_create(
+    post, created = await Post.update_or_create(
         id=1, defaults={"author": Author(id=9)}, client=stub
     )
     assert created is False
@@ -619,7 +619,7 @@ async def test_insert_instance_preserves_key_provenance(in_place, returning):
         factory_author_row(author) if returning else {"inserted_ids": [str(author.id)]}
     )
     stub = StubExecuteClient([result])
-    saved, inserted = await FactoryAuthor.objects.filter()._insert_instance(
+    saved, inserted = await FactoryAuthor.filter()._insert_instance(
         author, using=None, client=stub, in_place=in_place
     )
     assert inserted
@@ -632,7 +632,7 @@ async def test_insert_instance_preserves_key_provenance(in_place, returning):
 async def test_create_records_defaulted_keys():
     author = FactoryAuthor()
     stub = StubExecuteClient([factory_author_row(author)])
-    created = await FactoryAuthor.objects.create(name=author.name, client=stub)
+    created = await FactoryAuthor.create(name=author.name, client=stub)
     assert created.id == author.id
     assert_factory_author_keys_available(created)
 
@@ -641,7 +641,7 @@ async def test_create_records_defaulted_keys():
 async def test_insert_affected_count_records_submitted_keys():
     author = FactoryAuthor()
     stub = StubExecuteClient([{"affected": 1}])
-    assert await FactoryAuthor.objects.create(instance=author, client=stub) is author
+    assert await FactoryAuthor.create(instance=author, client=stub) is author
     assert_factory_author_keys_available(author)
 
 
@@ -653,7 +653,7 @@ async def test_get_or_write_returns_keys_with_provenance(method, existing):
     row = factory_author_row(author)
     select = [row["columns"], row["rows"] if existing else []]
     stub = StubExecuteClient([select, row])
-    operation = getattr(FactoryAuthor.objects, method)
+    operation = getattr(FactoryAuthor, method)
     saved, created = await operation(
         name=author.name, defaults={"name": author.name}, client=stub
     )
@@ -689,7 +689,7 @@ async def test_bulk_create_records_defaulted_key_provenance(ids_returned):
     assert not author.model_fields_set
     result = {"inserted_ids": [str(author.id)]} if ids_returned else {"affected": 1}
     stub = StubExecuteClient([result])
-    assert await FactoryAuthor.objects.bulk_create([author], client=stub) == [author]
+    assert await FactoryAuthor.bulk_create([author], client=stub) == [author]
     assert_factory_author_keys_available(author)
 
 
@@ -697,7 +697,7 @@ async def test_bulk_create_records_defaulted_key_provenance(ids_returned):
 async def test_bulk_create_partial_result_marks_only_confirmed_rows():
     missing, confirmed = FactoryAuthor(), FactoryAuthor()
     stub = StubExecuteClient([{"affected": 1, "inserted_ids": [str(confirmed.id)]}])
-    await FactoryAuthor.objects.bulk_create([missing, confirmed], client=stub)
+    await FactoryAuthor.bulk_create([missing, confirmed], client=stub)
     assert not missing.model_fields_set
     assert_factory_author_keys_available(confirmed)
 
@@ -706,7 +706,7 @@ async def test_bulk_create_partial_result_marks_only_confirmed_rows():
 async def test_bulk_create_affected_count_records_columns_with_missing_key_slot():
     author = FactoryAuthor()
     stub = StubExecuteClient([{"affected": 1, "inserted_ids": [None]}])
-    await FactoryAuthor.objects.bulk_create([author], client=stub)
+    await FactoryAuthor.bulk_create([author], client=stub)
     assert "id" not in author.model_fields_set
     assert FactoryPost(reviewer=author).reviewer_code == author.code
 
@@ -716,7 +716,7 @@ async def test_bulk_update_records_written_non_pk_keys():
     author = FactoryAuthor(id=uuid4())
     assert "code" not in author.model_fields_set
     stub = StubExecuteClient([{"affected": 1}])
-    assert await FactoryAuthor.objects.bulk_update([author], ["code"], client=stub) == 1
+    assert await FactoryAuthor.bulk_update([author], ["code"], client=stub) == 1
     assert FactoryPost(reviewer=author).reviewer_code == author.code
 
 
@@ -738,12 +738,12 @@ async def test_create_with_no_pk_marks_confirmed_non_pk_target(bulk):
     publisher = Publisher()
     stub = StubExecuteClient([{"affected": 1}])
     if bulk:
-        assert await Publisher.objects.bulk_create([publisher], client=stub) == [
+        assert await Publisher.bulk_create([publisher], client=stub) == [
             publisher
         ]
     else:
         assert (
-            await Publisher.objects.create(instance=publisher, client=stub) is publisher
+            await Publisher.create(instance=publisher, client=stub) is publisher
         )
     assert not stub.calls[0].get("returning")
     assert "pk_column" not in stub.calls[0]
@@ -771,7 +771,7 @@ async def test_deduplicated_join_records_related_key_provenance():
         ]
     )
     first, second = (
-        await FactoryPost.objects.join("author").select("id").all(client=stub)
+        await FactoryPost.join("author").select("id").all(client=stub)
     )
     assert first.author is second.author
     assert_factory_author_keys_available(first.author)
@@ -809,7 +809,7 @@ async def test_prefetch_records_related_key_provenance(many_to_many):
         [["id", "code", "name", "group_id"], [[key, author.code, author.name, 1]]]
     )
     relation = "members" if many_to_many else "authors"
-    (group,) = await FactoryGroup.objects.prefetch(relation).all(
+    (group,) = await FactoryGroup.prefetch(relation).all(
         client=StubExecuteClient(responses)
     )
     (loaded,) = getattr(group, relation)
@@ -826,7 +826,7 @@ async def test_update_returning_and_save_record_returned_key_provenance():
     seed = FactoryAuthor()
     row = factory_author_row(seed)
     stub = StubExecuteClient([row, row])
-    (returned,) = await FactoryAuthor.objects.filter(id=seed.id).update(
+    (returned,) = await FactoryAuthor.filter(id=seed.id).update(
         name=seed.name, returning=True, client=stub
     )
     assert_factory_author_keys_available(returned)

@@ -8,15 +8,15 @@ Queries are built by chaining methods. The query executes when you call a termin
 
 ```python
 # Build query (not executed yet)
-query = User.objects.filter(status="active").order_by("-created_at").limit(10)
+query = User.filter(status="active").order_by("-created_at").limit(10)
 
 # Execute query
 users = await query.all()
 ```
 
-## The Manager: Model.objects
+## Model class methods
 
-Every model has an `objects` manager:
+Start a query or execute a database operation on the model class.
 
 ```python
 class User(Model):
@@ -25,9 +25,15 @@ class User(Model):
     class Meta:
         is_table = True
 
-# Access via Model.objects
-users = await User.objects.all()
+# Fetch all rows
+users = await User.all()
 ```
+
+Use `User.query()` to start with an unfiltered query. If a model field
+or custom method uses a query method's name, that attribute takes
+precedence. For example, a model with a `count` field can use
+`await User.query().count()`. The standalone `Query(User)` and
+`QueryManager(User)` entry points also work when `query` is used on the model.
 
 ## Query Methods
 
@@ -38,13 +44,13 @@ users = await User.objects.all()
 Get all records:
 
 ```python
-users = await User.objects.all()
+users = await User.all()
 ```
 
 With filters:
 
 ```python
-active_users = await User.objects.filter(status="active").all()
+active_users = await User.filter(status="active").all()
 ```
 
 #### get()
@@ -55,7 +61,7 @@ Get exactly one record (raises exception if not found or multiple found):
 from sway.exceptions import NotFoundError, MultipleObjectsReturned
 
 try:
-    user = await User.objects.get(id=1)
+    user = await User.get(id=1)
 except NotFoundError:
     print("User not found")
 except MultipleObjectsReturned:
@@ -67,7 +73,7 @@ except MultipleObjectsReturned:
 Get one record or None:
 
 ```python
-user = await User.objects.get_or_none(email="alice@example.com")
+user = await User.get_or_none(email="alice@example.com")
 if user:
     print(f"Found: {user.name}")
 ```
@@ -77,14 +83,14 @@ if user:
 Get first or last record (first applies LIMIT 1; last reverses ordering or defaults to PK descending):
 
 ```python
-first_user = await User.objects.first()
-last_user = await User.objects.last()
+first_user = await User.first()
+last_user = await User.last()
 ```
 
 With filters (use limit):
 
 ```python
-users = await User.objects.filter(status="active").order_by("-created_at").limit(1).all()
+users = await User.filter(status="active").order_by("-created_at").limit(1).all()
 newest_active = users[0] if users else None
 ```
 
@@ -96,13 +102,13 @@ Add WHERE conditions (AND):
 
 ```python
 # Simple equality
-users = await User.objects.filter(status="active").all()
+users = await User.filter(status="active").all()
 
 # Multiple conditions (AND)
-users = await User.objects.filter(status="active", age__gte=18).all()
+users = await User.filter(status="active", age__gte=18).all()
 
 # Chained filters (also AND)
-users = await User.objects.filter(status="active").filter(age__gte=18).all()
+users = await User.filter(status="active").filter(age__gte=18).all()
 ```
 
 #### exclude()
@@ -111,10 +117,10 @@ Exclude matching records:
 
 ```python
 # NOT status = 'banned'
-users = await User.objects.exclude(status="banned").all()
+users = await User.exclude(status="banned").all()
 
 # Combine with filter
-users = await User.objects.filter(age__gte=18).exclude(role="bot").all()
+users = await User.filter(age__gte=18).exclude(role="bot").all()
 ```
 
 See [Filtering](filtering.md) for complete lookup reference.
@@ -127,16 +133,16 @@ Sort results:
 
 ```python
 # Ascending
-users = await User.objects.order_by("name").all()
+users = await User.order_by("name").all()
 
 # Descending (prefix with -)
-users = await User.objects.order_by("-created_at").all()
+users = await User.order_by("-created_at").all()
 
 # Multiple columns
-users = await User.objects.order_by("status", "-created_at").all()
+users = await User.order_by("status", "-created_at").all()
 
 # Random order
-users = await User.objects.order_by("?").all()
+users = await User.order_by("?").all()
 ```
 
 ### Pagination
@@ -145,10 +151,10 @@ users = await User.objects.order_by("?").all()
 
 ```python
 # First 10 records
-users = await User.objects.limit(10).all()
+users = await User.limit(10).all()
 
 # Skip 20, take 10 (pagination)
-users = await User.objects.offset(20).limit(10).all()
+users = await User.offset(20).limit(10).all()
 ```
 
 ### Selecting Fields
@@ -159,7 +165,7 @@ Return dictionaries instead of model instances:
 
 ```python
 # Select specific fields
-users = await User.objects.values("id", "email").all()
+users = await User.values("id", "email").all()
 # [{"id": 1, "email": "alice@example.com"}, ...]
 ```
 
@@ -169,11 +175,11 @@ Return tuples:
 
 ```python
 # As tuples
-users = await User.objects.values_list("id", "email").all()
+users = await User.values_list("id", "email").all()
 # [(1, "alice@example.com"), ...]
 
 # Flat list (single field only)
-ids = await User.objects.values_list("id", flat=True).all()
+ids = await User.values_list("id", flat=True).all()
 # [1, 2, 3, ...]
 ```
 
@@ -187,7 +193,7 @@ conversion. SQL `NULL` becomes `None`. These rules also apply to `first()`, `las
 `get()` on a values query.
 ```python
 # Account.id is annotated as UUID.
-account_ids = await Account.objects.values_list("id", flat=True).all()
+account_ids = await Account.values_list("id", flat=True).all()
 is_present = account.id in account_ids
 ```
 
@@ -217,7 +223,7 @@ return the corresponding `Decimal` value, including for aggregates.
 Remove duplicates:
 
 ```python
-cities = await User.objects.values("city").distinct().all()
+cities = await User.values("city").distinct().all()
 ```
 
 ### Aggregation
@@ -225,17 +231,17 @@ cities = await User.objects.values("city").distinct().all()
 #### count()
 
 ```python
-count = await User.objects.count()
-count = await User.objects.filter(status="active").count()
+count = await User.count()
+count = await User.filter(status="active").count()
 ```
 
 #### sum() / avg() / max() / min()
 
 ```python
-total = await Order.objects.sum("amount")
-average = await User.objects.avg("age")
-highest = await Product.objects.max("price")
-lowest = await Product.objects.min("price")
+total = await Order.sum("amount")
+average = await User.avg("age")
+highest = await Product.max("price")
+lowest = await Product.min("price")
 ```
 
 See [Aggregation](aggregation.md) for GROUP BY and HAVING.
@@ -245,7 +251,7 @@ See [Aggregation](aggregation.md) for GROUP BY and HAVING.
 #### exists()
 
 ```python
-has_admins = await User.objects.filter(role="admin").exists()
+has_admins = await User.filter(role="admin").exists()
 if has_admins:
     print("At least one admin exists")
 ```
@@ -255,7 +261,7 @@ if has_admins:
 #### create()
 
 ```python
-user = await User.objects.create(
+user = await User.create(
     name="Alice",
     email="alice@example.com",
     age=30
@@ -273,14 +279,14 @@ users = [
     User(name="Bob", email="bob@example.com"),
     User(name="Carol", email="carol@example.com"),
 ]
-created = await User.objects.bulk_create(users)
+created = await User.bulk_create(users)
 ```
 
 With batching:
 
 ```python
 # Insert in batches of 100
-created = await User.objects.bulk_create(users, batch_size=100)
+created = await User.bulk_create(users, batch_size=100)
 ```
 
 #### get_or_create()
@@ -288,7 +294,7 @@ created = await User.objects.bulk_create(users, batch_size=100)
 Get existing or create new:
 
 ```python
-user, created = await User.objects.get_or_create(
+user, created = await User.get_or_create(
     email="alice@example.com",
     defaults={"name": "Alice", "age": 30}
 )
@@ -311,7 +317,7 @@ used either: the generated `ON CONFLICT (...)` target has no predicate or
 expression, so PostgreSQL cannot infer those indexes.
 
 ```python
-user, created = await User.objects.get_or_create_atomic(
+user, created = await User.get_or_create_atomic(
     conflict=["email"],
     email="alice@example.com",
     defaults={"name": "Alice", "age": 30},
@@ -322,7 +328,7 @@ On a composite-key model the conflict columns must match a key declared on the
 model. The whole primary key, a unique field or an unconditional unique index
 over columns is eligible. Column order may differ. A default-key instance
 `save()` upserts by the whole primary key and requires all its values in the
-insert. Use `objects.create()` for an intentional insert. Future manager
+insert. Use `Model.create()` for an intentional insert. Future manager
 upsert and bulk conflict APIs must apply the same target check.
 When combining a model projection with reverse or many-to-many prefetch,
 select the source field referenced by the foreign key.
@@ -338,7 +344,7 @@ insert without returning a row causes `ManagerError`. PostgreSQL 18 raises
 Get existing, update it, or create new:
 
 ```python
-user, created = await User.objects.update_or_create(
+user, created = await User.update_or_create(
     email="alice@example.com",
     defaults={"name": "Alice", "age": 31},
 )
@@ -359,11 +365,11 @@ Bulk update matching records:
 
 ```python
 # Returns number of affected rows
-count = await User.objects.filter(status="pending").update(status="active")
+count = await User.filter(status="pending").update(status="active")
 print(f"Updated {count} users")
 
 # Pass returning=True to get updated model instances
-users = await User.objects.filter(status="pending").update(status="active", returning=True)
+users = await User.filter(status="pending").update(status="active", returning=True)
 ```
 
 With F expressions:
@@ -372,7 +378,7 @@ With F expressions:
 from sway import F
 
 # Atomic increment
-await Post.objects.filter(id=1).update(views=F("views") + 1)
+await Post.filter(id=1).update(views=F("views") + 1)
 ```
 
 #### bulk_update()
@@ -380,11 +386,11 @@ await Post.objects.filter(id=1).update(views=F("views") + 1)
 Update multiple model instances:
 
 ```python
-users = await User.objects.filter(status="pending").all()
+users = await User.filter(status="pending").all()
 for user in users:
     user.status = "active"
 
-count = await User.objects.bulk_update(users, ["status"])
+count = await User.bulk_update(users, ["status"])
 ```
 
 #### increment()
@@ -392,8 +398,8 @@ count = await User.objects.bulk_update(users, ["status"])
 Atomic field increment:
 
 ```python
-await Post.objects.filter(id=1).increment("views", by=1)
-await Product.objects.filter(id=1).increment("stock", by=-1)  # Decrement
+await Post.filter(id=1).increment("views", by=1)
+await Product.filter(id=1).increment("stock", by=-1)  # Decrement
 ```
 
 ### Deleting Records
@@ -403,7 +409,7 @@ await Product.objects.filter(id=1).increment("stock", by=-1)  # Decrement
 Bulk delete matching records:
 
 ```python
-count = await User.objects.filter(status="deleted").delete()
+count = await User.filter(status="deleted").delete()
 ```
 
 ### Joins
@@ -414,7 +420,7 @@ Eager load related models:
 
 ```python
 # Load author with each post
-posts = await Post.objects.join("author").all()
+posts = await Post.join("author").all()
 for post in posts:
     print(f"{post.title} by {post.author.name}")
 ```
@@ -425,7 +431,7 @@ Load reverse relations:
 
 ```python
 # Load posts for each author
-authors = await Author.objects.prefetch("posts").all()
+authors = await Author.prefetch("posts").all()
 for author in authors:
     print(f"{author.name} has {len(author.posts)} posts")
 ```
@@ -442,7 +448,7 @@ Lock rows for update (PostgreSQL):
 from sway.db import transaction
 
 async with transaction.atomic():
-    user = await User.objects.filter(id=1).for_update().first()
+    user = await User.filter(id=1).for_update().first()
     user.balance -= 100
     await user.save()
 ```
@@ -453,7 +459,7 @@ Lock rows for reading:
 
 ```python
 async with transaction.atomic():
-    users = await User.objects.filter(status="active").for_share().all()
+    users = await User.filter(status="active").for_share().all()
 ```
 
 ### Union
@@ -461,8 +467,8 @@ async with transaction.atomic():
 Combine query results:
 
 ```python
-admins = User.objects.filter(role="admin")
-moderators = User.objects.filter(role="moderator")
+admins = User.filter(role="admin")
+moderators = User.filter(role="moderator")
 
 # UNION (distinct)
 staff = await admins.union(moderators).all()
@@ -478,7 +484,7 @@ all_staff = await admins.union_all(moderators).all()
 Get generated SQL:
 
 ```python
-query = User.objects.filter(age__gte=18).limit(10)
+query = User.filter(age__gte=18).limit(10)
 sql, params = query.sql()
 print(f"SQL: {sql}")
 print(f"Params: {params}")
@@ -495,14 +501,14 @@ sql, params = query.sql(dialect="postgres")
 Get query plan:
 
 ```python
-plan = await User.objects.filter(age__gte=18).explain()
+plan = await User.filter(age__gte=18).explain()
 print(plan)
 
 # With actual execution times
-plan = await User.objects.filter(age__gte=18).explain(analyze=True)
+plan = await User.filter(age__gte=18).explain(analyze=True)
 
 # With scan I/O statistics (PostgreSQL 19+)
-plan = await User.objects.filter(age__gte=18).explain(analyze=True, io=True)
+plan = await User.filter(age__gte=18).explain(analyze=True, io=True)
 ```
 
 `io=True` requires `analyze=True`, which executes the query. On PostgreSQL 18,
@@ -513,7 +519,7 @@ requesting `io=True` raises `sway.exceptions.UnsupportedServerVersionError`.
 Queries are immutable. Each method returns a new query:
 
 ```python
-base = User.objects.filter(status="active")
+base = User.filter(status="active")
 admins = base.filter(role="admin")    # base is unchanged
 users = base.filter(role="user")      # base is unchanged
 
@@ -526,10 +532,10 @@ Use `using` parameter to specify which database:
 
 ```python
 # Default database
-users = await User.objects.all()
+users = await User.all()
 
 # Specific database
-users = await User.objects.all(using="analytics")
+users = await User.all(using="analytics")
 ```
 
 ## Next Steps

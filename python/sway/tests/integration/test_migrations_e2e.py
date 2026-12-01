@@ -200,14 +200,14 @@ class TestNullsDistinctE2E:
                 )
 
         await create_tables(database)
-        await Contact.objects.create(email=None, using=database.name)
+        await Contact.create(email=None, using=database.name)
         if mode in ("column", "index", "partial_index"):
             with pytest.raises(UniqueViolationError):
-                await Contact.objects.create(email=None, using=database.name)
-            assert await Contact.objects.count(using=database.name) == 1
+                await Contact.create(email=None, using=database.name)
+            assert await Contact.count(using=database.name) == 1
         else:
-            await Contact.objects.create(email=None, using=database.name)
-            assert await Contact.objects.count(using=database.name) == 2
+            await Contact.create(email=None, using=database.name)
+            assert await Contact.count(using=database.name) == 2
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("kind", ["column", "index"])
@@ -276,13 +276,13 @@ class TestNullsDistinctE2E:
                 using=database.name,
             )
             assert rows == [{"enabled": expected}]
-            await After.objects.create(email=None, using=database.name)
+            await After.create(email=None, using=database.name)
             if expected:
                 with pytest.raises(UniqueViolationError):
-                    await After.objects.create(email=None, using=database.name)
+                    await After.create(email=None, using=database.name)
             else:
-                await After.objects.create(email=None, using=database.name)
-            await After.objects.filter(email__isnull=True).delete(using=database.name)
+                await After.create(email=None, using=database.name)
+            await After.filter(email__isnull=True).delete(using=database.name)
 
         await assert_null_behavior(enabled)
         await rollback_migrations(
@@ -1079,8 +1079,8 @@ class TestDeclaredExtensions:
             "SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'", using=database.name
         )
         assert await _index_exists(database.name, idx, dialect)
-        await Document.objects.create(title="PostgreSQL extensions", using=database.name)
-        assert await Document.objects.count(using=database.name) == 1
+        await Document.create(title="PostgreSQL extensions", using=database.name)
+        assert await Document.count(using=database.name) == 1
 
         await rollback_migrations(
             steps=1, migrations_dir=str(tmp_path), db_alias=database.name
@@ -1191,7 +1191,7 @@ async def test_composite_key_generated_upgrade_and_downgrade(empty_db, tmp_path)
     await execute_raw(
         'ALTER TABLE events RENAME CONSTRAINT events_pkey TO "custom pk"', client=db
     )
-    first = await Original.objects.create(part=1, using=db.name)
+    first = await Original.create(part=1, using=db.name)
 
     async def catalog():
         return (
@@ -1218,7 +1218,7 @@ async def test_composite_key_generated_upgrade_and_downgrade(empty_db, tmp_path)
     assert after["cols"] == ["part", "id"] and after["required"]
     assert after["seq"] == before["seq"]
     assert after["id_default"] == before["id_default"]
-    second = await Composite.objects.create(part=1, using=db.name)
+    second = await Composite.create(part=1, using=db.name)
     assert second.id is not None and first.id is not None and second.id > first.id
 
     from sway.migrations.context import MigrationContext
@@ -1231,9 +1231,9 @@ async def test_composite_key_generated_upgrade_and_downgrade(empty_db, tmp_path)
     for stmt in ctx._sql_statements:
         await execute_raw(stmt, client=db)
     assert (await catalog())["oid"] == after["oid"]
-    await Composite.objects.create(id=first.id, part=2, using=db.name)
+    await Composite.create(id=first.id, part=2, using=db.name)
     with pytest.raises(UniqueViolationError):
-        await Composite.objects.create(id=first.id, part=2, using=db.name)
+        await Composite.create(id=first.id, part=2, using=db.name)
 
     with pytest.raises(Exception, match="unique|duplicat"):
         await rollback_migrations(1, str(tmp_path), db_alias=db.name)
@@ -1406,7 +1406,7 @@ async def test_legacy_scalar_unique_matches_fresh_composite_schema(
     assert await execute_raw(index_oid, client=db) == unrelated
     await execute_raw("INSERT INTO readings VALUES (1, 1), (1, 2)", client=db)
     with pytest.raises(UniqueViolationError):
-        await final.objects.create(id=1, part=2, using=db.name)
+        await final.create(id=1, part=2, using=db.name)
 
 
 @pytest.mark.asyncio
@@ -1966,7 +1966,7 @@ async def test_composite_fk_join_and_reverse_prefetch(empty_db):
         client=db,
     )
     for client in (db, BytesOnlyClient()):
-        joined = _CompositeChild.objects.join("parent").order_by("id")
+        joined = _CompositeChild.join("parent").order_by("id")
         rows = await joined.all(client=client)
         assert [
             (row.id, row.parent.segment if row.parent else None) for row in rows
@@ -1974,13 +1974,13 @@ async def test_composite_fk_join_and_reverse_prefetch(empty_db):
         projected = await joined.values().all(client=client)
         assert [row["parent__segment"] for row in projected] == [1, 2]
         parents = (
-            await _CompositeParent.objects.prefetch("children")
+            await _CompositeParent.prefetch("children")
             .order_by("segment")
             .all(client=client)
         )
         assert [[child.id for child in row.children] for row in parents] == [[1], [2]]
         tagged = (
-            await _CompositeParent.objects.prefetch("tags")
+            await _CompositeParent.prefetch("tags")
             .order_by("segment")
             .all(client=client)
         )
@@ -1988,7 +1988,7 @@ async def test_composite_fk_join_and_reverse_prefetch(empty_db):
         for relation in ("children", "tags"):
             with pytest.raises(FieldLookupError, match="requires selecting 'code'"):
                 await (
-                    _CompositeParent.objects.prefetch(relation)
+                    _CompositeParent.prefetch(relation)
                     .select("id", "segment")
                     .all(client=client)
                 )
@@ -2012,12 +2012,12 @@ async def test_composite_instance_methods_match_full_key(empty_db, scalar_identi
             primary_key = ("id", "segment")
 
     await create_tables(db)
-    await Reading.objects.create(id=5, segment=1, value=10, client=db)
-    await Reading.objects.create(id=5, segment=2, value=20, client=db)
-    reading = await Reading.objects.get(id=5, segment=2, client=db)
+    await Reading.create(id=5, segment=1, value=10, client=db)
+    await Reading.create(id=5, segment=2, value=20, client=db)
+    reading = await Reading.get(id=5, segment=2, client=db)
 
     partial = await (
-        Reading.objects.filter(id=5, segment=2).select("id", "value").get(client=db)
+        Reading.filter(id=5, segment=2).select("id", "value").get(client=db)
     )
     for method in (partial.save, partial.refresh, partial.delete):
         with pytest.raises(ManagerError, match="all primary key values"):
@@ -2025,15 +2025,15 @@ async def test_composite_instance_methods_match_full_key(empty_db, scalar_identi
 
     reading.value = 25
     await reading.save(client=db, update_fields=["value"])
-    rows = await Reading.objects.order_by("segment").all(client=db)
+    rows = await Reading.order_by("segment").all(client=db)
     assert [(row.segment, row.value) for row in rows] == [(1, 10), (2, 25)]
 
-    await Reading.objects.filter(id=5, segment=2).update(value=30, client=db)
+    await Reading.filter(id=5, segment=2).update(value=30, client=db)
     refreshed = await reading.refresh(client=db)
     assert refreshed.value == 30
 
     assert await reading.delete(client=db) == 1
-    remaining = await Reading.objects.get(id=5, client=db)
+    remaining = await Reading.get(id=5, client=db)
     assert (remaining.segment, remaining.value) == (1, 10)
     with pytest.raises(NotFoundError, match="id=5, segment=2"):
         await reading.refresh(client=db)
@@ -2056,7 +2056,7 @@ async def test_composite_save_tracks_inserted_and_loaded_instances(empty_db):
             primary_key = ("id", "segment")
 
     await create_tables(db)
-    first = await Reading.objects.create(id=5, segment=1, value=10, client=db)
+    first = await Reading.create(id=5, segment=1, value=10, client=db)
     second = Reading(id=5, segment=2, value=25)
     assert await second.save(client=db) is second
     assert second.model_fields_set == {"id", "segment", "value"}
@@ -2070,19 +2070,19 @@ async def test_composite_save_tracks_inserted_and_loaded_instances(empty_db):
         with pytest.raises(UniqueViolationError):
             await second.model_copy(update={"value": 999}, deep=deep).save(client=db)
 
-    fetched = await Reading.objects.get(id=5, segment=2, client=db)
+    fetched = await Reading.get(id=5, segment=2, client=db)
     assert fetched.value == 26
     fetched.value = 27
     await fetched.save(client=db)
-    rows = await Reading.objects.order_by("segment").all(client=db)
+    rows = await Reading.order_by("segment").all(client=db)
     assert [(row.segment, row.value) for row in rows] == [(1, 10), (2, 27)]
 
     await fetched.delete(client=db)
     fetched.value = 28
     await fetched.save(client=db)
-    assert (await Reading.objects.get(id=5, segment=2, client=db)).value == 28
+    assert (await Reading.get(id=5, segment=2, client=db)).value == 28
 
-    (third,) = await Reading.objects.bulk_create(
+    (third,) = await Reading.bulk_create(
         [Reading(id=5, segment=3, value=30)], client=db
     )
     first.value = 11
@@ -2090,7 +2090,7 @@ async def test_composite_save_tracks_inserted_and_loaded_instances(empty_db):
     third.value = 31
     await third.save(client=db)
     values = await (
-        Reading.objects.order_by("segment").values_list("value", flat=True).all(client=db)
+        Reading.order_by("segment").values_list("value", flat=True).all(client=db)
     )
     assert values == [11, 28, 31]
 
@@ -2119,23 +2119,23 @@ async def test_composite_default_key_save_upserts_by_full_key(empty_db, unique_i
         await execute_raw(
             "ALTER TABLE default_key_readings ADD UNIQUE (sensor_id)", client=db
         )
-    await Reading.objects.create(id=5, segment=1, value=10, client=db)
+    await Reading.create(id=5, segment=1, value=10, client=db)
     if unique_id:
         for update_fields in (["value"], []):
             with pytest.raises(UniqueViolationError):
                 await Reading(segment=2, value=25).save(
                     client=db, update_fields=update_fields
                 )
-        assert (await Reading.objects.get(id=5, segment=1, client=db)).value == 10
-        assert not await Reading.objects.filter(id=5, segment=2).exists(client=db)
-        await Reading.objects.filter(id=5, segment=1).delete(client=db)
+        assert (await Reading.get(id=5, segment=1, client=db)).value == 10
+        assert not await Reading.filter(id=5, segment=2).exists(client=db)
+        await Reading.filter(id=5, segment=1).delete(client=db)
 
     await Reading(segment=2, value=20).save(client=db)
     await Reading(segment=2, value=25).save(client=db, update_fields=["value"])
     await Reading(segment=2, value=999).save(client=db, update_fields=[])
-    assert (await Reading.objects.get(id=5, segment=2, client=db)).value == 25
+    assert (await Reading.get(id=5, segment=2, client=db)).value == 25
     if not unique_id:
-        assert (await Reading.objects.get(id=5, segment=1, client=db)).value == 10
+        assert (await Reading.get(id=5, segment=1, client=db)).value == 10
 
 
 @pytest.mark.asyncio
@@ -2159,9 +2159,9 @@ async def test_composite_refresh_accepts_client_key_field(empty_db):
     assert reading.value == 20
     reading.value = 25
     await reading.save(client=db, update_fields=["value"])
-    assert (await Reading.objects.filter(id=5, client="two").get(client=db)).value == 25
+    assert (await Reading.filter(id=5, client="two").get(client=db)).value == 25
     assert await reading.delete(client=db) == 1
-    assert (await Reading.objects.filter(id=5, client="one").get(client=db)).value == 10
+    assert (await Reading.filter(id=5, client="one").get(client=db)).value == 10
 
 
 @pytest.mark.asyncio
@@ -2172,17 +2172,17 @@ async def test_composite_get_or_create_atomic(empty_db):
     register_table(_NaturalTag, overwrite=True)
     await create_tables(db)
     for expected in (True, False):
-        tag, was_created = await _NaturalTag.objects.get_or_create_atomic(
+        tag, was_created = await _NaturalTag.get_or_create_atomic(
             conflict=["group", "number"], group=4, number=2, code="tag", using=db.name
         )
         assert was_created is expected and tag.code == "tag"
         assert _NaturalTag._db_meta.pk_field is None
-    initial, created = await _CompositeParent.objects.get_or_create_atomic(
+    initial, created = await _CompositeParent.get_or_create_atomic(
         conflict=["segment", "id"], id=1, segment=2, code="a", using=db.name
     )
     assert created and initial.code == "a"
     for target, segment, code in [(["id", "segment"], 2, "b"), (["code"], 3, "a")]:
-        old, created = await _CompositeParent.objects.get_or_create_atomic(
+        old, created = await _CompositeParent.get_or_create_atomic(
             conflict=target, id=1, segment=segment, code=code, using=db.name
         )
         assert not created and old.segment == 2 and old.code == "a"
@@ -2486,14 +2486,14 @@ async def test_retyping_outgoing_and_incoming_key_columns(empty_db, tmp_path):
 
     _write_migration(tmp_path, [], [Before], dialect, "initial")
     await apply_migrations(str(tmp_path), db_alias=db.name)
-    await Before.objects.create(entity=1, outgoing='{"a":1}', incoming={"b": 2}, client=db)
+    await Before.create(entity=1, outgoing='{"a":1}', incoming={"b": 2}, client=db)
     _write_migration(tmp_path, [Before], [After], dialect, "replace_key")
     await apply_migrations(str(tmp_path), db_alias=db.name)
-    changed = await After.objects.get(client=db, entity=1)
+    changed = await After.get(client=db, entity=1)
     assert changed.outgoing == {"a": 1}
     assert '"b"' in changed.incoming
     await rollback_migrations(1, str(tmp_path), db_alias=db.name)
-    restored = await Before.objects.get(client=db, entity=1)
+    restored = await Before.get(client=db, entity=1)
     assert restored.incoming == {"b": 2}
     assert '"a"' in restored.outgoing
 
@@ -2555,10 +2555,10 @@ async def test_identityless_insert_returns_generated_key(empty_db):
 
     register_table(Reading, overwrite=True)
     await create_tables(db)
-    reading = await Reading.objects.create(sensor="outdoor", client=db)
+    reading = await Reading.create(sensor="outdoor", client=db)
     assert Reading._db_meta.pk_field is None
     assert reading.sample == 42
-    stored = await Reading.objects.get(
+    stored = await Reading.get(
         client=db, sensor=reading.sensor, sample=reading.sample
     )
     assert stored.sample == 42

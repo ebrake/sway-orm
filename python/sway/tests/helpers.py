@@ -14,7 +14,7 @@ class StubExecuteClient:
 
     Usage:
         stub = StubExecuteClient(payloads=[{"columns": [...], "rows": [...]}])
-        result = await SomeModel.objects.all(client=stub)
+        result = await SomeModel.all(client=stub)
         assert stub.calls[0]["operation"] == "select"
     """
 

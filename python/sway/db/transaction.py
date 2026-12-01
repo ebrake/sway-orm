@@ -8,21 +8,21 @@ Usage:
 
     # Basic transaction
     async with transaction.atomic():
-        await User.objects.create(name="Alice")
-        await Order.objects.create(user_id=1)
+        await User.create(name="Alice")
+        await Order.create(user_id=1)
         # Commits on exit, rolls back on exception
 
     # Explicit rollback
     async with transaction.atomic() as tx:
-        await User.objects.create(name="Alice")
+        await User.create(name="Alice")
         tx.set_rollback()  # Force rollback even without exception
 
     # Nested transactions (savepoints)
     async with transaction.atomic():
-        await User.objects.create(name="Alice")
+        await User.create(name="Alice")
         try:
             async with transaction.atomic():
-                await User.objects.create(name="Bob")
+                await User.create(name="Bob")
                 raise ValueError("oops")
         except ValueError:
             pass  # Bob rolled back to savepoint, Alice still pending

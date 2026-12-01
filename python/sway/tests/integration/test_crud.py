@@ -54,43 +54,43 @@ async def test_oid8_result_preserves_unsigned_range(db):
         "RETURNING object_id",
         using=db.name,
     ) == [{"object_id": value}]
-    obj = await ObjectIdentifier.objects.get(id=1, using=db.name)
+    obj = await ObjectIdentifier.get(id=1, using=db.name)
     assert obj.object_id == value
 
 
 @pytest.mark.asyncio
 async def test_create_post_with_related_author(db):
     author = await create_author(db)
-    post = await Post.objects.create(title="New post", author=author, using=db.name)
+    post = await Post.create(title="New post", author=author, using=db.name)
     assert post.author is author
-    stored = await Post.objects.get(id=post.id, using=db.name)
+    stored = await Post.get(id=post.id, using=db.name)
     assert stored.author_id == author.id
 
 
 @pytest.mark.asyncio
 async def test_save_related_author_by_relation_name(db):
-    post = await Post.objects.get(id=1, using=db.name)
-    author = await Author.objects.get(id=2, using=db.name)
+    post = await Post.get(id=1, using=db.name)
+    author = await Author.get(id=2, using=db.name)
     post.author = author
     await post.save(update_fields=["author"], using=db.name)
     assert post.author is author
     assert post.author_id == author.id
-    stored = await Post.objects.get(id=post.id, using=db.name)
+    stored = await Post.get(id=post.id, using=db.name)
     assert stored.author_id == author.id
 
 
 @pytest.mark.asyncio
 async def test_bulk_update_related_authors_by_relation_name(db):
-    first = await Post.objects.filter(id=1).join("author").get(using=db.name)
-    second = await Post.objects.filter(id=3).join("author").get(using=db.name)
+    first = await Post.filter(id=1).join("author").get(using=db.name)
+    second = await Post.filter(id=3).join("author").get(using=db.name)
     first.author, second.author = second.author, first.author
 
-    affected = await Post.objects.bulk_update(
+    affected = await Post.bulk_update(
         [first, second], ["author"], using=db.name
     )
     assert affected == 2
-    assert (await Post.objects.get(id=first.id, using=db.name)).author_id == 2
-    assert (await Post.objects.get(id=second.id, using=db.name)).author_id == 1
+    assert (await Post.get(id=first.id, using=db.name)).author_id == 2
+    assert (await Post.get(id=second.id, using=db.name)).author_id == 1
 
 
 @pytest.mark.asyncio
@@ -103,7 +103,7 @@ async def test_save_related_author_after_assignment(db):
 
     assert post.author is author
     assert post.author_id == author.id
-    stored = await Post.objects.get(id=post.id, using=db.name)
+    stored = await Post.get(id=post.id, using=db.name)
     assert stored.author_id == author.id
 
 
@@ -127,8 +127,8 @@ async def test_create_and_bulk_create_without_primary_key(db, in_transaction):
     second = Publisher(name="Second", code="second")
     context = atomic(using=db.name) if in_transaction else nullcontext()
     async with context:
-        created = await Publisher.objects.bulk_create([first, second], using=db.name)
-        single = await Publisher.objects.create(
+        created = await Publisher.bulk_create([first, second], using=db.name)
+        single = await Publisher.create(
             instance=Publisher(name="Single", code="single"), using=db.name
         )
 
@@ -151,18 +151,18 @@ async def test_json_aliases_round_trip_through_select_join_and_writes(db):
            VALUES (9, 'ref', 'stored', '{"externalCode":"stored"}')""",
         using=db.name,
     )
-    stored = await AliasCollision.objects.get(id=9, using=db.name)
+    stored = await AliasCollision.get(id=9, using=db.name)
     assert stored.document == AliasDocument(externalCode="stored")
-    child = await AliasCollisionChild.objects.create(parent_id=9, using=db.name)
+    child = await AliasCollisionChild.create(parent_id=9, using=db.name)
     joined = (
-        await AliasCollisionChild.objects.join("parent")
+        await AliasCollisionChild.join("parent")
         .filter(id=child.id)
         .get(using=db.name)
     )
     assert joined.parent is not None
     assert joined.parent.document == stored.document
 
-    inserted = await AliasCollision.objects.create(
+    inserted = await AliasCollision.create(
         name="created", document=AliasDocument(externalCode="created"), using=db.name
     )
     assert inserted.document == AliasDocument(externalCode="created")
@@ -179,7 +179,7 @@ async def test_json_aliases_round_trip_through_select_join_and_writes(db):
     ) == [{"document": {"externalCode": "saved"}}]
 
     stored.document = AliasDocument(externalCode="bulk")
-    await AliasCollision.objects.bulk_update([stored], ["document"], using=db.name)
+    await AliasCollision.bulk_update([stored], ["document"], using=db.name)
     assert await execute_raw(
         "SELECT document FROM alias_collisions WHERE row_pk = 9", using=db.name
     ) == [{"document": {"externalCode": "bulk"}}]
@@ -187,7 +187,7 @@ async def test_json_aliases_round_trip_through_select_join_and_writes(db):
 
 @pytest.mark.asyncio
 async def test_conflict_expression_reads_the_existing_row(db):
-    post = await Post.objects.get(id=1, using=db.name)
+    post = await Post.get(id=1, using=db.name)
     query = (
         InsertQuery(Post)
         .values(
@@ -202,7 +202,7 @@ async def test_conflict_expression_reads_the_existing_row(db):
         .on_conflict_update(["title"], values={"views": F("views") + 1})
     )
     await query.execute(db)
-    result = await Post.objects.get(id=1, using=db.name)
+    result = await Post.get(id=1, using=db.name)
     assert (result.title, result.views) == ("proposed", post.views + 1)
 
 
@@ -243,29 +243,29 @@ async def test_bulk_trigger_only_confirms_rows_that_were_inserted(db, in_transac
     )
     context = atomic(using=db.name) if in_transaction else nullcontext()
     async with context:
-        await FactoryKeyed.objects.bulk_create([suppressed, written], using=db.name)
+        await FactoryKeyed.bulk_create([suppressed, written], using=db.name)
         with pytest.warns(RuntimeWarning, match="could not match generated keys"):
-            await GeneratedIntKey.objects.bulk_create(
+            await GeneratedIntKey.bulk_create(
                 [skipped_int, written_int], using=db.name
             )
         extra = GeneratedIntKey(name="extra")
-        await GeneratedIntKey.objects.bulk_create([extra], using=db.name)
+        await GeneratedIntKey.bulk_create([extra], using=db.name)
 
     assert "id" not in suppressed.model_fields_set
     assert "id" in written.model_fields_set
     assert skipped_int.id is None and written_int.id is None
     assert isinstance(extra.id, int)
-    assert not await FactoryKeyed.objects.filter(id=suppressed.id).exists(using=db.name)
+    assert not await FactoryKeyed.filter(id=suppressed.id).exists(using=db.name)
     await execute_raw("DROP TRIGGER skip_first ON factory_keyed", using=db.name)
     await suppressed.save(using=db.name)
-    assert await FactoryKeyed.objects.filter(id=suppressed.id).exists(using=db.name)
+    assert await FactoryKeyed.filter(id=suppressed.id).exists(using=db.name)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["select", "join", "create", "update"])
 async def test_rows_validate_by_field_name_when_alias_collides(db, path):
     if path == "create":
-        instance = await AliasCollision.objects.create(name="created", using=db.name)
+        instance = await AliasCollision.create(name="created", using=db.name)
         assert instance.id is not None
         assert (instance.external_id, instance.name) == ("ref", "created")
         return
@@ -285,11 +285,11 @@ async def test_rows_validate_by_field_name_when_alias_collides(db, path):
             "INSERT INTO alias_collision_children (parent_id) VALUES (5)",
             using=db.name,
         )
-        child = await AliasCollisionChild.objects.join("parent").get(using=db.name)
+        child = await AliasCollisionChild.join("parent").get(using=db.name)
         instance = child.parent
         expected_name = "original"
     else:
-        instance = await AliasCollision.objects.get(id=5, using=db.name)
+        instance = await AliasCollision.get(id=5, using=db.name)
         expected_name = "original"
     assert instance is not None
     assert (instance.id, instance.external_id, instance.name) == (
@@ -302,7 +302,7 @@ async def test_rows_validate_by_field_name_when_alias_collides(db, path):
 class TestCreate:
     @pytest.mark.asyncio
     async def test_create_single(self, db):
-        author = await Author.objects.create(
+        author = await Author.create(
             name="Diana", email="diana@test.com", using=db.name
         )
         assert author.name == "Diana"
@@ -312,7 +312,7 @@ class TestCreate:
     @pytest.mark.asyncio
     async def test_create_with_defaults(self, db):
         """Fields with defaults should get default values when not passed."""
-        post = await Post.objects.create(
+        post = await Post.create(
             title="Default Test", author_id=1, using=db.name
         )
         assert post.title == "Default Test"
@@ -327,9 +327,9 @@ class TestCreate:
         The column has no server-side default, so if the serializer drops the
         generated UUID this fails with a not-null violation.
         """
-        obj = await FactoryKeyed.objects.create(name="Alice", using=db.name)
+        obj = await FactoryKeyed.create(name="Alice", using=db.name)
         assert obj.id is not None
-        fetched = await FactoryKeyed.objects.get(id=obj.id, using=db.name)
+        fetched = await FactoryKeyed.get(id=obj.id, using=db.name)
         assert fetched.name == "Alice"
         # Plain default= must be stored too, not just shown on the instance
         assert fetched.status == "active"
@@ -337,7 +337,7 @@ class TestCreate:
     @pytest.mark.asyncio
     async def test_create_with_null_fk(self, db):
         """Nullable FK can be None."""
-        post = await Post.objects.create(
+        post = await Post.create(
             title="No Category", author_id=1, using=db.name
         )
         assert post.category_id is None
@@ -347,9 +347,9 @@ class TestCreate:
         """Constraint violations are classified by the driver (sqlx ErrorKind),
         so all dialects raise UniqueViolationError — a subclass of
         IntegrityError — without any error-message matching."""
-        await Author.objects.create(name="Dup", email="dup@test.com", using=db.name)
+        await Author.create(name="Dup", email="dup@test.com", using=db.name)
         with pytest.raises(UniqueViolationError) as exc_info:
-            await Author.objects.create(
+            await Author.create(
                 name="Dup2", email="dup@test.com", using=db.name
             )
         assert isinstance(exc_info.value, IntegrityError)
@@ -375,11 +375,11 @@ class TestBulkCreate:
         first = BulkNote(name="duplicate")
         second = BulkNote(name="duplicate", note=None)
         with pytest.raises(UniqueViolationError):
-            await BulkNote.objects.bulk_create([first, second], client=db)
-        assert await BulkNote.objects.count(using=db.name) == 0
+            await BulkNote.bulk_create([first, second], client=db)
+        assert await BulkNote.count(using=db.name) == 0
 
         second.name = "explicit null"
-        await BulkNote.objects.bulk_create([first, second], client=db)
+        await BulkNote.bulk_create([first, second], client=db)
         assert await execute_raw(
             "SELECT name, note FROM bulk_notes ORDER BY id", using=db.name
         ) == [
@@ -414,11 +414,11 @@ class TestBulkCreate:
         )
 
         instance = RewrittenKey()
-        await RewrittenKey.objects.bulk_create([instance], using=db.name)
+        await RewrittenKey.bulk_create([instance], using=db.name)
 
         assert instance.id == "stored:original"
         assert "id" in instance.model_fields_set
-        assert await RewrittenKey.objects.filter(id=instance.id).exists(using=db.name)
+        assert await RewrittenKey.filter(id=instance.id).exists(using=db.name)
 
     @pytest.mark.asyncio
     async def test_bulk_create(self, db):
@@ -426,63 +426,63 @@ class TestBulkCreate:
             Author(name="X", email="x@test.com"),
             Author(name="Y", email="y@test.com"),
         ]
-        created = await Author.objects.bulk_create(authors, using=db.name)
+        created = await Author.bulk_create(authors, using=db.name)
         assert len(created) == 2
         assert created[0].name == "X"
         assert created[1].name == "Y"
 
-        count = await Author.objects.count(using=db.name)
+        count = await Author.count(using=db.name)
         assert count == 5  # 3 seed + 2 new
 
     @pytest.mark.asyncio
     async def test_bulk_create_empty(self, db):
-        created = await Author.objects.bulk_create([], using=db.name)
+        created = await Author.bulk_create([], using=db.name)
         assert created == []
 
     @pytest.mark.asyncio
     async def test_save_after_bulk_create_with_default_factory_pk(self, db):
         obj = FactoryKeyed(name="c")
         pk = obj.id
-        await FactoryKeyed.objects.bulk_create([obj], using=db.name)
+        await FactoryKeyed.bulk_create([obj], using=db.name)
         obj.name = "d"
         await obj.save(using=db.name)
 
-        assert await FactoryKeyed.objects.count(using=db.name) == 1
-        fetched = await FactoryKeyed.objects.get(id=pk, using=db.name)
+        assert await FactoryKeyed.count(using=db.name) == 1
+        fetched = await FactoryKeyed.get(id=pk, using=db.name)
         assert fetched.name == "d"
 
 
 class TestGet:
     @pytest.mark.asyncio
     async def test_get_found(self, db):
-        author = await Author.objects.get(id=1, using=db.name)
+        author = await Author.get(id=1, using=db.name)
         assert author.name == "Alice"
         assert author.email == "alice@test.com"
 
     @pytest.mark.asyncio
     async def test_get_not_found(self, db):
         with pytest.raises(NotFoundError):
-            await Author.objects.get(id=999, using=db.name)
+            await Author.get(id=999, using=db.name)
 
     @pytest.mark.asyncio
     async def test_get_multiple(self, db):
         with pytest.raises(MultipleObjectsReturned):
-            await Author.objects.get(active=True, using=db.name)
+            await Author.get(active=True, using=db.name)
 
     @pytest.mark.asyncio
     async def test_get_or_none_found(self, db):
-        author = await Author.objects.get_or_none(id=1, using=db.name)
+        author = await Author.get_or_none(id=1, using=db.name)
         assert author is not None
         assert author.name == "Alice"
 
     @pytest.mark.asyncio
     async def test_get_or_none_not_found(self, db):
-        author = await Author.objects.get_or_none(id=999, using=db.name)
+        author = await Author.get_or_none(id=999, using=db.name)
         assert author is None
 
     @pytest.mark.asyncio
     async def test_get_or_create_existing(self, db):
-        author, created = await Author.objects.get_or_create(
+        author, created = await Author.get_or_create(
             email="alice@test.com",
             defaults={"name": "Alice Clone"},
             using=db.name,
@@ -492,7 +492,7 @@ class TestGet:
 
     @pytest.mark.asyncio
     async def test_get_or_create_new(self, db):
-        author, created = await Author.objects.get_or_create(
+        author, created = await Author.get_or_create(
             email="new@test.com",
             defaults={"name": "New Author"},
             using=db.name,
@@ -511,13 +511,13 @@ class TestGetOrCreateAtomic:
     async def test_create_and_find(self, db, in_transaction):
         context = atomic(using=db.name) if in_transaction else nullcontext()
         async with context:
-            author, created = await Author.objects.get_or_create_atomic(
+            author, created = await Author.get_or_create_atomic(
                 conflict=["email"],
                 email="atomic@test.com",
                 defaults={"name": "New"},
                 using=db.name,
             )
-            existing, created_again = await Author.objects.get_or_create_atomic(
+            existing, created_again = await Author.get_or_create_atomic(
                 conflict=["email"],
                 email="atomic@test.com",
                 defaults={"name": "Other"},
@@ -532,7 +532,7 @@ class TestGetOrCreateAtomic:
     @pytest.mark.asyncio
     async def test_concurrent_attempts_return_the_same_row(self, db):
         async def attempt():
-            return await Author.objects.get_or_create_atomic(
+            return await Author.get_or_create_atomic(
                 conflict=["email"],
                 email="concurrent@test.com",
                 name="Concurrent",
@@ -561,7 +561,7 @@ class TestGetOrCreateAtomic:
             using=db.name,
         )
         with pytest.raises(ManagerError, match="did not return a row"):
-            await Author.objects.get_or_create_atomic(
+            await Author.get_or_create_atomic(
                 conflict=["email"], email="skipped@test.com", name="skip", using=db.name
             )
 
@@ -576,10 +576,10 @@ async def test_get_or_create_atomic_requires_postgres_19(db, in_transaction):
             UnsupportedServerVersionError,
             match="ON CONFLICT DO SELECT requires PostgreSQL 19",
         ):
-            await Author.objects.get_or_create_atomic(
+            await Author.get_or_create_atomic(
                 conflict=["email"], email="atomic@test.com", name="New", using=db.name
             )
-        assert not await Author.objects.filter(email="atomic@test.com").exists(
+        assert not await Author.filter(email="atomic@test.com").exists(
             using=db.name
         )
 
@@ -587,7 +587,7 @@ async def test_get_or_create_atomic_requires_postgres_19(db, in_transaction):
 class TestUpdateOrCreate:
     @pytest.mark.asyncio
     async def test_update_or_create_existing_changed(self, db):
-        author, created = await Author.objects.update_or_create(
+        author, created = await Author.update_or_create(
             email="alice@test.com",
             defaults={"name": "Alice Updated"},
             using=db.name,
@@ -595,12 +595,12 @@ class TestUpdateOrCreate:
         assert created is False
         assert author.name == "Alice Updated"
 
-        refreshed = await Author.objects.get(email="alice@test.com", using=db.name)
+        refreshed = await Author.get(email="alice@test.com", using=db.name)
         assert refreshed.name == "Alice Updated"
 
     @pytest.mark.asyncio
     async def test_update_or_create_new(self, db):
-        author, created = await Author.objects.update_or_create(
+        author, created = await Author.update_or_create(
             email="created@test.com",
             defaults={"name": "Created Author"},
             using=db.name,
@@ -617,7 +617,7 @@ class TestSave:
         saved = await author.save(using=db.name)
         assert saved.id is not None
 
-        fetched = await Author.objects.get(id=saved.id, using=db.name)
+        fetched = await Author.get(id=saved.id, using=db.name)
         assert fetched.name == "SavedNew"
 
     @pytest.mark.asyncio
@@ -628,8 +628,8 @@ class TestSave:
         obj.name = "b"
         await obj.save(using=db.name)
 
-        assert await FactoryKeyed.objects.count(using=db.name) == 1
-        fetched = await FactoryKeyed.objects.get(id=pk, using=db.name)
+        assert await FactoryKeyed.count(using=db.name) == 1
+        fetched = await FactoryKeyed.get(id=pk, using=db.name)
         assert fetched.name == "b"
 
     @pytest.mark.asyncio
@@ -645,8 +645,8 @@ class TestSave:
 
         assert updated.id == 1
         assert outcomes == [True, False]
-        assert await Singleton.objects.count(using=db.name) == 1
-        assert (await Singleton.objects.get(id=1, using=db.name)).theme == "b"
+        assert await Singleton.count(using=db.name) == 1
+        assert (await Singleton.get(id=1, using=db.name)).theme == "b"
 
     @pytest.mark.asyncio
     async def test_save_retries_after_trigger_suppresses_default_pk_upsert(
@@ -675,14 +675,14 @@ class TestSave:
 
         obj = Singleton(theme="a")
         await obj.save(using=db.name)
-        assert await Singleton.objects.count(using=db.name) == 0
+        assert await Singleton.count(using=db.name) == 0
         assert "id" not in obj.model_fields_set
 
         await execute_raw("DROP TRIGGER suppress_insert ON singletons", using=db.name)
         await obj.save(using=db.name)
 
         assert outcomes == [False, True]
-        assert (await Singleton.objects.get(id=2, using=db.name)).theme == "a"
+        assert (await Singleton.get(id=2, using=db.name)).theme == "a"
 
     @pytest.mark.asyncio
     async def test_save_without_updates_retries_after_trigger_suppresses_insert(
@@ -707,14 +707,14 @@ class TestSave:
 
         obj = Singleton(theme="a")
         await obj.save(using=db.name, update_fields=[])
-        assert await Singleton.objects.count(using=db.name) == 0
+        assert await Singleton.count(using=db.name) == 0
         assert "id" not in obj.model_fields_set
 
         await execute_raw("DROP TRIGGER suppress_insert ON singletons", using=db.name)
         await obj.save(using=db.name)
 
         assert outcomes == [False, True]
-        assert (await Singleton.objects.get(id=1, using=db.name)).theme == "a"
+        assert (await Singleton.get(id=1, using=db.name)).theme == "a"
 
     @pytest.mark.asyncio
     async def test_save_default_pk_upserts_table_named_excluded(self, db, monkeypatch):
@@ -728,8 +728,8 @@ class TestSave:
         await ExcludedNamed(name="b").save(using=db.name)
 
         assert outcomes == [True, False]
-        assert await ExcludedNamed.objects.count(using=db.name) == 1
-        assert (await ExcludedNamed.objects.get(id=1, using=db.name)).name == "b"
+        assert await ExcludedNamed.count(using=db.name) == 1
+        assert (await ExcludedNamed.get(id=1, using=db.name)).name == "b"
 
     @pytest.mark.asyncio
     async def test_save_default_pk_preserves_server_default_on_insert(self, db):
@@ -749,15 +749,15 @@ class TestSave:
         await Singleton(theme="original").save(using=db.name)
         await Singleton(theme="changed").save(using=db.name, update_fields=[])
 
-        assert (await Singleton.objects.get(id=1, using=db.name)).theme == "original"
+        assert (await Singleton.get(id=1, using=db.name)).theme == "original"
 
     @pytest.mark.asyncio
     async def test_save_partially_selected_model_updates_original_row(self, db):
-        original = await FactoryKeyed.objects.create(
+        original = await FactoryKeyed.create(
             name="a", status="archived", using=db.name
         )
         selected = (
-            await FactoryKeyed.objects.filter().select("name").first(using=db.name)
+            await FactoryKeyed.filter().select("name").first(using=db.name)
         )
         assert selected is not None
 
@@ -765,47 +765,47 @@ class TestSave:
         selected.name = "b"
         await selected.save(using=db.name)
 
-        assert await FactoryKeyed.objects.count(using=db.name) == 1
-        fetched = await FactoryKeyed.objects.get(id=original.id, using=db.name)
+        assert await FactoryKeyed.count(using=db.name) == 1
+        fetched = await FactoryKeyed.get(id=original.id, using=db.name)
         assert fetched.name == "b"
         assert fetched.status == "archived"
 
     @pytest.mark.asyncio
     async def test_save_updates_instance_passed_to_create(self, db):
-        original_count = await Author.objects.count(using=db.name)
+        original_count = await Author.count(using=db.name)
         author = Author(name="x", email="in-place@example.com")
-        created = await Author.objects.create(instance=author, using=db.name)
+        created = await Author.create(instance=author, using=db.name)
 
         assert created is author
         assert author.id is not None
         author.name = "y"
         await author.save(using=db.name)
 
-        assert await Author.objects.count(using=db.name) == original_count + 1
-        fetched = await Author.objects.get(id=author.id, using=db.name)
+        assert await Author.count(using=db.name) == original_count + 1
+        fetched = await Author.get(id=author.id, using=db.name)
         assert fetched.name == "y"
 
     @pytest.mark.asyncio
     async def test_save_update(self, db):
-        author = await Author.objects.get(id=1, using=db.name)
+        author = await Author.get(id=1, using=db.name)
         author.name = "Alice Updated"
         await author.save(using=db.name)
 
-        refreshed = await Author.objects.get(id=1, using=db.name)
+        refreshed = await Author.get(id=1, using=db.name)
         assert refreshed.name == "Alice Updated"
 
 
 @pytest.mark.asyncio
 async def test_union_with_aggregate_branch_runs(db):
-    await Product.objects.create(price=2.0, quantity=3, using=db.name)
-    query = Product.objects.filter()
+    await Product.create(price=2.0, quantity=3, using=db.name)
+    query = Product.filter()
     union = query.select("quantity").union_all(
         query.select("quantity").annotate(product_count=Count("id"))
     )
 
     rows = await union.all(using=db.name)
 
-    assert len(rows) == await Product.objects.count(using=db.name) + 1
+    assert len(rows) == await Product.count(using=db.name) + 1
 
 
 @pytest.mark.asyncio
@@ -820,13 +820,13 @@ async def test_bulk_insert_skips_conflicting_rows(db):
     )
     await query.execute(db)
 
-    rows = await Singleton.objects.filter().order_by("id").all(using=db.name)
+    rows = await Singleton.filter().order_by("id").all(using=db.name)
     assert [(row.id, row.theme) for row in rows] == [(1, "kept"), (2, "new")]
 
 
 @pytest.mark.asyncio
 async def test_union_with_values_list_uses_the_same_projection_in_both_branches(db):
-    query = Author.objects.filter().select("name")
+    query = Author.filter().select("name")
     names = await query.union(query).values_list("name", flat=True).all(using=db.name)
 
     assert "Alice" in names
@@ -842,22 +842,22 @@ class TestDelete:
         result = await author.delete(using=db.name)
         assert result >= 1
 
-        deleted = await Author.objects.get_or_none(id=author_id, using=db.name)
+        deleted = await Author.get_or_none(id=author_id, using=db.name)
         assert deleted is None
 
     @pytest.mark.asyncio
     async def test_delete_queryset(self, db):
-        deleted = await Post.objects.filter(published=False).delete(using=db.name)
+        deleted = await Post.filter(published=False).delete(using=db.name)
         assert deleted == 2  # Draft Post + Unpublished
 
-        remaining = await Post.objects.count(using=db.name)
+        remaining = await Post.count(using=db.name)
         assert remaining == 4
 
 
 class TestRefresh:
     @pytest.mark.asyncio
     async def test_refresh(self, db):
-        author = await Author.objects.get(id=1, using=db.name)
+        author = await Author.get(id=1, using=db.name)
         assert author.name == "Alice"
 
         # Modify directly in DB (placeholder syntax differs per dialect)
@@ -878,17 +878,17 @@ class TestRefresh:
 class TestUpdate:
     @pytest.mark.asyncio
     async def test_update_queryset(self, db):
-        result = await Post.objects.filter(published=True).update(
+        result = await Post.filter(published=True).update(
             views=0, using=db.name
         )
         assert result == 4  # 4 published posts
 
-        post = await Post.objects.get(id=1, using=db.name)
+        post = await Post.get(id=1, using=db.name)
         assert post.views == 0
 
     @pytest.mark.asyncio
     async def test_update_returning(self, db):
-        result = await Post.objects.filter(id=1).update(
+        result = await Post.filter(id=1).update(
             views=999, returning=True, using=db.name
         )
         assert len(result) == 1
@@ -897,16 +897,16 @@ class TestUpdate:
 
     @pytest.mark.asyncio
     async def test_update_with_f_expression(self, db):
-        await Post.objects.filter(id=1).update(views=F("views") + 1, using=db.name)
-        post = await Post.objects.get(id=1, using=db.name)
+        await Post.filter(id=1).update(views=F("views") + 1, using=db.name)
+        post = await Post.get(id=1, using=db.name)
         assert post.views == 121  # 120 + 1
 
     @pytest.mark.asyncio
     async def test_increment(self, db):
-        result = await Post.objects.filter(id=1).increment("views", by=5, using=db.name)
+        result = await Post.filter(id=1).increment("views", by=5, using=db.name)
         assert result >= 1
 
-        post = await Post.objects.get(id=1, using=db.name)
+        post = await Post.get(id=1, using=db.name)
         assert post.views == 125  # 120 + 5
 
 
@@ -915,7 +915,7 @@ class TestComputedField:
 
     @pytest.mark.asyncio
     async def test_create_with_computed_field(self, db):
-        product = await Product.objects.create(price=10.0, quantity=3, using=db.name)
+        product = await Product.create(price=10.0, quantity=3, using=db.name)
         assert product.id is not None
         assert product.price == 10.0
         assert product.quantity == 3
@@ -927,14 +927,14 @@ class TestComputedField:
             Product(price=5.0, quantity=2),
             Product(price=20.0, quantity=4),
         ]
-        created = await Product.objects.bulk_create(products, using=db.name)
+        created = await Product.bulk_create(products, using=db.name)
         assert len(created) == 2
         assert created[0].total == 10.0
         assert created[1].total == 80.0
 
     @pytest.mark.asyncio
     async def test_select_with_computed_field(self, db):
-        await Product.objects.create(price=7.0, quantity=5, using=db.name)
-        product = await Product.objects.first(using=db.name)
+        await Product.create(price=7.0, quantity=5, using=db.name)
+        product = await Product.first(using=db.name)
         assert product is not None
         assert product.total == 35.0

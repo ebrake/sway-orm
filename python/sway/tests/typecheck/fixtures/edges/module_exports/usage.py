@@ -36,4 +36,4 @@ inferred_limit: int = INFERRED_LIMIT
 
 
 async def fetch_feed() -> Feed:
-    return await Feed.objects.get(id=1)
+    return await Feed.get(id=1)

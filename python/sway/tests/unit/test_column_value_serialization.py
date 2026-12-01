@@ -194,8 +194,8 @@ async def test_insert_and_update_send_serialized_values_to_client():
         [{"affected": 1, "inserted_ids": [str(ROW_ID)]}, {"affected": 1}]
     )
 
-    await WriteModel.objects.create(id=ROW_ID, **values, client=client)
-    await WriteModel.objects.filter(id=ROW_ID).update(**values, client=client)
+    await WriteModel.create(id=ROW_ID, **values, client=client)
+    await WriteModel.filter(id=ROW_ID).update(**values, client=client)
 
     inserted, updated = client.calls
     assert inserted["values"] == {"row_id": str(ROW_ID), **expected}
@@ -227,7 +227,7 @@ async def test_bulk_update_serializes_values_and_retains_uuid_filter():
     obj.model_fields_set.remove("title")
     client = StubExecuteClient([{"affected": 1}])
 
-    affected = await WriteModel.objects.bulk_update(
+    affected = await WriteModel.bulk_update(
         [obj], ["title", "created_at", "amount", "token"], client=client
     )
 
@@ -319,7 +319,7 @@ async def test_update_applies_registered_decimal_serializer(monkeypatch):
     )
     client = StubExecuteClient([{"affected": 1}])
 
-    await WriteModel.objects.filter(id=ROW_ID).update(
+    await WriteModel.filter(id=ROW_ID).update(
         amount=Decimal("1.50"), client=client
     )
 
@@ -330,7 +330,7 @@ async def test_update_applies_registered_decimal_serializer(monkeypatch):
 async def test_update_copies_column_named_by_f_enum():
     client = StubExecuteClient([{"affected": 1}])
 
-    await WriteModel.objects.filter(id=ROW_ID).update(
+    await WriteModel.filter(id=ROW_ID).update(
         token=ColumnRef.ID, client=client
     )
 
@@ -361,7 +361,7 @@ def test_in_filter_serialization_preserves_ir_and_generator_snapshot(monkeypatch
         assert msgpack.packb(actual) == msgpack.packb(expected)
 
     source = [ROW_ID, UUID(int=2)]
-    query = WriteModel.objects.filter(id__in=iter(source))
+    query = WriteModel.filter(id__in=iter(source))
     source.clear()
     assert query.to_ir()["filter_tree"]["value"] == [str(ROW_ID), str(UUID(int=2))]
 

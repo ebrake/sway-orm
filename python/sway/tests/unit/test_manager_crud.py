@@ -69,7 +69,7 @@ def test_returning_rows_validate_by_field_name():
     [[{"id": 5, "external_id": "abc"}], [["id", "external_id"], [[5, "abc"]]]],
 )
 async def test_selected_rows_validate_by_field_name(payload):
-    instance = await AliasCollision.objects.first(client=StubExecuteClient([payload]))
+    instance = await AliasCollision.first(client=StubExecuteClient([payload]))
     assert instance is not None
     assert (instance.id, instance.external_id) == (5, "abc")
 
@@ -77,7 +77,7 @@ async def test_selected_rows_validate_by_field_name(payload):
 @pytest.mark.asyncio
 async def test_inserted_id_validates_by_field_name():
     stub = StubExecuteClient([{"affected": 1, "inserted_ids": [5]}])
-    instance = await AliasCollision.objects.create(
+    instance = await AliasCollision.create(
         instance=AliasCollision(), client=stub
     )
     assert (instance.id, instance.external_id) == (5, "external")
@@ -302,7 +302,7 @@ class TestModelSave:
         row = {"columns": ["id", "name"], "rows": [[str(instance.id), instance.name]]}
         stub = StubExecuteClient([row, row])
 
-        await UuidModel.objects.create(instance=instance, client=stub)
+        await UuidModel.create(instance=instance, client=stub)
         await instance.save(client=stub)
 
         assert [call["op"] for call in stub.calls] == ["insert", "update"]
@@ -328,7 +328,7 @@ class TestModelSave:
             class Meta:
                 is_table = True
 
-        query = _Post.objects.filter().select("id", "title")
+        query = _Post.filter().select("id", "title")
         if encoding == "rows":
             payload = [{"id": 1, "title": "Hello"}]
         else:
@@ -363,8 +363,8 @@ class TestModelSave:
 
     @pytest.mark.asyncio
     async def test_partial_save_requires_primary_key(self):
-        query = UuidModel.objects.filter().select("name").union_all(
-            SwayTestModel.objects.filter().select("name")
+        query = UuidModel.filter().select("name").union_all(
+            SwayTestModel.filter().select("name")
         )
         stub = StubExecuteClient([[["name"], [["Alice"]]]])
         instance = (await query.all(client=stub))[0]
@@ -396,7 +396,7 @@ class TestModelSave:
         )
 
         assert (
-            await ExtraModel.objects.create(instance=instance, client=stub) is instance
+            await ExtraModel.create(instance=instance, client=stub) is instance
         )
         assert instance.model_extra == {
             "local": "keep",
@@ -624,7 +624,7 @@ class TestManagerCreate:
         """Test create() with keyword arguments."""
         stub = StubExecuteClient([{"affected": 1, "inserted_ids": [1]}])
 
-        instance = await SwayTestModel.objects.create(
+        instance = await SwayTestModel.create(
             client=stub, name="NewUser", age=25
         )
 
@@ -640,7 +640,7 @@ class TestManagerCreate:
         stub = StubExecuteClient([create_result, row])
         instance = SwayTestModel(name="Alice")
 
-        created = await SwayTestModel.objects.create(instance=instance, client=stub)
+        created = await SwayTestModel.create(instance=instance, client=stub)
 
         assert created is instance
         assert instance.id == 42
@@ -653,7 +653,7 @@ class TestManagerCreate:
         stub = StubExecuteClient([])
 
         with pytest.raises(ManagerError):
-            await SwayTestModel.objects.create(client=stub)
+            await SwayTestModel.create(client=stub)
 
     @pytest.mark.asyncio
     async def test_create_instance_and_kwargs_raises(self):
@@ -661,7 +661,7 @@ class TestManagerCreate:
         stub = StubExecuteClient([])
 
         with pytest.raises(ManagerError):
-            await SwayTestModel.objects.create(
+            await SwayTestModel.create(
                 client=stub, instance=SwayTestModel(name="Test"), name="Other"
             )
 
@@ -678,7 +678,7 @@ class TestManagerBulkCreate:
             {"name": "User1", "age": 20},
             {"name": "User2", "age": 30},
         ]
-        created = await SwayTestModel.objects.bulk_create(objects, client=stub)
+        created = await SwayTestModel.bulk_create(objects, client=stub)
 
         assert len(created) == 2
         assert stub.calls[0]["op"] == "insert"
@@ -692,7 +692,7 @@ class TestManagerBulkCreate:
             SwayTestModel(name="User1", age=20),
             SwayTestModel(name="User2", age=30),
         ]
-        created = await SwayTestModel.objects.bulk_create(objects, client=stub)
+        created = await SwayTestModel.bulk_create(objects, client=stub)
 
         assert len(created) == 2
         assert created[0].id == 1
@@ -708,7 +708,7 @@ class TestManagerBulkCreate:
             ]
         )
 
-        await UuidModel.objects.bulk_create([instance], client=stub)
+        await UuidModel.bulk_create([instance], client=stub)
         await instance.save(client=stub)
 
         assert [call["op"] for call in stub.calls] == ["insert", "update"]
@@ -720,7 +720,7 @@ class TestManagerBulkCreate:
         )
         stub = StubExecuteClient([{"affected": 1, "inserted_ids": []}])
 
-        await SwayTestModel.objects.bulk_create([instance], client=stub)
+        await SwayTestModel.bulk_create([instance], client=stub)
 
         assert "id" not in instance.model_fields_set
         assert "id" not in stub.calls[0]["bulk_values"][0]
@@ -734,7 +734,7 @@ class TestManagerBulkCreate:
             {"name": "Dict", "age": 20},
             SwayTestModel(name="Instance", age=30),
         ]
-        created = await SwayTestModel.objects.bulk_create(objects, client=stub)
+        created = await SwayTestModel.bulk_create(objects, client=stub)
 
         assert len(created) == 2
 
@@ -743,7 +743,7 @@ class TestManagerBulkCreate:
         """Test bulk_create() with empty list returns empty."""
         stub = StubExecuteClient([])
 
-        created = await SwayTestModel.objects.bulk_create([], client=stub)
+        created = await SwayTestModel.bulk_create([], client=stub)
 
         assert created == []
         assert len(stub.calls) == 0
@@ -761,7 +761,7 @@ class TestManagerBulkUpdate:
             SwayTestModel(id=1, name="Updated1", age=25),
             SwayTestModel(id=2, name="Updated2", age=35),
         ]
-        affected = await SwayTestModel.objects.bulk_update(
+        affected = await SwayTestModel.bulk_update(
             objects, ["name", "age"], client=stub
         )
 
@@ -775,14 +775,14 @@ class TestManagerBulkUpdate:
         objects = [SwayTestModel(id=1, name="Test")]
 
         with pytest.raises(ManagerError):
-            await SwayTestModel.objects.bulk_update(objects, [], client=stub)
+            await SwayTestModel.bulk_update(objects, [], client=stub)
 
     @pytest.mark.asyncio
     async def test_bulk_update_empty_list(self):
         """Test bulk_update() with empty list returns 0."""
         stub = StubExecuteClient([])
 
-        affected = await SwayTestModel.objects.bulk_update([], ["name"], client=stub)
+        affected = await SwayTestModel.bulk_update([], ["name"], client=stub)
 
         assert affected == 0
 
@@ -813,7 +813,7 @@ async def test_get_or_create_atomic_ir_and_hooks(inserted, conflict):
             "rows": [[42, "alice@example.com", "Stored", inserted]],
         }
     ])
-    account, created = await AtomicAccount.objects.get_or_create_atomic(
+    account, created = await AtomicAccount.get_or_create_atomic(
         conflict=conflict,
         email="alice@example.com",
         defaults={"name": "Alice"},
@@ -840,7 +840,7 @@ async def test_get_or_create_atomic_ir_and_hooks(inserted, conflict):
 async def test_get_or_create_atomic_rejects_lookups():
     stub = StubExecuteClient([])
     with pytest.raises(ManagerError, match="only accepts direct field values"):
-        await SwayTestModel.objects.get_or_create_atomic(
+        await SwayTestModel.get_or_create_atomic(
             conflict=["email"], email__iexact="alice@example.com", client=stub
         )
     assert stub.calls == []
@@ -862,7 +862,7 @@ async def test_get_or_create_atomic_requires_conflict_fields():
 
     stub = StubExecuteClient([])
     with pytest.raises(ManagerError, match="at least one conflict field"):
-        await AtomicNoConflict.objects.get_or_create_atomic(
+        await AtomicNoConflict.get_or_create_atomic(
             conflict=[], email="alice@example.com", client=stub
         )
     assert stub.calls == []
@@ -884,7 +884,7 @@ async def test_get_or_create_atomic_accepts_declared_double_underscore_field():
             "rows": [[7, "ext-1", True]],
         }
     ])
-    obj, created = await AtomicExternal.objects.get_or_create_atomic(
+    obj, created = await AtomicExternal.get_or_create_atomic(
         conflict="external__id", external__id="ext-1", client=stub
     )
     assert created is True
@@ -909,7 +909,7 @@ class TestManagerGetOrCreate:
             ]
         )
 
-        obj, created = await SwayTestModel.objects.get_or_create(
+        obj, created = await SwayTestModel.get_or_create(
             client=stub, name="Existing"
         )
 
@@ -927,7 +927,7 @@ class TestManagerGetOrCreate:
             ]
         )
 
-        obj, created = await SwayTestModel.objects.get_or_create(
+        obj, created = await SwayTestModel.get_or_create(
             client=stub, defaults={"age": 30}, name="NewUser"
         )
 
@@ -940,7 +940,7 @@ class TestManagerGetOrCreate:
         """Test get_or_create() uses defaults for new record."""
         stub = StubExecuteClient([([], []), {"affected": 1, "inserted_ids": [1]}])
 
-        obj, created = await SwayTestModel.objects.get_or_create(
+        obj, created = await SwayTestModel.get_or_create(
             client=stub,
             defaults={"age": 99, "email": "test@example.com"},
             name="WithDefaults",
@@ -962,7 +962,7 @@ class TestManagerGet:
             [(["id", "name", "email", "age", "is_active"], [[1, "Found", None, 25, True]])]
         )
 
-        obj = await SwayTestModel.objects.get(client=stub, name="Found")
+        obj = await SwayTestModel.get(client=stub, name="Found")
 
         assert isinstance(obj, SwayTestModel)
         assert obj.name == "Found"
@@ -973,7 +973,7 @@ class TestManagerGet:
         stub = StubExecuteClient([([], [])])
 
         with pytest.raises(NotFoundError):
-            await SwayTestModel.objects.get(client=stub, name="Missing")
+            await SwayTestModel.get(client=stub, name="Missing")
 
     @pytest.mark.asyncio
     async def test_get_multiple_raises(self):
@@ -1000,7 +1000,7 @@ class TestManagerGet:
         )
 
         with pytest.raises(MultipleObjectsReturned):
-            await SwayTestModel.objects.get(client=stub, name="Dup")
+            await SwayTestModel.get(client=stub, name="Dup")
 
 
 class TestManagerGetOrNone:
@@ -1013,7 +1013,7 @@ class TestManagerGetOrNone:
             [(["id", "name", "email", "age", "is_active"], [[1, "Found", None, 25, True]])]
         )
 
-        obj = await SwayTestModel.objects.get_or_none(client=stub, name="Found")
+        obj = await SwayTestModel.get_or_none(client=stub, name="Found")
 
         assert obj is not None
         assert obj.name == "Found"
@@ -1023,7 +1023,7 @@ class TestManagerGetOrNone:
         """Test get_or_none() returns None when no match."""
         stub = StubExecuteClient([([], [])])
 
-        obj = await SwayTestModel.objects.get_or_none(client=stub, name="Missing")
+        obj = await SwayTestModel.get_or_none(client=stub, name="Missing")
 
         assert obj is None
 
@@ -1036,7 +1036,7 @@ class TestManagerDelete:
         """Test delete() through filter."""
         stub = StubExecuteClient([{"affected": 5}])
 
-        affected = await SwayTestModel.objects.filter(is_active=False).delete(
+        affected = await SwayTestModel.filter(is_active=False).delete(
             client=stub
         )
 
@@ -1053,7 +1053,7 @@ class TestManagerUpdate:
         stub = StubExecuteClient([{"affected": 3}])
 
         # update() takes keyword arguments, not positional dict
-        result = await SwayTestModel.objects.filter(is_active=True).update(
+        result = await SwayTestModel.filter(is_active=True).update(
             age=25, client=stub
         )
 
@@ -1071,7 +1071,7 @@ class TestManagerFirstLast:
             [[{"id": 1, "name": "First", "email": None, "age": 20, "is_active": True}]]
         )
 
-        obj = await SwayTestModel.objects.first(client=stub)
+        obj = await SwayTestModel.first(client=stub)
 
         assert obj is not None
         assert obj.id == 1
@@ -1081,7 +1081,7 @@ class TestManagerFirstLast:
         """Test first() returns None when no records."""
         stub = StubExecuteClient([([], [])])
 
-        obj = await SwayTestModel.objects.first(client=stub)
+        obj = await SwayTestModel.first(client=stub)
 
         assert obj is None
 
@@ -1092,7 +1092,7 @@ class TestManagerFirstLast:
             [[{"id": 99, "name": "Last", "email": None, "age": 50, "is_active": True}]]
         )
 
-        obj = await SwayTestModel.objects.last(client=stub)
+        obj = await SwayTestModel.last(client=stub)
 
         assert obj is not None
         assert obj.id == 99
@@ -1107,7 +1107,7 @@ class TestManagerCount:
         # count() expects aggregate result with _count field
         stub = StubExecuteClient([[{"_count": 3}]])
 
-        count = await SwayTestModel.objects.count(client=stub)
+        count = await SwayTestModel.count(client=stub)
 
         assert count == 3
 
@@ -1134,7 +1134,7 @@ class TestComputedFieldExclusion:
 
         stub = StubExecuteClient([{"affected": 1, "inserted_ids": [1]}])
 
-        instance = await _Product.objects.create(client=stub, price=10.0, quantity=3)
+        instance = await _Product.create(client=stub, price=10.0, quantity=3)
 
         assert instance.total == 30.0
         assert "total" not in stub.calls[0]["values"]
@@ -1162,7 +1162,7 @@ class TestComputedFieldExclusion:
             _Product2(price=5.0, quantity=2),
             _Product2(price=20.0, quantity=4),
         ]
-        created = await _Product2.objects.bulk_create(objects, client=stub)
+        created = await _Product2.bulk_create(objects, client=stub)
 
         assert len(created) == 2
         assert created[0].total == 10.0
@@ -1195,7 +1195,7 @@ class TestManagerUpdateOrCreate:
             ]
         )
 
-        obj, created = await SwayTestModel.objects.update_or_create(
+        obj, created = await SwayTestModel.update_or_create(
             client=stub,
             defaults={"age": 25},
             id=1,
@@ -1238,7 +1238,7 @@ class TestManagerUpdateOrCreate:
             ]
         )
 
-        obj, created = await SwayTestModel.objects.update_or_create(
+        obj, created = await SwayTestModel.update_or_create(
             client=stub,
             defaults={"name": "Recovered", "age": 30},
             id=1,
@@ -1269,7 +1269,7 @@ class TestManagerUpdateOrCreate:
             ]
         )
 
-        obj, created = await SwayTestModel.objects.update_or_create(
+        obj, created = await SwayTestModel.update_or_create(
             client=stub,
             id=1,
         )
@@ -1288,7 +1288,7 @@ class TestManagerUpdateOrCreate:
             ]
         )
 
-        obj, created = await SwayTestModel.objects.update_or_create(
+        obj, created = await SwayTestModel.update_or_create(
             client=stub,
             defaults={"name": "NewUser", "age": 30},
             id=42,
@@ -1322,7 +1322,7 @@ class TestManagerUpdateOrCreate:
             ]
         )
 
-        obj, created = await SwayTestModel.objects.update_or_create(
+        obj, created = await SwayTestModel.update_or_create(
             client=stub,
             defaults={"age": 30},
             name="Existing",
@@ -1353,7 +1353,7 @@ class TestManagerUpdateOrCreate:
             ]
         )
 
-        obj, created = await AliasedModel.objects.update_or_create(
+        obj, created = await AliasedModel.update_or_create(
             client=stub,
             defaults={"title": "Updated"},
             id=1,
@@ -1372,7 +1372,7 @@ class TestManagerUpsert:
     async def test_upsert_raises_not_implemented(self):
         """Test upsert() raises ManagerError (not implemented)."""
         with pytest.raises(ManagerError):
-            await SwayTestModel.objects.upsert()
+            await SwayTestModel.upsert()
 
 
 @pytest.mark.asyncio
@@ -1388,11 +1388,11 @@ async def test_bulk_uses_scalar_identity_for_composite_models():
 
     batch = [GroupMember(part=i, label="sample") for i in (1, 2)]
     stub = StubExecuteClient([{"affected": 1, "inserted_ids": [7]}])
-    await GroupMember.objects.bulk_create(batch, client=stub)
+    await GroupMember.bulk_create(batch, client=stub)
     assert all("id" not in obj.model_fields_set for obj in batch)
 
     stub = StubExecuteClient([{"affected": 2}])
-    await GroupMember.objects.bulk_update(batch, ["label"], client=stub)
+    await GroupMember.bulk_update(batch, ["label"], client=stub)
     assert [item["filters"] for item in stub.calls[0]["bulk_update"]["rows"]] == [
         {"id": 7},
         {"id": 7},

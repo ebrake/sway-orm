@@ -14,7 +14,7 @@ class Note(Model):
 
 
 async def fetch_recent_notes(limit: int = 10) -> list[Note]:
-    return await Note.objects.all()
+    return await Note.all()
 
 
 def format_note(note: Note) -> str:

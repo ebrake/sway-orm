@@ -11,7 +11,7 @@ from sway import db
 await db.init(default="postgresql://localhost/mydb")
 
 # Use models
-users = await User.objects.all()
+users = await User.all()
 
 # Close
 await db.close()
@@ -66,7 +66,7 @@ Context manager for scripts and tests:
 
 ```python
 async with db.connect("postgresql://localhost/app") as conn:
-    users = await User.objects.all()
+    users = await User.all()
 # Connection closed automatically
 ```
 
@@ -74,7 +74,7 @@ With custom name:
 
 ```python
 async with db.connect("postgresql://localhost/app", name="test") as conn:
-    users = await User.objects.all(using="test")
+    users = await User.all(using="test")
 ```
 
 ### db.lifespan()
@@ -94,7 +94,7 @@ app = FastAPI(
 
 @app.get("/users")
 async def get_users():
-    return await User.objects.all()
+    return await User.all()
 ```
 
 ## AsyncDatabase
@@ -117,7 +117,7 @@ await database.disconnect()
 
 # Or as context manager
 async with database:
-    users = await User.objects.all()
+    users = await User.all()
 ```
 
 ## Pool Settings
@@ -239,11 +239,11 @@ await db.init(
 
 ```python
 # Default database
-users = await User.objects.all()
+users = await User.all()
 
 # Specific database
-events = await Event.objects.all(using="analytics")
-old_users = await LegacyUser.objects.all(using="legacy")
+events = await Event.all(using="analytics")
+old_users = await LegacyUser.all(using="legacy")
 ```
 
 ### Transactions Across Databases
@@ -255,11 +255,11 @@ from sway.db import transaction
 
 # Transaction on default database
 async with transaction.atomic():
-    await User.objects.create(name="Alice")
+    await User.create(name="Alice")
 
 # Transaction on analytics database
 async with transaction.atomic(using="analytics"):
-    await Event.objects.create(type="signup")
+    await Event.create(type="signup")
 ```
 
 ## Connection Registry
@@ -283,7 +283,7 @@ register_connection(database)
 await database.connect()
 
 # Now available as "custom"
-users = await User.objects.all(using="custom")
+users = await User.all(using="custom")
 ```
 
 ### Disconnect All
@@ -425,11 +425,11 @@ await db.init(
 
 async def get_user(user_id: int):
     # Read from replica
-    return await User.objects.get(id=user_id, using="replica")
+    return await User.get(id=user_id, using="replica")
 
 async def update_user(user_id: int, **data):
     # Write to primary
-    await User.objects.filter(id=user_id).update(**data)
+    await User.filter(id=user_id).update(**data)
 ```
 
 ### Cross-Database Operations
@@ -437,10 +437,10 @@ async def update_user(user_id: int, **data):
 ```python
 async def sync_user_to_analytics(user_id: int):
     # Read from main
-    user = await User.objects.get(id=user_id)
+    user = await User.get(id=user_id)
 
     # Write to analytics
-    await UserProfile.objects.create(
+    await UserProfile.create(
         user_id=user.id,
         name=user.name,
         using="analytics"
@@ -458,7 +458,7 @@ class TenantConnectionPool:
 
     async def get_connection(self, tenant_id: int) -> AsyncDatabase:
         if tenant_id not in self._connections:
-            tenant = await Tenant.objects.get(id=tenant_id)
+            tenant = await Tenant.get(id=tenant_id)
             conn = AsyncDatabase(
                 tenant.database_url,
                 name=f"tenant_{tenant_id}",
@@ -491,11 +491,11 @@ app = FastAPI(
 
 @app.get("/users")
 async def get_users():
-    return await User.objects.all()
+    return await User.all()
 
 @app.get("/events")
 async def get_events():
-    return await Event.objects.all(using="analytics")
+    return await Event.all(using="analytics")
 ```
 
 ### Testing with Multiple Databases
@@ -514,14 +514,14 @@ async def test_dbs():
 
 @pytest.mark.asyncio
 async def test_cross_db(test_dbs):
-    user = await User.objects.create(name="Test")
-    await Event.objects.create(
+    user = await User.create(name="Test")
+    await Event.create(
         type="test",
         user_id=user.id,
         using="analytics"
     )
 
-    events = await Event.objects.filter(user_id=user.id).all(using="analytics")
+    events = await Event.filter(user_id=user.id).all(using="analytics")
     assert len(events) == 1
 ```
 

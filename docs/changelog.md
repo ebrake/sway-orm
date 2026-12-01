@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+### Breaking changes
+
+- Model queries and writes now start directly on the model class. Replace `User.objects.filter(...)`, `User.objects.get(...)`, and `User.objects.create(...)` with `User.filter(...)`, `User.get(...)`, and `User.create(...)`. Regenerate existing type stubs with `sway generate-stubs` after updating call sites.
+- Model fields and custom methods take precedence over query methods with the same name. For example, if `User` defines a `count` field, use `await User.query().count()` to count rows. [Model class methods](guide/queries.md#model-class-methods)
+
 ## 1.0.0
 
 The first release of Sway ORM supports PostgreSQL 18+ and Python 3.15+. Install `sway-orm` from PyPI, import `sway` in Python, and run migrations with `sway` on the command line.

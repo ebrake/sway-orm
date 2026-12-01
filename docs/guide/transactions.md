@@ -8,8 +8,8 @@ Sway provides Django-style transaction management with the `transaction.atomic()
 from sway.db import transaction
 
 async with transaction.atomic():
-    user = await User.objects.create(name="Alice")
-    await Profile.objects.create(user_id=user.id)
+    user = await User.create(name="Alice")
+    await Profile.create(user_id=user.id)
     # Commits automatically on exit
 ```
 
@@ -17,7 +17,7 @@ If an exception occurs, the transaction rolls back:
 
 ```python
 async with transaction.atomic():
-    user = await User.objects.create(name="Alice")
+    user = await User.create(name="Alice")
     raise ValueError("Something went wrong")
     # Transaction rolled back - user not created
 ```
@@ -28,11 +28,11 @@ Nested `transaction.atomic()` blocks create savepoints:
 
 ```python
 async with transaction.atomic():
-    user = await User.objects.create(name="Alice")
+    user = await User.create(name="Alice")
 
     try:
         async with transaction.atomic():  # Creates savepoint
-            await Post.objects.create(author_id=user.id, title="Test")
+            await Post.create(author_id=user.id, title="Test")
             raise ValueError("Rollback inner only")
     except ValueError:
         pass  # Inner transaction rolled back
@@ -76,7 +76,7 @@ Force rollback without an exception:
 
 ```python
 async with transaction.atomic() as tx:
-    await User.objects.create(name="Alice")
+    await User.create(name="Alice")
 
     if some_condition:
         tx.set_rollback(True)  # Mark for rollback
@@ -103,7 +103,7 @@ Use transactions on a specific database:
 
 ```python
 async with transaction.atomic(using="analytics"):
-    await Event.objects.create(type="signup")
+    await Event.create(type="signup")
 ```
 
 ## Row Locking
@@ -113,7 +113,7 @@ Lock rows for update within a transaction:
 ```python
 async with transaction.atomic():
     # SELECT ... FOR UPDATE
-    user = await User.objects.filter(id=1).for_update().first()
+    user = await User.filter(id=1).for_update().first()
     user.balance -= 100
     await user.save()
 ```
@@ -123,7 +123,7 @@ Or for read-only locks:
 ```python
 async with transaction.atomic():
     # SELECT ... FOR SHARE
-    users = await User.objects.filter(status="active").for_share().all()
+    users = await User.filter(status="active").for_share().all()
 ```
 
 ## Common Patterns
@@ -137,16 +137,16 @@ from sway.db import transaction
 async def transfer(from_id: int, to_id: int, amount: float):
     async with transaction.atomic():
         # Lock both accounts
-        from_acc = await Account.objects.filter(id=from_id).for_update().first()
-        to_acc = await Account.objects.filter(id=to_id).for_update().first()
+        from_acc = await Account.filter(id=from_id).for_update().first()
+        to_acc = await Account.filter(id=to_id).for_update().first()
 
         if from_acc.balance < amount:
             raise ValueError("Insufficient funds")
 
-        await Account.objects.filter(id=from_id).update(
+        await Account.filter(id=from_id).update(
             balance=F("balance") - amount
         )
-        await Account.objects.filter(id=to_id).update(
+        await Account.filter(id=to_id).update(
             balance=F("balance") + amount
         )
 ```
@@ -156,8 +156,8 @@ async def transfer(from_id: int, to_id: int, amount: float):
 ```python
 async def create_user_with_profile(name: str, email: str, bio: str):
     async with transaction.atomic():
-        user = await User.objects.create(name=name, email=email)
-        await Profile.objects.create(user_id=user.id, bio=bio)
+        user = await User.create(name=name, email=email)
+        await Profile.create(user_id=user.id, bio=bio)
         return user
 ```
 
@@ -167,7 +167,7 @@ async def create_user_with_profile(name: str, email: str, bio: str):
 async def import_users(data: list[dict]):
     async with transaction.atomic():
         for item in data:
-            await User.objects.create(**item)
+            await User.create(**item)
         # All or nothing - rolls back if any fails
 ```
 
@@ -176,7 +176,7 @@ async def import_users(data: list[dict]):
 ```python
 async def process_order(order_id: int):
     async with transaction.atomic() as tx:
-        order = await Order.objects.get(id=order_id)
+        order = await Order.get(id=order_id)
 
         if order.status != "pending":
             tx.set_rollback(True)
@@ -195,7 +195,7 @@ async def increment_with_retry(user_id: int, max_retries: int = 3):
     for attempt in range(max_retries):
         try:
             async with transaction.atomic():
-                user = await User.objects.filter(id=user_id).for_update().first()
+                user = await User.filter(id=user_id).for_update().first()
                 user.counter += 1
                 await user.save()
                 return
@@ -251,13 +251,13 @@ except TransactionTimeoutError:
 ```python
 # GOOD: Short transaction
 async with transaction.atomic():
-    user = await User.objects.get(id=1)
+    user = await User.get(id=1)
     user.status = "active"
     await user.save()
 
 # BAD: Long transaction with external calls
 async with transaction.atomic():
-    user = await User.objects.get(id=1)
+    user = await User.get(id=1)
     await send_email(user)  # External call inside transaction!
     user.notified = True
     await user.save()
@@ -301,7 +301,7 @@ async with transaction.atomic():
 ```python
 # Use FOR UPDATE when modifying shared data
 async with transaction.atomic():
-    account = await Account.objects.filter(id=1).for_update().first()
+    account = await Account.filter(id=1).for_update().first()
     account.balance -= 100
     await account.save()
 ```
@@ -326,8 +326,8 @@ async def transfer(from_id: int, to_id: int, amount: float) -> bool:
     try:
         async with transaction.atomic(timeout=30):
             # Lock accounts to prevent concurrent modifications
-            from_acc = await Account.objects.filter(id=from_id).for_update().first()
-            to_acc = await Account.objects.filter(id=to_id).for_update().first()
+            from_acc = await Account.filter(id=from_id).for_update().first()
+            to_acc = await Account.filter(id=to_id).for_update().first()
 
             if not from_acc or not to_acc:
                 return False
@@ -336,10 +336,10 @@ async def transfer(from_id: int, to_id: int, amount: float) -> bool:
                 return False
 
             # Update balances atomically
-            await Account.objects.filter(id=from_id).update(
+            await Account.filter(id=from_id).update(
                 balance=F("balance") - amount
             )
-            await Account.objects.filter(id=to_id).update(
+            await Account.filter(id=to_id).update(
                 balance=F("balance") + amount
             )
 
@@ -352,16 +352,16 @@ async def transfer(from_id: int, to_id: int, amount: float) -> bool:
 async def main():
     async with db.connect("postgresql://localhost/app"):
         # Create accounts
-        alice = await Account.objects.create(name="Alice", balance=1000)
-        bob = await Account.objects.create(name="Bob", balance=500)
+        alice = await Account.create(name="Alice", balance=1000)
+        bob = await Account.create(name="Bob", balance=500)
 
         # Transfer money
         success = await transfer(alice.id, bob.id, 200)
         print(f"Transfer successful: {success}")
 
         # Check balances
-        alice = await Account.objects.get(id=alice.id)
-        bob = await Account.objects.get(id=bob.id)
+        alice = await Account.get(id=alice.id)
+        bob = await Account.get(id=bob.id)
         print(f"Alice: ${alice.balance}, Bob: ${bob.balance}")
 
 asyncio.run(main())

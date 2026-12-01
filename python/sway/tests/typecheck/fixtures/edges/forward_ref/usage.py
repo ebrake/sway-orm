@@ -4,4 +4,4 @@ from module import Category, Item
 
 
 async def run() -> tuple[list[Category], list[Item]]:
-    return await Category.objects.all(), await Item.objects.all()
+    return await Category.all(), await Item.all()

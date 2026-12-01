@@ -1,11 +1,11 @@
 """INSERT query builder for single and bulk inserts (internal).
 
 InsertQuery is used internally by QueryManager for create() and bulk_create().
-Use Model.objects.create() and Model.objects.bulk_create() instead.
+Use Model.create() and Model.bulk_create() instead.
 
 Example (via Manager):
-    user = await User.objects.create(name="Alice", age=30)
-    users = await User.objects.bulk_create([
+    user = await User.create(name="Alice", age=30)
+    users = await User.bulk_create([
         User(name="Alice", age=30),
         User(name="Bob", age=25),
     ])
@@ -80,7 +80,7 @@ class InsertQuery:
                 validate_conflict_target(self.model_class, [column])
             except ValueError as exc:
                 raise ValueError(
-                    f"{exc}. Use objects.create() to insert or declare db_unique=True on the scalar identity for singleton upserts."
+                    f"{exc}. Use Model.create() to insert or declare db_unique=True on the scalar identity for singleton upserts."
                 ) from exc
         return column
 

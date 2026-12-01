@@ -127,7 +127,7 @@ Use Q expressions:
 ```python
 from sway import Q
 
-users = await User.objects.filter(
+users = await User.filter(
     Q(status="active") | Q(premium=True)
 ).all()
 ```
@@ -137,31 +137,31 @@ users = await User.objects.filter(
 Use `__icontains`, `__iexact`, etc.:
 
 ```python
-users = await User.objects.filter(name__icontains="alice").all()
-users = await User.objects.filter(email__iexact="ALICE@EXAMPLE.COM").all()
+users = await User.filter(name__icontains="alice").all()
+users = await User.filter(email__iexact="ALICE@EXAMPLE.COM").all()
 ```
 
 ### How do I paginate results?
 
 ```python
 # Page 1 (first 20)
-page1 = await User.objects.limit(20).all()
+page1 = await User.limit(20).all()
 
 # Page 2
-page2 = await User.objects.offset(20).limit(20).all()
+page2 = await User.offset(20).limit(20).all()
 
 # With ordering
-users = await User.objects.order_by("-created_at").limit(20).offset(40).all()
+users = await User.order_by("-created_at").limit(20).offset(40).all()
 ```
 
 ### How do I count rows efficiently?
 
 ```python
 # Don't do this (loads all rows)
-count = len(await User.objects.all())
+count = len(await User.all())
 
 # Do this instead
-count = await User.objects.filter(status="active").count()
+count = await User.filter(status="active").count()
 ```
 
 ### How do I load related objects?
@@ -170,12 +170,12 @@ Use `join()` for FK relations:
 
 ```python
 # Without join - author not loaded
-posts = await Post.objects.all()
+posts = await Post.all()
 for post in posts:
     print(post.author)  # None - not loaded
 
 # With join - author loaded in same query
-posts = await Post.objects.join("author").all()
+posts = await Post.join("author").all()
 for post in posts:
     print(post.author.name)  # Data available
 ```
@@ -188,10 +188,10 @@ Use F expressions:
 from sway import F
 
 # Atomic increment
-await Post.objects.filter(id=1).update(views=F("views") + 1)
+await Post.filter(id=1).update(views=F("views") + 1)
 
 # Atomic decrement
-await User.objects.filter(id=1).update(balance=F("balance") - 100)
+await User.filter(id=1).update(balance=F("balance") - 100)
 ```
 
 ## Connections
@@ -228,7 +228,7 @@ await db.init(
 )
 
 # Use specific database
-events = await Event.objects.all(using="analytics")
+events = await Event.all(using="analytics")
 ```
 
 ### How do I close connections properly?
@@ -251,8 +251,8 @@ app = FastAPI(lifespan=db.lifespan(default="postgresql://localhost/mydb"))
 from sway.db import transaction
 
 async with transaction.atomic():
-    user = await User.objects.create(name="Alice")
-    await Account.objects.create(user_id=user.id, balance=0)
+    user = await User.create(name="Alice")
+    await Account.create(user_id=user.id, balance=0)
 ```
 
 ### What happens on exception?
@@ -261,7 +261,7 @@ The transaction is automatically rolled back:
 
 ```python
 async with transaction.atomic():
-    await User.objects.create(name="Alice")
+    await User.create(name="Alice")
     raise ValueError("Oops!")  # Transaction rolled back
 ```
 
@@ -271,16 +271,16 @@ Nest `transaction.atomic()` blocks:
 
 ```python
 async with transaction.atomic():
-    await User.objects.create(name="Alice")
+    await User.create(name="Alice")
 
     try:
         async with transaction.atomic():
-            await User.objects.create(name="Bob")
+            await User.create(name="Bob")
             raise ValueError()  # Inner transaction rolled back
     except ValueError:
         pass  # Alice is still committed
 
-    await User.objects.create(name="Charlie")
+    await User.create(name="Charlie")
 ```
 
 ### How do I lock rows?
@@ -291,7 +291,7 @@ Use `for_update()` or `for_share()`:
 from sway.db import transaction
 
 async with transaction.atomic():
-    user = await User.objects.filter(id=1).for_update().first()
+    user = await User.filter(id=1).for_update().first()
     user.balance -= 100
     await user.save()
 ```
@@ -311,17 +311,17 @@ Common causes:
 
 ```python
 # Get query plan
-plan = await User.objects.filter(age__gte=18).explain()
+plan = await User.filter(age__gte=18).explain()
 print(plan)
 
 # With execution times
-plan = await User.objects.filter(age__gte=18).explain(analyze=True)
+plan = await User.filter(age__gte=18).explain(analyze=True)
 ```
 
 ### How do I see the generated SQL?
 
 ```python
-sql, params = User.objects.filter(age__gte=18).sql()
+sql, params = User.filter(age__gte=18).sql()
 print(sql)  # SELECT ... WHERE age >= $1
 print(params)  # [18]
 ```
@@ -334,12 +334,12 @@ Raised when `get()` finds no rows:
 
 ```python
 try:
-    user = await User.objects.get(id=999)
+    user = await User.get(id=999)
 except NotFoundError:
     print("User not found")
 
 # Or use get_or_none
-user = await User.objects.get_or_none(id=999)
+user = await User.get_or_none(id=999)
 ```
 
 ### MultipleObjectsReturned
@@ -348,13 +348,13 @@ Raised when `get()` finds multiple rows:
 
 ```python
 # Wrong - status is not unique
-user = await User.objects.get(status="active")
+user = await User.get(status="active")
 
 # Correct - use unique field
-user = await User.objects.get(email="alice@example.com")
+user = await User.get(email="alice@example.com")
 
 # Or use first() for non-unique queries
-user = await User.objects.filter(status="active").first()
+user = await User.filter(status="active").first()
 ```
 
 ### IntegrityError
@@ -363,12 +363,12 @@ Raised on constraint violations:
 
 ```python
 try:
-    await User.objects.create(email="duplicate@example.com")
+    await User.create(email="duplicate@example.com")
 except IntegrityError:
     print("Email already exists")
 
 # Better: use get_or_create
-user, created = await User.objects.get_or_create(
+user, created = await User.get_or_create(
     email="alice@example.com",
     defaults={"name": "Alice"}
 )

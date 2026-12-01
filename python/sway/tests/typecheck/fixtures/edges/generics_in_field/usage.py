@@ -4,4 +4,4 @@ from module import Payload
 
 
 async def run() -> list[Payload]:
-    return await Payload.objects.all()
+    return await Payload.all()

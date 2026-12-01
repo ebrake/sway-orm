@@ -67,13 +67,13 @@ async def _seed(db) -> dict[str, int]:
     }
     ids = {}
     for name, values in docs.items():
-        doc = await ArrayDoc.objects.create(name=name, **values, using=db.name)
+        doc = await ArrayDoc.create(name=name, **values, using=db.name)
         ids[name] = doc.id
     return ids
 
 
 async def _names(db, *args, **filters) -> set[str]:
-    rows = await ArrayDoc.objects.filter(*args, **filters).all(using=db.name)
+    rows = await ArrayDoc.filter(*args, **filters).all(using=db.name)
     return {row.name for row in rows}
 
 
@@ -165,10 +165,10 @@ class TestArrayLookups:
     async def test_json_elements_from_strings(self, db):
         # Strings are JSON strings, never parsed as JSON text, for operands
         # as on insert: '"hello"' and "hello" are different elements.
-        await ArrayDoc.objects.create(
+        await ArrayDoc.create(
             name="strings", items=['"hello"', "world", '{"a": 1}'], using=db.name
         )
-        await ArrayDoc.objects.create(name="other", items=["x"], using=db.name)
+        await ArrayDoc.create(name="other", items=["x"], using=db.name)
         assert await _names(db, items__contains=['"hello"']) == {"strings"}
         assert await _names(db, items__contains=["hello"]) == set()
         assert await _names(db, items__contains=['{"a": 1}', "world"]) == {"strings"}
@@ -189,11 +189,11 @@ class TestArrayLookups:
         ) == {"full"}
 
         # SQL NULL arrays stay unknown under negation; non-array JSON is false.
-        rows = await ArrayDoc.objects.exclude(tags__contains=["rust"]).all(
+        rows = await ArrayDoc.exclude(tags__contains=["rust"]).all(
             using=db.name
         )
         assert {row.name for row in rows} == {"empty"}
-        rows = await ArrayDoc.objects.exclude(payload__contains=["x"]).all(
+        rows = await ArrayDoc.exclude(payload__contains=["x"]).all(
             using=db.name
         )
         assert {row.name for row in rows} == {"empty", "nulls", "dupes"}
@@ -202,10 +202,10 @@ class TestArrayLookups:
     @pytest.mark.asyncio
     async def test_count_and_exists(self, db):
         await _seed(db)
-        query = ArrayDoc.objects.filter(tags__contains=["rust"])
+        query = ArrayDoc.filter(tags__contains=["rust"])
         assert await query.count(using=db.name) == 2
         assert await query.exists(using=db.name) is True
-        missing = ArrayDoc.objects.filter(tags__overlap=["cobol"])
+        missing = ArrayDoc.filter(tags__overlap=["cobol"])
         assert await missing.exists(using=db.name) is False
 
     @pytest.mark.asyncio
@@ -216,38 +216,38 @@ class TestArrayLookups:
         delete_filter = {"payload__overlap": [True, [1, 2]]}
         pass
 
-        updated = await ArrayDoc.objects.filter(**update_filter).update(
+        updated = await ArrayDoc.filter(**update_filter).update(
             name="touched", using=db.name
         )
         assert updated == 1
         assert await _names(db, name="touched") == {"touched"}
 
-        deleted = await ArrayDoc.objects.filter(**delete_filter).delete(using=db.name)
+        deleted = await ArrayDoc.filter(**delete_filter).delete(using=db.name)
         assert deleted == 2
         assert await _names(db) == {"empty", "nulls"}
 
     @pytest.mark.asyncio
     async def test_joined_array_column(self, db):
         ids = await _seed(db)
-        await ArrayNote.objects.create(doc_id=ids["full"], tags="go", using=db.name)
-        await ArrayNote.objects.create(doc_id=ids["empty"], tags="rust", using=db.name)
+        await ArrayNote.create(doc_id=ids["full"], tags="go", using=db.name)
+        await ArrayNote.create(doc_id=ids["empty"], tags="rust", using=db.name)
 
         # doc__tags is the joined array column, not the note's own text `tags`.
-        rows = await ArrayNote.objects.filter(doc__tags__contains=["rust"]).all(
+        rows = await ArrayNote.filter(doc__tags__contains=["rust"]).all(
             using=db.name
         )
         assert [row.tags for row in rows] == ["go"]
 
-        rows = await ArrayNote.objects.filter(
+        rows = await ArrayNote.filter(
             doc__tags__overlap=["go", "python"], tags="rust"
         ).all(using=db.name)
         assert [row.tags for row in rows] == ["rust"]
 
     @pytest.mark.asyncio
     async def test_renamed_column(self, db):
-        await ArrayNote.objects.create(tags="a", labels=["x", "y"], using=db.name)
-        await ArrayNote.objects.create(tags="b", labels=["z"], using=db.name)
-        rows = await ArrayNote.objects.filter(labels__overlap=["x", "q"]).all(
+        await ArrayNote.create(tags="a", labels=["x", "y"], using=db.name)
+        await ArrayNote.create(tags="b", labels=["z"], using=db.name)
+        rows = await ArrayNote.filter(labels__overlap=["x", "q"]).all(
             using=db.name
         )
         assert [row.tags for row in rows] == ["a"]
@@ -269,13 +269,13 @@ class TestColumnsNamedLikeInternalAliases:
             ),
         }
         for name, values in rows.items():
-            await ArrayShadow.objects.create(name=name, **values, using=db.name)
-            await ArrayShadowJson.objects.create(
+            await ArrayShadow.create(name=name, **values, using=db.name)
+            await ArrayShadowJson.create(
                 name=name, v=values["c"], using=db.name
             )
 
         async def names(model, **filters) -> set[str]:
-            rows = await model.objects.filter(**filters).all(using=db.name)
+            rows = await model.filter(**filters).all(using=db.name)
             return {row.name for row in rows}
 
         # None elements take PostgreSQL's element-by-element path.
@@ -308,7 +308,7 @@ class TestTemporalArrays:
     async def test_aware_and_naive_elements_match_as_utc(self, db):
         # An aware element of a naive list is stored as naive UTC, and lookup
         # operands are converted the same way.
-        await ArrayDoc.objects.create(
+        await ArrayDoc.create(
             name="t",
             times=[datetime(2024, 1, 1, 10, 0, tzinfo=CEST), datetime(2024, 1, 2)],
             using=db.name,
@@ -353,7 +353,7 @@ class TestDecimalArraysWithForeignValues:
 
         async def names(*args, **filters) -> set[str]:
             # Names only: these rows do not load as ArrayDoc models.
-            query = ArrayDoc.objects.filter(*args, **filters)
+            query = ArrayDoc.filter(*args, **filters)
             return set(await query.values_list("name", flat=True).all(using=db.name))
 
         # "abc", true and {"a": 1} are not 0, and 1E-40 does not round to it.
@@ -375,10 +375,10 @@ class TestDecimalArraysWithForeignValues:
         assert await names(amounts__contained_by=smallest) == {"tiny_exact"}
 
         # Strict mode turns a failed cast into an error in UPDATE/DELETE.
-        query = ArrayDoc.objects.filter(amounts__contains=zero)
+        query = ArrayDoc.filter(amounts__contains=zero)
         assert await query.update(name="touched", using=db.name) == 0
         assert await query.delete(using=db.name) == 0
-        query = ArrayDoc.objects.filter(amounts__overlap=smallest)
+        query = ArrayDoc.filter(amounts__overlap=smallest)
         assert await query.update(name="touched", using=db.name) == 1
         assert await query.delete(using=db.name) == 1
 
@@ -394,7 +394,7 @@ class TestPostgresArrayCasts:
             "stamps TIMESTAMPTZ[], ratios FLOAT(24)[], blobs BYTEA[], docs JSONB[])",
             using=db.name,
         )
-        await PgArrayOverrides.objects.create(
+        await PgArrayOverrides.create(
             small=[1, 2],
             codes=["abc", "de"],
             names=["annab"],
@@ -408,7 +408,7 @@ class TestPostgresArrayCasts:
         )
 
         async def count(**filters) -> int:
-            return await PgArrayOverrides.objects.filter(**filters).count(using=db.name)
+            return await PgArrayOverrides.filter(**filters).count(using=db.name)
 
         # integer[] vs a bigint[] operand has no @> operator without the cast.
         assert await count(small__contains=[1]) == 1
@@ -448,17 +448,17 @@ class TestPostgresArrayCasts:
         # None stores an SQL NULL element, and matches a jsonb null one too
         # (written from "null" before strings were stored as strings);
         # "null" is a string.
-        await PgArrayOverrides.objects.create(docs=[None], using=db.name)
+        await PgArrayOverrides.create(docs=[None], using=db.name)
         await execute_raw(
             "INSERT INTO pg_array_overrides (docs) VALUES (ARRAY['null'::jsonb])",
             using=db.name,
         )
-        await PgArrayOverrides.objects.create(docs=["null"], using=db.name)
+        await PgArrayOverrides.create(docs=["null"], using=db.name)
         for lookup in ("contains", "contained_by", "overlap"):
             assert await count(**{f"docs__{lookup}": [None]}) == 2, lookup
             assert await count(**{f"docs__{lookup}": ["null"]}) == 1, lookup
         # Integers past 2^53 are fine when a double holds them exactly.
-        await PgArrayOverrides.objects.create(ratios=[float(2**54)], using=db.name)
+        await PgArrayOverrides.create(ratios=[float(2**54)], using=db.name)
         assert await count(ratios__contains=[2**54]) == 1
         with pytest.raises(RuntimeError):
             await count(ratios__contains=[2**54 + 1])

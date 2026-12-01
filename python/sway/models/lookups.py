@@ -62,7 +62,7 @@ SQL Mapping:
     (A string ``contains`` on a str field stored as JSON keeps LIKE.)
 
 Example:
-    User.objects.filter(
+    User.filter(
         name__icontains="alice",  # ILIKE '%alice%'
         age__gte=18,              # >= 18
         status__in=["active", "pending"],

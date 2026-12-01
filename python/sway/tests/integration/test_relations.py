@@ -55,7 +55,7 @@ class TestJoin:
     @pytest.mark.asyncio
     async def test_join_fk(self, db):
         """Join Post → Author via FK."""
-        posts = await Post.objects.join("author").order_by("id").all(using=db.name)
+        posts = await Post.join("author").order_by("id").all(using=db.name)
         assert len(posts) == 6
 
         assert posts[0].author is not None
@@ -66,16 +66,16 @@ class TestJoin:
     async def test_related_model_with_db_column_renames(self, db):
         """Joined rows hydrate a related model whose pk and list field set
         db_column (result columns are aliased by field name)."""
-        rust = await RenamedParent.objects.create(
+        rust = await RenamedParent.create(
             name="rust", labels=["a", "b"], using=db.name
         )
-        go = await RenamedParent.objects.create(name="go", labels=None, using=db.name)
-        await RenamedChild.objects.create(name="r1", parent_id=rust.id, using=db.name)
-        await RenamedChild.objects.create(name="r2", parent_id=rust.id, using=db.name)
-        await RenamedChild.objects.create(name="g1", parent_id=go.id, using=db.name)
+        go = await RenamedParent.create(name="go", labels=None, using=db.name)
+        await RenamedChild.create(name="r1", parent_id=rust.id, using=db.name)
+        await RenamedChild.create(name="r2", parent_id=rust.id, using=db.name)
+        await RenamedChild.create(name="g1", parent_id=go.id, using=db.name)
 
         children = await (
-            RenamedChild.objects.join("parent").order_by("id").all(using=db.name)
+            RenamedChild.join("parent").order_by("id").all(using=db.name)
         )
         assert [(c.name, c.parent.id, c.parent.labels) for c in children] == [
             ("r1", rust.id, ["a", "b"]),
@@ -85,7 +85,7 @@ class TestJoin:
 
         # Filtering through the FK joins the parent the same way.
         children = await (
-            RenamedChild.objects.filter(parent__name="rust")
+            RenamedChild.filter(parent__name="rust")
             .order_by("id")
             .all(using=db.name)
         )
@@ -108,15 +108,15 @@ class TestJoin:
             "(id BIGSERIAL PRIMARY KEY, parent_tags TEXT[] REFERENCES array_key_parents (tags))",
             using=db.name,
         )
-        parent = await ArrayKeyParent.objects.create(
+        parent = await ArrayKeyParent.create(
             tags=["rust", "python"], using=db.name
         )
         for _ in range(2):
-            await ArrayKeyChild.objects.create(parent_tags=parent.tags, using=db.name)
-        await ArrayKeyChild.objects.create(parent_tags=None, using=db.name)
+            await ArrayKeyChild.create(parent_tags=parent.tags, using=db.name)
+        await ArrayKeyChild.create(parent_tags=None, using=db.name)
 
         children = await (
-            ArrayKeyChild.objects.join("parent").order_by("id").all(using=db.name)
+            ArrayKeyChild.join("parent").order_by("id").all(using=db.name)
         )
         assert len(children) == 3
         related = children[0].parent
@@ -153,7 +153,7 @@ class TestPrefetch:
 
         monkeypatch.setattr(db, "execute_rows", capture)
         parents = (
-            await ArrayKeyParent.objects.order_by("id")
+            await ArrayKeyParent.order_by("id")
             .prefetch("children", "labels")
             .all(client=db)
         )
@@ -174,7 +174,7 @@ class TestPrefetch:
     async def test_prefetch_one_to_many(self, db):
         """Prefetch Author → Posts (one-to-many)."""
         authors = await (
-            Author.objects.prefetch("posts").order_by("id").all(using=db.name)
+            Author.prefetch("posts").order_by("id").all(using=db.name)
         )
         assert len(authors) == 3
 
@@ -190,7 +190,7 @@ class TestPrefetch:
     async def test_prefetch_with_filter(self, db):
         """Prefetch comments only for filtered posts."""
         posts = await (
-            Post.objects.filter(id=1).prefetch("comments").all(using=db.name)
+            Post.filter(id=1).prefetch("comments").all(using=db.name)
         )
         assert len(posts) == 1
         assert len(posts[0].comments) == 2
@@ -201,7 +201,7 @@ class TestPrefetch:
     async def test_prefetch_m2m(self, db):
         """Prefetch Post → Tags via M2M through PostTag."""
         posts = await (
-            Post.objects.filter(id__in=[1, 2, 3])
+            Post.filter(id__in=[1, 2, 3])
             .prefetch("tags")
             .order_by("id")
             .all(using=db.name)
@@ -252,7 +252,7 @@ async def test_prefetch_required_foreign_keys_projects_stored_columns(db, monkey
         return await execute_rows(ir)
 
     monkeypatch.setattr(db, "execute_rows", capture)
-    posts = await RequiredPost.objects.prefetch("tags").order_by("id").all(client=db)
+    posts = await RequiredPost.prefetch("tags").order_by("id").all(client=db)
     assert link_queries == [["post_id", "tag_id"]]
     first_ids = [tag.id for tag in posts[0].tags]
     assert len(first_ids) == 3 and first_ids.count(1) == 2 and 2 in first_ids
@@ -334,7 +334,7 @@ async def test_prefetch_uses_database_equality_for_collated_keys(db, case_insens
 
     for client in (db, BytesOnlyClient()):
         parents = (
-            await CollatedParent.objects.prefetch("children", "labels")
+            await CollatedParent.prefetch("children", "labels")
             .order_by("code")
             .all(client=client)
         )

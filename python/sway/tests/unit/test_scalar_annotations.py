@@ -132,7 +132,7 @@ class TestExpressionEdgeCases:
 class TestToIR:
     def test_values_with_alias(self):
         ir = (
-            ScalarItem.objects.annotate(eff_min=eff_min())
+            ScalarItem.annotate(eff_min=eff_min())
             .values("id", "eff_min")
             .to_ir()
         )
@@ -142,25 +142,25 @@ class TestToIR:
         assert ir["annotations"][0]["expr"]["name"] == "greatest"
 
     def test_alias_only_sends_empty_cols(self):
-        ir = ScalarItem.objects.annotate(eff_min=eff_min()).values("eff_min").to_ir()
+        ir = ScalarItem.annotate(eff_min=eff_min()).values("eff_min").to_ir()
         assert ir["cols"] == []
         assert len(ir["annotations"]) == 1
 
     def test_values_without_args_returns_all_annotations(self):
-        ir = ScalarItem.objects.annotate(eff_min=eff_min()).values().to_ir()
+        ir = ScalarItem.annotate(eff_min=eff_min()).values().to_ir()
         assert "id" in ir["cols"]
         assert "eff_min" not in ir["cols"]
         assert len(ir["annotations"]) == 1
 
     def test_column_names_mapped(self):
-        ir = ScalarItem.objects.annotate(s=Coalesce("stock", 0)).values("s").to_ir()
+        ir = ScalarItem.annotate(s=Coalesce("stock", 0)).values("s").to_ir()
         assert ir["annotations"][0]["expr"]["args"][0]["name"] == "stock_qty"
 
     def test_function_alias_adds_no_python_side_column_type(self):
         # Result types for enum-valued annotations are inferred in Rust;
         # Python only forwards the model's own column types.
         ir = (
-            ScalarItem.objects.annotate(
+            ScalarItem.annotate(
                 m=Coalesce("minimum_quantity", 0), a=F("stock") + 1
             )
             .values("m", "a")
@@ -171,7 +171,7 @@ class TestToIR:
 
     def test_concat_and_rawsql_annotations(self):
         ir = (
-            ScalarItem.objects.annotate(
+            ScalarItem.annotate(
                 c=Concat("name", "stock", separator="-"), r=RawSQL("LENGTH(name)")
             )
             .values("c", "r")
@@ -184,12 +184,12 @@ class TestToIR:
         assert "c" not in ir["column_types"]
 
     def test_f_arithmetic_annotation(self):
-        ir = ScalarItem.objects.annotate(x=F("stock") + 1).values("x").to_ir()
+        ir = ScalarItem.annotate(x=F("stock") + 1).values("x").to_ir()
         assert ir["annotations"][0]["expr"]["type"] == "op"
 
     def test_order_by_alias_not_remapped(self):
         ir = (
-            ScalarItem.objects.annotate(eff_min=eff_min())
+            ScalarItem.annotate(eff_min=eff_min())
             .values("id", "eff_min")
             .order_by("-eff_min", "stock")
             .to_ir()
@@ -198,7 +198,7 @@ class TestToIR:
 
     def test_order_by_unselected_alias_rejected(self):
         q = (
-            ScalarItem.objects.annotate(eff_min=eff_min())
+            ScalarItem.annotate(eff_min=eff_min())
             .values("id")
             .order_by("eff_min")
         )
@@ -206,7 +206,7 @@ class TestToIR:
             q.to_ir()
 
     def test_aggregate_annotations_still_route_to_aggregates(self):
-        ir = ScalarItem.objects.annotate(n=Count("id")).to_ir()
+        ir = ScalarItem.annotate(n=Count("id")).to_ir()
         assert ir["aggregates"][0]["alias"] == "n"
         assert "annotations" not in ir
 
@@ -214,29 +214,29 @@ class TestToIR:
 class TestGuards:
     def test_mixing_with_aggregates_rejected(self):
         with pytest.raises(ValueError, match="mix"):
-            ScalarItem.objects.annotate(n=Count("id")).annotate(e=eff_min())
+            ScalarItem.annotate(n=Count("id")).annotate(e=eff_min())
         with pytest.raises(ValueError, match="mix"):
-            ScalarItem.objects.annotate(e=eff_min()).annotate(n=Count("id"))
+            ScalarItem.annotate(e=eff_min()).annotate(n=Count("id"))
 
     def test_alias_conflicting_with_field_or_column(self):
         with pytest.raises(ValueError, match="conflicts"):
-            ScalarItem.objects.annotate(name=Coalesce("name", "x"))
+            ScalarItem.annotate(name=Coalesce("name", "x"))
         with pytest.raises(ValueError, match="conflicts"):
-            ScalarItem.objects.annotate(stock_qty=Coalesce("stock", 0)).to_ir()
+            ScalarItem.annotate(stock_qty=Coalesce("stock", 0)).to_ir()
 
     def test_having_rejects_scalar_alias(self):
-        q = ScalarItem.objects.annotate(e=eff_min())
+        q = ScalarItem.annotate(e=eff_min())
         with pytest.raises(ValueError, match="aggregate"):
             q.having(e__gt=1)
 
     @pytest.mark.asyncio
     async def test_models_raise_typeerror(self):
-        q = ScalarItem.objects.annotate(e=eff_min())
+        q = ScalarItem.annotate(e=eff_min())
         with pytest.raises(TypeError, match="values"):
             await q.fetch_models(client=None)  # type: ignore[arg-type]
 
     def test_terminal_aggregate_drops_scalar_annotations(self):
-        q = ScalarItem.objects.annotate(e=eff_min())
+        q = ScalarItem.annotate(e=eff_min())
         agg = q._clone()
         agg._annotations = {a: o for a, o in agg._annotations.items() if a != "e"}
         # the same transformation _aggregate applies must permit adding Sum
@@ -245,12 +245,12 @@ class TestGuards:
 
 class TestAggregateFieldMapping:
     def test_aggregate_field_mapped_to_db_column(self):
-        ir = ScalarItem.objects.annotate(t=Sum("stock"), n=Count("*")).to_ir()
+        ir = ScalarItem.annotate(t=Sum("stock"), n=Count("*")).to_ir()
         fields = {a["alias"]: a["field"] for a in ir["aggregates"]}
         assert fields == {"t": "stock_qty", "n": "*"}
 
     def test_db_column_name_passes_through(self):
-        ir = ScalarItem.objects.annotate(t=Sum("stock_qty")).to_ir()
+        ir = ScalarItem.annotate(t=Sum("stock_qty")).to_ir()
         assert ir["aggregates"][0]["field"] == "stock_qty"
 
 

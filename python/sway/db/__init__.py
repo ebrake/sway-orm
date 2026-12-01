@@ -32,14 +32,14 @@ Transaction API (Django-style):
     from sway.db import transaction
 
     async with transaction.atomic():
-        await User.objects.create(name="Alice")
+        await User.create(name="Alice")
         # Auto-commits on success, rolls back on exception
 
     Nested transactions use savepoints:
     async with transaction.atomic():
-        await User.objects.create(name="Alice")
+        await User.create(name="Alice")
         async with transaction.atomic():
-            await User.objects.create(name="Bob")
+            await User.create(name="Bob")
             # Inner failure rolls back to savepoint, not entire transaction
 
 Registry Functions:
@@ -156,7 +156,7 @@ async def connect(
 
     Example:
         async with db.connect("postgresql://localhost/test") as conn:
-            users = await User.objects.all()
+            users = await User.all()
     """
     database = AsyncDatabase(
         url,

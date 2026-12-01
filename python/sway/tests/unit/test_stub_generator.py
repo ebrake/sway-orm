@@ -21,7 +21,7 @@ from sway.codegen.stub_generator import (
     _generate_filter_params,
     _get_python_type_name,
     _stub_class_def,
-    generate_model_stub,
+    _generate_model_class_stub,
 )
 
 
@@ -843,23 +843,23 @@ class TestAsyncGeneratorStubs:
 
 
 class TestGenerateModelStub:
-    def test_create_skip_hooks_and_override_suppression(self):
+    def test_class_create_has_skip_hooks(self):
         class Event(Model):
             id: int | None = Field(default=None, db_pk=True)
 
             class Meta:
                 is_table = True
 
-        stub = generate_model_stub(Event)
+        stub = _generate_model_class_stub(Event, [], set(Event.model_fields))
         tree = ast.parse(stub)
-        manager = next(
+        model = next(
             node
             for node in tree.body
-            if isinstance(node, ast.ClassDef) and node.name == "EventManager"
+            if isinstance(node, ast.ClassDef) and node.name == "Event"
         )
         create = next(
             node
-            for node in manager.body
+            for node in model.body
             if isinstance(node, ast.AsyncFunctionDef) and node.name == "create"
         )
         params = dict(
@@ -874,7 +874,4 @@ class TestGenerateModelStub:
         assert skip_hooks.annotation is not None
         assert ast.unparse(skip_hooks.annotation) == "bool"
         assert create.args.kwarg is None
-        assert (
-            "async def create(  # type: ignore[override]"
-            "  # ty: ignore[incompatible-method-override]"
-        ) in stub
+        assert [ast.unparse(d) for d in create.decorator_list] == ["classmethod"]

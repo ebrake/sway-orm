@@ -218,7 +218,7 @@ class TestUuidLookups:
         [("gt", ">"), ("gte", ">="), ("lt", "<"), ("lte", "<=")],
     )
     def test_comparison(self, lookup, operator):
-        ir = SwayTestModel.objects.filter(
+        ir = SwayTestModel.filter(
             **{f"uuid_val__{lookup}": self.UUID_LOW}
         ).to_ir()
         condition = get_filter_condition(ir)
@@ -227,7 +227,7 @@ class TestUuidLookups:
 
     @pytest.mark.parametrize("lookup", ["between", "range"])
     def test_inclusive_range(self, lookup):
-        ir = SwayTestModel.objects.filter(
+        ir = SwayTestModel.filter(
             **{f"uuid_val__{lookup}": (self.UUID_LOW, self.UUID_HIGH)}
         ).to_ir()
         condition = get_filter_condition(ir)
@@ -236,13 +236,13 @@ class TestUuidLookups:
 
     def test_existing_validation(self):
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(uuid_val__gt=None)
+            SwayTestModel.filter(uuid_val__gt=None)
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(uuid_val__between=(self.UUID_LOW,))
+            SwayTestModel.filter(uuid_val__between=(self.UUID_LOW,))
         with pytest.raises(FieldLookupError):
-            SwayTestModel.objects.filter(uuid_val__contains="1000")
+            SwayTestModel.filter(uuid_val__contains="1000")
         with pytest.raises(FieldLookupError):
-            SwayTestModel.objects.filter(uuid_val__year=2026)
+            SwayTestModel.filter(uuid_val__year=2026)
 
 
 class ArrayFieldModel(Model):
@@ -297,7 +297,7 @@ class TestQueryColumnTypes:
     column_types, not by the base model's same-named column."""
 
     def test_own_field(self, spec_child):
-        ir = spec_child.objects.filter(status=1).to_ir()
+        ir = spec_child.filter(status=1).to_ir()
         assert ir["column_types"]["status"] == {"kind": "big_integer"}
         assert "column_type" not in get_filter_condition(ir)
 
@@ -306,7 +306,7 @@ class TestQueryColumnTypes:
         [("exact", "x"), ("in", ["a", "b"]), ("startswith", "x"), ("isnull", True)],
     )
     def test_fk_traversal_uses_the_related_models_spec(self, spec_child, lookup, value):
-        ir = spec_child.objects.filter(**{f"parent__status__{lookup}": value}).to_ir()
+        ir = spec_child.filter(**{f"parent__status__{lookup}": value}).to_ir()
         condition = get_filter_condition(ir)
         assert condition["column"] == "parent.status"
         assert "column_type" not in condition
@@ -314,7 +314,7 @@ class TestQueryColumnTypes:
         assert ir["column_types"]["status"] == {"kind": "big_integer"}
 
     def test_relation_field_uses_the_fk_columns_spec(self, spec_child):
-        ir = spec_child.objects.filter(parent=1).to_ir()
+        ir = spec_child.filter(parent=1).to_ir()
         assert get_filter_condition(ir)["column"] == "parent_id"
         assert ir["column_types"]["parent_id"] == {"kind": "big_integer"}
 
@@ -348,7 +348,7 @@ def window_child() -> type[Model]:
 class TestFieldsWinOverLookupNames:
     def test_related_field_named_like_a_lookup(self, window_child):
         condition = get_filter_condition(
-            window_child.objects.filter(window__overlap=True).to_ir()
+            window_child.filter(window__overlap=True).to_ir()
         )
         assert condition["column"] == "window.overlap"
         assert condition["operator"] == "="
@@ -356,20 +356,20 @@ class TestFieldsWinOverLookupNames:
 
     def test_lookup_on_a_related_field_named_like_a_lookup(self, window_child):
         condition = get_filter_condition(
-            window_child.objects.filter(window__contained_by__startswith="a").to_ir()
+            window_child.filter(window__contained_by__startswith="a").to_ir()
         )
         assert condition["column"] == "window.contained_by"
         assert condition["operator"] == "LIKE"
 
     def test_array_lookup_on_own_field_is_still_a_lookup(self, window_child):
         condition = get_filter_condition(
-            window_child.objects.filter(tags__overlap=["a"]).to_ir()
+            window_child.filter(tags__overlap=["a"]).to_ir()
         )
         assert condition["operator"] == "ARRAY_OVERLAP"
 
     def test_lookup_on_the_relation_itself(self, window_child):
         condition = get_filter_condition(
-            window_child.objects.filter(window__in=[1, 2]).to_ir()
+            window_child.filter(window__in=[1, 2]).to_ir()
         )
         assert condition["operator"] == "IN"
         assert condition["column"] == "window_id"
@@ -383,7 +383,7 @@ class TestFieldsWinOverLookupNames:
     ):
         # Window has `gt` and `range` fields, but on the FK itself these are
         # valid lookups and keep the meaning they have always had.
-        ir = window_child.objects.filter(**{key: value}).to_ir()
+        ir = window_child.filter(**{key: value}).to_ir()
         condition = get_filter_condition(ir)
         assert condition["column"] == "window_id"
         assert condition["operator"] == operator
@@ -403,24 +403,24 @@ class TestFieldsWinOverLookupNames:
             FieldLookupError,
             match=f"Lookup '{lookup}' is not supported for field 'window'",
         ):
-            window_child.objects.filter(**{key: value})
+            window_child.filter(**{key: value})
 
     def test_explicit_exact_reaches_the_same_named_field(self, window_child):
         condition = get_filter_condition(
-            window_child.objects.filter(window__gt__exact=5).to_ir()
+            window_child.filter(window__gt__exact=5).to_ir()
         )
         assert condition["column"] == "window.gt"
         assert condition["operator"] == "="
 
     def test_unresolvable_paths_keep_their_errors(self, window_child):
         with pytest.raises(FieldError):
-            window_child.objects.filter(nope__in=[1])
+            window_child.filter(nope__in=[1])
         with pytest.raises(FieldLookupError, match="not a foreign key"):
-            window_child.objects.filter(tags__nope__in=[1])
+            window_child.filter(tags__nope__in=[1])
         with pytest.raises(
             FieldLookupError, match="Lookup 'gt' is not supported for field 'tags'"
         ):
-            window_child.objects.filter(tags__gt=["a"])
+            window_child.filter(tags__gt=["a"])
         # A target the registry cannot resolve is not a field path either.
         meta = window_child._db_meta.field_metadata["window"]
         original = meta.foreign_key.target
@@ -430,7 +430,7 @@ class TestFieldsWinOverLookupNames:
                 FieldLookupError,
                 match="Lookup 'overlap' is not supported for field 'window'",
             ):
-                window_child.objects.filter(window__overlap=True)
+                window_child.filter(window__overlap=True)
         finally:
             meta.foreign_key.target = original
 
@@ -443,29 +443,29 @@ class TestColumnDbTypes:
     OVERRIDES = {"scores": "INTEGER[]", "raw": "JSON", "note": "JSON"}
 
     def test_select_sends_the_overrides(self):
-        ir = ArrayFieldModel.objects.filter(scores=[1, 2]).to_ir()
+        ir = ArrayFieldModel.filter(scores=[1, 2]).to_ir()
         assert ir["column_db_types"] == self.OVERRIDES
         # Conditions themselves carry no type information.
         assert "db_type" not in get_filter_condition(ir)
 
     def test_array_lookups_send_the_overrides(self):
-        ir = ArrayFieldModel.objects.filter(scores__overlap=[1], raw__contains=[1]).to_ir()
+        ir = ArrayFieldModel.filter(scores__overlap=[1], raw__contains=[1]).to_ir()
         assert ir["column_db_types"] == self.OVERRIDES
         assert all("db_type" not in c for c in ir["filter_tree"]["conditions"])
 
     def test_models_without_overrides_send_none(self):
         registered_tables()
-        assert "column_db_types" not in SwayTestModel.objects.filter(age=1).to_ir()
+        assert "column_db_types" not in SwayTestModel.filter(age=1).to_ir()
 
     def test_fk_traversal_sends_the_related_fields_db_type(self, spec_child):
-        ir = spec_child.objects.filter(parent__small=[1]).to_ir()
+        ir = spec_child.filter(parent__small=[1]).to_ir()
         assert get_filter_condition(ir)["column"] == "parent.small"
         assert ir["column_db_types"] == {"parent.small": "SMALLINT[]"}
 
     @pytest.mark.asyncio
     async def test_update_and_delete_send_the_overrides(self):
         stub = StubExecuteClient([{"affected": 1}, {"affected": 1}, {"affected": 1}])
-        query = ArrayFieldModel.objects.filter(scores=[1])
+        query = ArrayFieldModel.filter(scores=[1])
         await query.update(title="x", client=stub)
         await query.delete(client=stub)
         await query.increment("id", client=stub)
@@ -511,7 +511,7 @@ class TestArrayLookups:
         ],
     )
     def test_condition_carries_the_operator(self, lookup, operator):
-        ir = ArrayFieldModel.objects.filter(**{f"tags__{lookup}": ["a", None]}).to_ir()
+        ir = ArrayFieldModel.filter(**{f"tags__{lookup}": ["a", None]}).to_ir()
         condition = get_filter_condition(ir)
         assert condition["operator"] == operator
         assert condition["value"] == ["a", None]
@@ -520,39 +520,39 @@ class TestArrayLookups:
 
     def test_renamed_column_is_forwarded(self):
         condition = get_filter_condition(
-            ArrayFieldModel.objects.filter(labels__contains=["x"]).to_ir()
+            ArrayFieldModel.filter(labels__contains=["x"]).to_ir()
         )
         assert condition["column"] == "label_list"
 
     def test_operands_are_serialized_and_tuples_become_lists(self):
         uid = UUID("10000000-0000-4000-8000-000000000001")
         condition = get_filter_condition(
-            ArrayFieldModel.objects.filter(
+            ArrayFieldModel.filter(
                 payload__contains=({"a": (1, uid)}, (Decimal("1.5"), None))
             ).to_ir()
         )
         assert condition["value"] == [{"a": [1, str(uid)]}, ["1.5", None]]
 
         condition = get_filter_condition(
-            ArrayFieldModel.objects.filter(ids__contains=(uid,)).to_ir()
+            ArrayFieldModel.filter(ids__contains=(uid,)).to_ir()
         )
         assert condition["value"] == [str(uid)]
 
     def test_string_contains_on_json_str_field_stays_like(self):
         condition = get_filter_condition(
-            ArrayFieldModel.objects.filter(note__contains="x").to_ir()
+            ArrayFieldModel.filter(note__contains="x").to_ir()
         )
         assert condition["operator"] == "LIKE"
         assert condition["value"] == "%x%"
 
         condition = get_filter_condition(
-            ArrayFieldModel.objects.filter(note__contains=["x"]).to_ir()
+            ArrayFieldModel.filter(note__contains=["x"]).to_ir()
         )
         assert condition["operator"] == "ARRAY_CONTAINS"
 
     def test_plain_string_contains_is_unchanged(self):
         condition = get_filter_condition(
-            ArrayFieldModel.objects.filter(title__contains="x").to_ir()
+            ArrayFieldModel.filter(title__contains="x").to_ir()
         )
         assert condition == {
             "type": "condition",
@@ -564,20 +564,20 @@ class TestArrayLookups:
     @pytest.mark.parametrize("value", ["rust", b"rust", {"a": 1}, {"rust"}, 5, None])
     def test_non_sequence_operands_are_rejected(self, value):
         with pytest.raises(FieldLookupValueError, match="list or tuple"):
-            ArrayFieldModel.objects.filter(tags__contains=value)
+            ArrayFieldModel.filter(tags__contains=value)
 
     def test_array_lookups_on_other_fields_are_rejected(self):
         with pytest.raises(FieldLookupError):
-            ArrayFieldModel.objects.filter(title__overlap=["a"])
+            ArrayFieldModel.filter(title__overlap=["a"])
         with pytest.raises(FieldLookupError):
-            ArrayFieldModel.objects.filter(grid__contains=[[1]])
+            ArrayFieldModel.filter(grid__contains=[[1]])
         # Built directly, not through filter(), which rejects it first.
         meta = _resolve_column_meta(ArrayFieldModel, "title")
         with pytest.raises(FieldLookupError, match="requires an array or JSON field"):
             _build_lookup_conditions(ArrayFieldModel, "title", "overlap", ["a"], meta)
 
     def test_q_and_exclude_wrap_array_conditions(self):
-        ir = ArrayFieldModel.objects.exclude(
+        ir = ArrayFieldModel.exclude(
             Q(tags__contains=["a"]) | Q(ids__overlap=[])
         ).to_ir()
         tree = ir["filter_tree"]
@@ -603,7 +603,7 @@ class TestStringLookups:
     def test_string_pattern_lookups(self, lookup, operator, pattern_fn):
         """Test string pattern lookups generate correct conditions."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(**{f"name__{lookup}": "test"}).to_ir()
+        ir = SwayTestModel.filter(**{f"name__{lookup}": "test"}).to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == operator
@@ -613,7 +613,7 @@ class TestStringLookups:
     def test_iexact_lookup(self):
         """Test iexact lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name__iexact="Test").to_ir()
+        ir = SwayTestModel.filter(name__iexact="Test").to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "ILIKE"
@@ -623,7 +623,7 @@ class TestStringLookups:
     def test_iexact_escapes_underscore(self):
         """Test that iexact escapes underscore."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name__iexact="test_user").to_ir()
+        ir = SwayTestModel.filter(name__iexact="test_user").to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "ILIKE"
@@ -633,7 +633,7 @@ class TestStringLookups:
     def test_iexact_escapes_percent(self):
         """Test that iexact escapes percent."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name__iexact="100%done").to_ir()
+        ir = SwayTestModel.filter(name__iexact="100%done").to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "ILIKE"
@@ -643,7 +643,7 @@ class TestStringLookups:
     def test_contains_escapes_wildcards(self):
         """Test that contains escapes SQL wildcards."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name__contains="test%value").to_ir()
+        ir = SwayTestModel.filter(name__contains="test%value").to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "LIKE"
@@ -653,7 +653,7 @@ class TestStringLookups:
     def test_contains_escapes_underscore(self):
         """Test that contains escapes underscore."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name__contains="test_value").to_ir()
+        ir = SwayTestModel.filter(name__contains="test_value").to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "LIKE"
@@ -663,7 +663,7 @@ class TestStringLookups:
     def test_contains_escapes_backslash(self):
         """Test that contains escapes backslash."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name__contains=r"test\value").to_ir()
+        ir = SwayTestModel.filter(name__contains=r"test\value").to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "LIKE"
@@ -675,10 +675,10 @@ class TestStringLookups:
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(name__contains=123)
+            SwayTestModel.filter(name__contains=123)
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(name__iexact=123)
+            SwayTestModel.filter(name__iexact=123)
 
 
 class TestNumericLookups:
@@ -696,7 +696,7 @@ class TestNumericLookups:
     def test_comparison_lookups(self, lookup, operator):
         """Test comparison lookups generate correct conditions."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(**{f"age__{lookup}": 18}).to_ir()
+        ir = SwayTestModel.filter(**{f"age__{lookup}": 18}).to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == operator
@@ -705,7 +705,7 @@ class TestNumericLookups:
     def test_between_lookup(self):
         """Test between lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(age__between=(18, 65)).to_ir()
+        ir = SwayTestModel.filter(age__between=(18, 65)).to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "BETWEEN"
@@ -716,20 +716,20 @@ class TestNumericLookups:
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(age__between=18)
+            SwayTestModel.filter(age__between=18)
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(age__between=(18,))
+            SwayTestModel.filter(age__between=(18,))
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(age__between=(18, 25, 30))
+            SwayTestModel.filter(age__between=(18, 25, 30))
 
     def test_comparison_requires_non_null(self):
         """Test that comparison lookups require non-null values."""
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(age__gt=None)
+            SwayTestModel.filter(age__gt=None)
 
 
 class TestCommonLookups:
@@ -738,7 +738,7 @@ class TestCommonLookups:
     def test_exact_lookup(self):
         """Test exact lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name="Alice").to_ir()
+        ir = SwayTestModel.filter(name="Alice").to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "="
@@ -747,7 +747,7 @@ class TestCommonLookups:
     def test_exact_with_none(self):
         """Test exact lookup with None value."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(email=None).to_ir()
+        ir = SwayTestModel.filter(email=None).to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "IS NULL"
@@ -755,7 +755,7 @@ class TestCommonLookups:
     def test_in_lookup(self):
         """Test in lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(age__in=[18, 21, 25]).to_ir()
+        ir = SwayTestModel.filter(age__in=[18, 21, 25]).to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "IN"
@@ -766,22 +766,22 @@ class TestCommonLookups:
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(age__in=18)
+            SwayTestModel.filter(age__in=18)
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(age__in=None)
+            SwayTestModel.filter(age__in=None)
 
     def test_in_rejects_string(self):
         """Test that in lookup rejects string (which is iterable but wrong)."""
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(name__in="test")
+            SwayTestModel.filter(name__in="test")
 
     def test_isnull_true(self):
         """Test isnull=True lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(email__isnull=True).to_ir()
+        ir = SwayTestModel.filter(email__isnull=True).to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "IS NULL"
@@ -789,7 +789,7 @@ class TestCommonLookups:
     def test_isnull_false(self):
         """Test isnull=False lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(email__isnull=False).to_ir()
+        ir = SwayTestModel.filter(email__isnull=False).to_ir()
         cond = get_filter_condition(ir)
 
         assert cond["operator"] == "IS NOT NULL"
@@ -811,7 +811,7 @@ class TestDatePartLookups:
     def test_year_lookup(self):
         """Test year lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(created_at__year=2024).to_ir()
+        ir = SwayTestModel.filter(created_at__year=2024).to_ir()
         conditions = get_and_conditions(ir)
 
         # Year lookup generates two conditions: >= start AND < end
@@ -824,7 +824,7 @@ class TestDatePartLookups:
     def test_month_lookup(self):
         """Test month lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(created_at__month=(2024, 3)).to_ir()
+        ir = SwayTestModel.filter(created_at__month=(2024, 3)).to_ir()
         conditions = get_and_conditions(ir)
 
         assert len(conditions) == 2
@@ -834,7 +834,7 @@ class TestDatePartLookups:
     def test_month_lookup_december_wraparound(self):
         """Test month lookup for December (wraps to next year)."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(created_at__month=(2024, 12)).to_ir()
+        ir = SwayTestModel.filter(created_at__month=(2024, 12)).to_ir()
         conditions = get_and_conditions(ir)
 
         assert "2024-12-01" in conditions[0]["value"]
@@ -843,7 +843,7 @@ class TestDatePartLookups:
     def test_day_lookup(self):
         """Test day lookup."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(created_at__day=(2024, 3, 15)).to_ir()
+        ir = SwayTestModel.filter(created_at__day=(2024, 3, 15)).to_ir()
         conditions = get_and_conditions(ir)
 
         assert len(conditions) == 2
@@ -855,24 +855,24 @@ class TestDatePartLookups:
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(created_at__month=3)
+            SwayTestModel.filter(created_at__month=3)
 
     def test_day_requires_tuple(self):
         """Test that day lookup requires (year, month, day) tuple."""
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(created_at__day=(2024, 3))
+            SwayTestModel.filter(created_at__day=(2024, 3))
 
     def test_month_validates_range(self):
         """Test that month value is validated."""
         registered_tables()
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(created_at__month=(2024, 13))
+            SwayTestModel.filter(created_at__month=(2024, 13))
 
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(created_at__month=(2024, 0))
+            SwayTestModel.filter(created_at__month=(2024, 0))
 
     def test_day_validates_date(self):
         """Test that day lookup validates the date."""
@@ -880,12 +880,12 @@ class TestDatePartLookups:
 
         # Feb 30 doesn't exist
         with pytest.raises(FieldLookupValueError):
-            SwayTestModel.objects.filter(created_at__day=(2024, 2, 30))
+            SwayTestModel.filter(created_at__day=(2024, 2, 30))
 
     def test_date_part_lookups_on_date_field(self):
         """Test date part lookups on date field (not datetime)."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(birth_date__year=1990).to_ir()
+        ir = SwayTestModel.filter(birth_date__year=1990).to_ir()
         conditions = get_and_conditions(ir)
 
         assert len(conditions) == 2
@@ -899,28 +899,28 @@ class TestInvalidLookups:
         registered_tables()
 
         with pytest.raises(FieldLookupError):
-            SwayTestModel.objects.filter(name__unknown="test")
+            SwayTestModel.filter(name__unknown="test")
 
     def test_string_lookup_on_numeric_field_raises(self):
         """Test that string lookup on numeric field raises error."""
         registered_tables()
 
         with pytest.raises(FieldLookupError):
-            SwayTestModel.objects.filter(age__contains="18")
+            SwayTestModel.filter(age__contains="18")
 
     def test_date_part_lookup_on_string_field_raises(self):
         """Test that date part lookup on string field raises error."""
         registered_tables()
 
         with pytest.raises(FieldLookupError):
-            SwayTestModel.objects.filter(name__year=2024)
+            SwayTestModel.filter(name__year=2024)
 
     def test_nonexistent_field_raises(self):
         """Test that nonexistent field raises FieldError."""
         registered_tables()
 
         with pytest.raises(FieldError):
-            SwayTestModel.objects.filter(nonexistent="value")
+            SwayTestModel.filter(nonexistent="value")
 
 
 class TestMultipleFilters:
@@ -929,7 +929,7 @@ class TestMultipleFilters:
     def test_multiple_filters_same_field(self):
         """Test multiple filters on the same field."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(age__gte=18, age__lte=65).to_ir()
+        ir = SwayTestModel.filter(age__gte=18, age__lte=65).to_ir()
         conditions = get_and_conditions(ir)
 
         assert len(conditions) == 2
@@ -937,7 +937,7 @@ class TestMultipleFilters:
     def test_multiple_filters_different_fields(self):
         """Test multiple filters on different fields."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(name__icontains="test", age__gte=18).to_ir()
+        ir = SwayTestModel.filter(name__icontains="test", age__gte=18).to_ir()
         conditions = get_and_conditions(ir)
 
         assert len(conditions) == 2
@@ -946,7 +946,7 @@ class TestMultipleFilters:
         """Test chaining filter() calls."""
         registered_tables()
         # Manager.filter() returns Query, chain with filter()
-        query = SwayTestModel.objects.filter(name__icontains="test").filter(
+        query = SwayTestModel.filter(name__icontains="test").filter(
             age__gte=18
         )
         ir = query.to_ir()

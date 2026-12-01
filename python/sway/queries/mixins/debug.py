@@ -56,8 +56,8 @@ class DebugMixin(Generic[TModel]):
             tuple: (sql_string, parameters)
 
         Examples:
-            sql, params = User.objects.filter(age__gte=18).sql()
-            sql, params = User.objects.filter(age__gte=18).sql(with_types=True)
+            sql, params = User.filter(age__gte=18).sql()
+            sql, params = User.filter(age__gte=18).sql(with_types=True)
             # params = [("BigInt", 18)]
         """
         query_ir = self.to_ir()
@@ -73,7 +73,7 @@ class DebugMixin(Generic[TModel]):
             dict: Query IR structure that would be sent to Rust
 
         Examples:
-            query_ir = User.objects.filter(age__gte=18).query()
+            query_ir = User.filter(age__gte=18).query()
             print(query_ir)
         """
         return self.to_ir()
@@ -101,8 +101,8 @@ class DebugMixin(Generic[TModel]):
             Query plan from database
 
         Examples:
-            plan = await User.objects.filter(age__gte=18).explain()
-            plan = await User.objects.filter(age__gte=18).explain(analyze=True)
+            plan = await User.filter(age__gte=18).explain()
+            plan = await User.filter(age__gte=18).explain(analyze=True)
         """
 
         async def runner() -> str:
@@ -128,8 +128,8 @@ class DebugMixin(Generic[TModel]):
             other_query: Query to union with
 
         Examples:
-            active = User.objects.filter(status="active")
-            premium = User.objects.filter(status="premium")
+            active = User.filter(status="active")
+            premium = User.filter(status="premium")
             combined = active.union(premium)
         """
         clone = self._clone()
@@ -145,8 +145,8 @@ class DebugMixin(Generic[TModel]):
             other_query: Query to union with
 
         Examples:
-            q1 = User.objects.filter(age__gte=18)
-            q2 = User.objects.filter(status="premium")
+            q1 = User.filter(age__gte=18)
+            q2 = User.filter(status="premium")
             combined = q1.union_all(q2)
         """
         clone = self._clone()

@@ -95,9 +95,9 @@ async def test_aggregate_projection_cannot_be_saved(alias, in_union):
         class Meta:
             is_table = True
 
-    aggregate = DefaultKey.objects.annotate(**{alias: Count("id")})
+    aggregate = DefaultKey.annotate(**{alias: Count("id")})
     query = (
-        DefaultKey.objects.filter().select("id").union_all(aggregate)
+        DefaultKey.filter().select("id").union_all(aggregate)
         if in_union
         else aggregate
     )
@@ -125,7 +125,7 @@ async def test_aggregate_values_survive_exclude_unset(payload):
             is_table = True
 
     stub = StubExecuteClient([payload])
-    (instance,) = await AggregateResult.objects.annotate(total=Count("id")).all(
+    (instance,) = await AggregateResult.annotate(total=Count("id")).all(
         client=stub
     )
 
@@ -164,7 +164,7 @@ async def test_aggregate_keeps_validator_assigned_fields(hook):
                 self.summary = f"{self.total} rows"
 
     stub = StubExecuteClient([(["id", "total"], [[1, 42]])])
-    (instance,) = await AggregateResult.objects.annotate(total=Count("id")).all(
+    (instance,) = await AggregateResult.annotate(total=Count("id")).all(
         client=stub
     )
 
@@ -214,15 +214,15 @@ async def test_partial_query_preserves_cached_model(
             return handler(data)
 
     full_row = (["id", "name"], [[1, "saved"]])
-    (original,) = await CachedRow.objects.all(client=StubExecuteClient([full_row]))
+    (original,) = await CachedRow.all(client=StubExecuteClient([full_row]))
     cache[1] = original
     original_fields = original.model_fields_set
     ids = [1, 2] if mixed_batch else [1]
     if projection:
-        query = CachedRow.objects.filter().select("id")
+        query = CachedRow.filter().select("id")
         payload = (["id"], [[key] for key in ids])
     else:
-        query = CachedRow.objects.annotate(total=Count("id"))
+        query = CachedRow.annotate(total=Count("id"))
         payload = (["id", "total"], [[key, 42] for key in ids])
 
     results = await query.all(client=StubExecuteClient([payload]))
@@ -513,10 +513,10 @@ async def test_custom_init_tracks_instances_with_field_set_seeded_by_new(aggrega
             super().__init__(**data)
 
     if aggregate:
-        query = Seeded.objects.annotate(count=Count("id"))
+        query = Seeded.annotate(count=Count("id"))
         rows = (["id", "count"], [[1, 2]])
     else:
-        query = Seeded.objects.filter().select("id")
+        query = Seeded.filter().select("id")
         rows = (["id"], [[1]])
     client = StubExecuteClient([rows])
     (loaded,) = await query.all(client=client)
@@ -554,7 +554,7 @@ async def test_custom_init_tracks_cached_instance_only_if_reinitialized(reinitia
     cached = Cached(id=1, name="saved")
     fields_before = cached.model_fields_set
     client = StubExecuteClient([(["id"], [[2]])])
-    (loaded,) = await Cached.objects.filter().select("id").all(client=client)
+    (loaded,) = await Cached.filter().select("id").all(client=client)
     assert loaded is cached
     if reinitialize:
         assert type(loaded.model_fields_set) is _LoadedFieldsSet
@@ -1015,7 +1015,7 @@ async def test_join_hydration_does_not_assign_fk_fields(monkeypatch):
             ]
         ]
     )
-    posts = await HydrationPost.objects.join("author").select("id").all(client=stub)
+    posts = await HydrationPost.join("author").select("id").all(client=stub)
     assert calls == []
     assert [post.author.id if post.author else None for post in posts] == [9, None, 9]
     assert all(post.model_fields_set == {"id", "author"} for post in posts)
@@ -1079,12 +1079,12 @@ async def test_insert_uses_excluded_key(operation):
     )
 
     if operation == "create":
-        await HiddenKey.objects.create(instance=instance, client=stub)
+        await HiddenKey.create(instance=instance, client=stub)
     elif operation == "save":
         await instance.save(client=stub)
         assert stub.calls[0]["on_conflict"]["update_columns"] == ["name"]
     else:
-        await HiddenKey.objects.bulk_create([instance], client=stub)
+        await HiddenKey.bulk_create([instance], client=stub)
 
     values = (
         stub.calls[0]["bulk_values"][0]
@@ -1189,7 +1189,7 @@ async def test_refresh_captures_mutated_private_container_and_preserves_untouche
     instance = Cached(name="test")
     instance._local.append("keep")
     stub = StubExecuteClient([{"columns": ["id", "name"], "rows": [[42, "test"]]}])
-    await Cached.objects.create(instance=instance, client=stub)
+    await Cached.create(instance=instance, client=stub)
     assert instance._cache == {"nested": [42], "id": 42}
     assert instance._local == ["keep"]
     assert len(factories) == 2
@@ -1215,7 +1215,7 @@ async def test_bulk_create_submits_mixed_column_shapes_in_one_call(reverse):
     ordered = [second, first] if reverse else [first, second]
     stub = StubExecuteClient([{"inserted_ids": [obj.id for obj in ordered]}])
 
-    await HiddenKey.objects.bulk_create(ordered, client=stub)
+    await HiddenKey.bulk_create(ordered, client=stub)
 
     assert all("id" in obj.model_fields_set for obj in ordered)
     (call,) = stub.calls
@@ -1227,7 +1227,7 @@ async def test_bulk_create_applies_rewritten_key():
     instance = HiddenKey(name="test")
     stub = StubExecuteClient([{"inserted_ids": [42]}])
 
-    await HiddenKey.objects.bulk_create([instance], client=stub)
+    await HiddenKey.bulk_create([instance], client=stub)
 
     assert instance.id == 42
     assert "id" in instance.model_fields_set
@@ -1247,7 +1247,7 @@ async def test_bulk_create_matches_only_confirmed_default_keys():
     second = Keyed(name="keep")
     object.__setattr__(second, "id", UUID(int=2))
     stub = StubExecuteClient([{"affected": 1, "inserted_ids": [str(second.id)]}])
-    await Keyed.objects.bulk_create([first, second], client=stub)
+    await Keyed.bulk_create([first, second], client=stub)
 
     assert first.id == UUID(int=1) and "id" not in first.model_fields_set
     assert second.id == UUID(int=2) and "id" in second.model_fields_set

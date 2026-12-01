@@ -105,11 +105,11 @@ async def setup_tables(db: AsyncDatabase) -> None:
 async def seed_data(db: AsyncDatabase) -> None:
     """Insert sample data."""
     # Clear existing data
-    await Order.objects.filter().delete(using=db.name)
-    await Product.objects.filter().delete(using=db.name)
+    await Order.filter().delete(using=db.name)
+    await Product.filter().delete(using=db.name)
 
     # Create products
-    products = await Product.objects.bulk_create(
+    products = await Product.bulk_create(
         [
             {"name": "Laptop", "category": "Electronics", "price": 99900, "stock": 10},
             {"name": "Mouse", "category": "Electronics", "price": 2500, "stock": 50},
@@ -128,7 +128,7 @@ async def seed_data(db: AsyncDatabase) -> None:
     )
 
     # Create orders
-    await Order.objects.bulk_create(
+    await Order.bulk_create(
         [
             {"product_id": products[0].id, "quantity": 2, "total": 199800},
             {"product_id": products[1].id, "quantity": 5, "total": 12500},
@@ -166,19 +166,19 @@ async def main() -> None:
         print("\n1. Q Expressions (AND, OR, NOT)...")
 
         # OR condition: Electronics OR price < 200
-        results = await Product.objects.filter(
+        results = await Product.filter(
             Q(category="Electronics") | Q(price__lt=20000)
         ).all(using=db.name)
         print(f"   Electronics OR cheap: {[p.name for p in results]}")
 
         # AND with OR: Active AND (Electronics OR Furniture with stock > 5)
-        results = await Product.objects.filter(
+        results = await Product.filter(
             Q(is_active=True) & (Q(category="Electronics") | Q(stock__gt=5))
         ).all(using=db.name)
         print(f"   Complex filter: {[p.name for p in results]}")
 
         # NOT: Products not in Electronics
-        results = await Product.objects.filter(~Q(category="Electronics")).all(
+        results = await Product.filter(~Q(category="Electronics")).all(
             using=db.name
         )
         print(f"   NOT Electronics: {[p.name for p in results]}")
@@ -189,11 +189,11 @@ async def main() -> None:
         print("\n2. exclude() - Negation...")
 
         # All except inactive
-        results = await Product.objects.exclude(is_active=False).all(using=db.name)
+        results = await Product.exclude(is_active=False).all(using=db.name)
         print(f"   Exclude inactive: {[p.name for p in results]}")
 
         # Exclude multiple conditions
-        results = await Product.objects.exclude(
+        results = await Product.exclude(
             category="Electronics",
             stock__lt=10,
         ).all(using=db.name)
@@ -205,17 +205,17 @@ async def main() -> None:
         print("\n3. Lookups (operators)...")
 
         # Range
-        results = await Product.objects.filter(price__gte=5000, price__lte=30000).all(
+        results = await Product.filter(price__gte=5000, price__lte=30000).all(
             using=db.name
         )
         print(f"   Price $50-$300: {[p.name for p in results]}")
 
         # Contains (case-insensitive)
-        results = await Product.objects.filter(name__icontains="o").all(using=db.name)
+        results = await Product.filter(name__icontains="o").all(using=db.name)
         print(f"   Name contains 'o': {[p.name for p in results]}")
 
         # In list
-        results = await Product.objects.filter(
+        results = await Product.filter(
             category__in=["Electronics", "Furniture"]
         ).all(using=db.name)
         print(f"   In categories: {[p.name for p in results]}")
@@ -226,21 +226,21 @@ async def main() -> None:
         print("\n4. Aggregates...")
 
         # Count
-        total = await Product.objects.count(using=db.name)
+        total = await Product.count(using=db.name)
         print(f"   Total products: {total}")
 
         # Count with filter
-        active_count = await Product.objects.filter(is_active=True).count(using=db.name)
+        active_count = await Product.filter(is_active=True).count(using=db.name)
         print(f"   Active products: {active_count}")
 
         # Sum
-        total_stock = await Product.objects.filter(is_active=True).sum(
+        total_stock = await Product.filter(is_active=True).sum(
             "stock", using=db.name
         )
         print(f"   Total stock (active): {total_stock}")
 
         # Avg
-        avg_price = await Product.objects.filter(is_active=True).avg(
+        avg_price = await Product.filter(is_active=True).avg(
             "price", using=db.name
         )
         print(
@@ -250,8 +250,8 @@ async def main() -> None:
         )
 
         # Max/Min
-        max_price = await Product.objects.max("price", using=db.name)
-        min_price = await Product.objects.min("price", using=db.name)
+        max_price = await Product.max("price", using=db.name)
+        min_price = await Product.min("price", using=db.name)
         print(f"   Price range: ${min_price / 100:.2f} - ${max_price / 100:.2f}")
 
         # ---------------------------------------------------------------------
@@ -259,12 +259,12 @@ async def main() -> None:
         # ---------------------------------------------------------------------
         print("\n5. exists() - Existence Check...")
 
-        has_expensive = await Product.objects.filter(price__gt=50000).exists(
+        has_expensive = await Product.filter(price__gt=50000).exists(
             using=db.name
         )
         print(f"   Has expensive products (>$500): {has_expensive}")
 
-        has_cheap = await Product.objects.filter(price__lt=1000).exists(using=db.name)
+        has_cheap = await Product.filter(price__lt=1000).exists(using=db.name)
         print(f"   Has cheap products (<$10): {has_cheap}")
 
         # ---------------------------------------------------------------------
@@ -273,14 +273,14 @@ async def main() -> None:
         print("\n6. F Expressions (field references)...")
 
         # Increment stock by 10
-        updated = await Product.objects.filter(category="Electronics").update(
+        updated = await Product.filter(category="Electronics").update(
             stock=F("stock") + 10,
             using=db.name,
         )
         print(f"   Incremented stock for {updated} Electronics products")
 
         # Check updated values
-        electronics = await Product.objects.filter(category="Electronics").all(
+        electronics = await Product.filter(category="Electronics").all(
             using=db.name
         )
         print(f"   New stock levels: {[(p.name, p.stock) for p in electronics]}")
@@ -292,12 +292,12 @@ async def main() -> None:
 
         # Order by price descending
         expensive_first = (
-            await Product.objects.order_by("-price").limit(3).all(using=db.name)
+            await Product.order_by("-price").limit(3).all(using=db.name)
         )
         print(f"   Top 3 expensive: {[p.name for p in expensive_first]}")
 
         # Order by multiple fields
-        sorted_products = await Product.objects.order_by("category", "-price").all(
+        sorted_products = await Product.order_by("category", "-price").all(
             using=db.name
         )
         print(
@@ -306,13 +306,13 @@ async def main() -> None:
 
         # Pagination with offset
         page2 = (
-            await Product.objects.order_by("id").offset(2).limit(2).all(using=db.name)
+            await Product.order_by("id").offset(2).limit(2).all(using=db.name)
         )
         print(f"   Page 2 (2 items): {[p.name for p in page2]}")
 
         # Distinct categories
         categories = (
-            await Product.objects.values_list("category", flat=True)
+            await Product.values_list("category", flat=True)
             .distinct()
             .all(using=db.name)
         )
@@ -325,7 +325,7 @@ async def main() -> None:
 
         # Count products per category
         by_category = (
-            await Product.objects.annotate(product_count=Count("id"))
+            await Product.annotate(product_count=Count("id"))
             .group_by("category")
             .all(using=db.name)
         )

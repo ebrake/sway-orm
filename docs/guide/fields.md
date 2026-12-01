@@ -205,9 +205,9 @@ class Post(Model):
 Both enum members and their raw string values work in queries:
 
 ```python
-await Post.objects.filter(status=PostStatus.PUBLISHED).all()
-await Post.objects.filter(status="published").all()          # same thing
-await Post.objects.filter(id=1).update(status=PostStatus.ARCHIVED)
+await Post.filter(status=PostStatus.PUBLISHED).all()
+await Post.filter(status="published").all()          # same thing
+await Post.filter(id=1).update(status=PostStatus.ARCHIVED)
 ```
 
 Only the *values* must be strings — subclassing `str` is idiomatic but not required.
@@ -321,7 +321,7 @@ class Author(Model):
 Use with `prefetch()`:
 
 ```python
-authors = await Author.objects.prefetch("posts").all()
+authors = await Author.prefetch("posts").all()
 for author in authors:
     print(f"{author.name} has {len(author.posts)} posts")
 ```

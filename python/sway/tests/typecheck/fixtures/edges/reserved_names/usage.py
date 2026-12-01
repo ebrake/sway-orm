@@ -4,14 +4,14 @@ from module import Tagging
 
 
 async def run() -> list[Tagging]:
-    return await Tagging.objects.filter(class_="a", from_="b").all()
+    return await Tagging.filter(class_="a", from_="b").all()
 
 
 async def reserved_fields_via_kwargs() -> list[Tagging]:
     # Fields named client/using/args/kwargs/defaults collide with service
     # parameters, so they are not enumerated in stub signatures — but they
     # must still be accepted (runtime filters by them via **kwargs).
-    return await Tagging.objects.filter(client="x", using="y", defaults="z").all()
+    return await Tagging.filter(client="x", using="y", defaults="z").all()
 
 
 def reserved_fields_as_attributes(t: Tagging) -> tuple[str, str, str, str, str]:

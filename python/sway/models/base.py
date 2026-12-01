@@ -5,15 +5,14 @@ Model, a Pydantic v2 BaseModel subclass with database mapping capabilities.
 
 Architecture:
     SwayModelMeta (metaclass)
-        └── Intercepts field access for DSL queries (User.name → QueryField)
+        └── Binds class-level query methods to each model
         └── Tracks pending FK fields for lazy resolution
-        └── Creates ModelFieldDescriptor for each model field
 
     Model (base class)
         └── Inherits from pydantic.BaseModel for validation
         └── Uses extra="ignore" to skip JOIN fields (author__id, author__name)
         └── Auto-registers in global model registry if Meta.is_table = True
-        └── Provides QueryManager via Model.objects for CRUD operations
+        └── Provides class-level query and CRUD methods
         └── Instance methods: save(), delete(), refresh()
         └── Lifecycle hooks: pre_save, post_save, pre_delete, post_delete
 
@@ -22,10 +21,6 @@ Key Components:
         Stores table-level metadata: table_name, schema, indexes, constraints.
         Also holds field_metadata dict mapping field names to ColumnMeta.
         Populated eagerly at class definition time via finalize_pending().
-
-    objects (ClassVar[QueryManager]):
-        Django-style manager for queries. Auto-created in __init_subclass__.
-        Example: User.objects.filter(age__gte=18).all()
 
     _resolve_fk_fields():
         Handles FK type annotations (field: Author) by auto-adding
@@ -51,8 +46,8 @@ Example:
             if is_create:
                 self.created_at = datetime.utcnow()
 
-    # Class-level DSL access (for queries)
-    User.name  # Returns QueryField for building filters
+    # Class-level queries
+    users = await User.filter(name="Alice").all()
 
     # Instance methods
     user = User(name="Alice", email="alice@example.com")
@@ -66,7 +61,12 @@ from __future__ import annotations
 import sys
 import typing as typing_module
 import warnings
-from collections.abc import Collection, Iterable, Mapping
+from annotationlib import (
+    Format,
+    call_annotate_function,
+    get_annotate_from_class_namespace,
+)
+from collections.abc import Collection, Coroutine, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -78,12 +78,15 @@ from typing import (
     Any,
     ClassVar,
     ForwardRef,
+    Literal,
     Self,
+    TypeVar,
     cast,
     dataclass_transform,
     get_args,
     get_origin,
     get_type_hints,
+    overload,
 )
 from uuid import UUID
 
@@ -110,6 +113,8 @@ from sway.core import migration_validate_extension_name, register_validator
 if TYPE_CHECKING:
     from sway.queries.base import SupportsExecute
     from sway.queries.manager import QueryManager
+    from sway.queries.select import Query
+    from sway.queries.typed import FlatValuesListQuery, ValuesListQuery, ValuesQuery
 
 from sway.exceptions import FieldError, ManagerError, NotFoundError
 from sway.models.db_schema import _HYDRATION_MODE, _capture_private_defaults
@@ -251,8 +256,236 @@ def _default_fk_target_field(model_cls: type) -> str:
     return "id"
 
 
+TModel = TypeVar("TModel", bound="Model")
+_declared_fields: ContextVar[tuple[tuple[type, ...], frozenset[str]]] = ContextVar(
+    "_declared_fields", default=((), frozenset())
+)
+
+
 class SwayModelMeta(ModelMetaclass):
-    """Custom metaclass that exposes model fields as DSL descriptors."""
+    """Expose the query API on model classes."""
+
+    if TYPE_CHECKING:
+        # The runtime methods are bound to each model's QueryManager.
+        def query(cls: type[TModel], /) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def filter(cls: type[TModel], /, *args: Any, **kwargs: Any) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def exclude(cls: type[TModel], /, *args: Any, **kwargs: Any) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def values(cls: type[TModel], /, *fields: str) -> ValuesQuery[TModel]:  # type: ignore[misc]
+            ...
+
+        @overload
+        def values_list(  # type: ignore[misc]
+            cls: type[TModel], field: str, /, *, flat: Literal[True]
+        ) -> FlatValuesListQuery[TModel]: ...
+
+        @overload
+        def values_list(  # type: ignore[misc]
+            cls: type[TModel], /, *fields: str, flat: Literal[False] = ...
+        ) -> ValuesListQuery[TModel]: ...
+
+        @overload
+        def values_list(  # type: ignore[misc]
+            cls: type[TModel], /, *fields: str, flat: bool
+        ) -> ValuesListQuery[TModel] | FlatValuesListQuery[TModel]: ...
+
+        def values_list(cls, /, *args: Any, **kwargs: Any) -> Any: ...
+
+        def distinct(cls: type[TModel], /, distinct: bool = ...) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def join(cls: type[TModel], /, *paths: str) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def prefetch(cls: type[TModel], /, *paths: str) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def for_update(cls: type[TModel], /) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def for_share(cls: type[TModel], /) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def order_by(cls: type[TModel], /, *fields: str) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def limit(cls: type[TModel], /, value: int) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def offset(cls: type[TModel], /, value: int) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        def annotate(cls: type[TModel], /, **annotations: Any) -> Query[TModel]:  # type: ignore[misc]
+            ...
+
+        @overload
+        def all(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            mode: Literal["models"] = ...,
+        ) -> Coroutine[Any, Any, list[TModel]]: ...
+
+        @overload
+        def all(
+            cls,
+            /,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            mode: str,
+        ) -> Coroutine[Any, Any, Any]: ...
+
+        def all(cls, /, *args: Any, **kwargs: Any) -> Any: ...
+
+        async def first(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+        ) -> TModel | None: ...
+
+        async def last(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+        ) -> TModel | None: ...
+
+        async def get(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            **filters: Any,
+        ) -> TModel: ...
+
+        async def get_or_none(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            **filters: Any,
+        ) -> TModel | None: ...
+
+        async def get_or_create(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            defaults: dict[str, Any] | None = ...,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            **filters: Any,
+        ) -> tuple[TModel, bool]: ...
+
+        async def get_or_create_atomic(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            conflict: str | Sequence[str],
+            defaults: dict[str, Any] | None = ...,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            **values: Any,
+        ) -> tuple[TModel, bool]: ...
+
+        async def exists(
+            cls, /, *, using: str | None = ..., client: SupportsExecute | None = ...
+        ) -> bool: ...
+
+        async def count(
+            cls, /, *, using: str | None = ..., client: SupportsExecute | None = ...
+        ) -> int: ...
+
+        async def sum(
+            cls,
+            /,
+            field: str,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+        ) -> Any: ...
+
+        async def avg(
+            cls,
+            /,
+            field: str,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+        ) -> Any: ...
+
+        async def max(
+            cls,
+            /,
+            field: str,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+        ) -> Any: ...
+
+        async def min(
+            cls,
+            /,
+            field: str,
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+        ) -> Any: ...
+
+        async def create(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            instance: TModel | None = ...,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            _skip_hooks: bool = ...,
+            **data: Any,
+        ) -> TModel: ...
+
+        async def bulk_create(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            objects: Iterable[TModel | dict[str, Any]],
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            batch_size: int | None = ...,
+        ) -> list[TModel]: ...
+
+        async def bulk_update(
+            cls,
+            /,
+            objects: Iterable[TModel],
+            fields: Iterable[str],
+            *,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+        ) -> int: ...
+
+        async def update_or_create(  # type: ignore[misc]
+            cls: type[TModel],
+            /,
+            *,
+            defaults: dict[str, Any] | None = ...,
+            using: str | None = ...,
+            client: SupportsExecute | None = ...,
+            **filters: Any,
+        ) -> tuple[TModel, bool]: ...
+
+        async def upsert(cls, /, *args: Any, **kwargs: Any) -> Any: ...
 
     def __new__(mcs, name: str, bases: tuple, namespace: dict, **kwargs: Any) -> type:
         """Create new Model class with auto-configured relation fields."""
@@ -263,7 +496,24 @@ class SwayModelMeta(ModelMetaclass):
                 if value.default is PydanticUndefined and value.default_factory is None:
                     value.default_factory = list
 
-        cls: type[Model] = super().__new__(mcs, name, bases, namespace, **kwargs)
+        # Pydantic probes parent attributes when collecting newly declared fields.
+        # Hide same-named query methods from that probe.
+        annotate = get_annotate_from_class_namespace(namespace)
+        annotations = namespace.get("__annotations__", {})
+        if annotate is not None:
+            annotations = call_annotate_function(annotate, Format.STRING)
+        token = _declared_fields.set((bases, frozenset(annotations)))
+        try:
+            cls = cast(
+                "type[Model]", super().__new__(mcs, name, bases, namespace, **kwargs)
+            )
+        finally:
+            _declared_fields.reset(token)
+
+        if any(isinstance(base, SwayModelMeta) for base in bases):
+            from sway.queries.manager import QueryManager
+
+            cls._query_manager = QueryManager(cls)
 
         # Detect FK fields from Pydantic's processed model_fields.
         pending_fk_fields: list[tuple[str, Any, FieldInfo | None]] = []
@@ -305,8 +555,20 @@ class SwayModelMeta(ModelMetaclass):
 
         return cls
 
-    def __getattr__(cls, item: str) -> Any:
-        return super().__getattr__(item)  # type: ignore[misc]
+    if not TYPE_CHECKING:
+
+        def __getattr__(cls, item: str) -> Any:
+            manager = cls.__dict__.get("_query_manager")
+            if (
+                manager is not None
+                and not item.startswith("_")
+                and item in type(manager).__dict__
+                and item not in cls.__pydantic_fields__
+            ):
+                bases, declared = _declared_fields.get()
+                if cls not in bases or item not in declared:
+                    return getattr(manager, item)
+            return super().__getattr__(item)
 
 
 def _build_globalns(cls: type) -> dict[str, Any]:
@@ -324,7 +586,7 @@ def _build_globalns(cls: type) -> dict[str, Any]:
     combined.setdefault("ForeignKeyInfo", ForeignKeyInfo)
     combined.setdefault("Query", Query)
     combined.setdefault("QueryManager", QueryManager)
-    # Resolve the inherited `objects` annotation even if the model module
+    # Resolve the inherited manager annotation even if the model module
     # does not import Self.
     combined.setdefault("Self", Self)
     return combined
@@ -403,9 +665,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         validate_by_name=True,
     )
     _db_meta: ClassVar[ModelMeta] = ModelMeta()
-    # Parametrized by Self so `User.objects.first()` infers `User | None`
-    # on every subclass without the generated stubs.
-    objects: ClassVar[QueryManager[Self]]
+    _query_manager: ClassVar[QueryManager[Self]]
     _is_table: ClassVar[bool] = False
     __pending_fk_fields__: ClassVar[list[tuple[str, Any, Any]]] = []
     __fk_fields_resolved__: ClassVar[bool] = False
@@ -711,15 +971,6 @@ class Model(BaseModel, metaclass=SwayModelMeta):
             for name, value in cls.__dict__.items()
             if getattr(value, "_is_relation_descriptor", False)
         ]
-
-        # Initialize manager (async by default)
-        from sway.queries.manager import (  # local import to avoid circular dependency
-            QueryManager,
-        )
-
-        # `cls` is type[Model] here while the annotation binds Self per
-        # subclass; the instance is per-class, so the narrowing is correct.
-        cls.objects = QueryManager(cls)  # type: ignore[arg-type]
 
         # Register validator with Rust core for server-side row validation
         model_key = f"{cls.__module__}.{cls.__qualname__}"
@@ -1321,7 +1572,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         update_fields: Iterable[str] | None = None,
     ) -> Self:
         model_class = type(self)
-        manager = model_class.objects
+        manager = model_class._query_manager
         meta = model_class._db_meta
         pk_field = meta.pk_field
         pk_value = getattr(self, pk_field, PydanticUndefined) if pk_field else None
@@ -1437,7 +1688,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         client: SupportsExecute | None = None,
         using: str | None = None,
     ) -> int:
-        manager = type(self).objects
+        manager = type(self)._query_manager
         key_filter = self._instance_key_filter("delete")
 
         # Call pre_delete hook
@@ -1483,14 +1734,14 @@ class Model(BaseModel, metaclass=SwayModelMeta):
             NotFoundError: If instance not found in database
 
         Examples:
-            user = await User.objects.get(id=42)
+            user = await User.get(id=42)
             # ... time passes, data may have changed ...
             await user.refresh()  # Reload from DB
         """
         model_class = type(self)
         key_filter = self._instance_key_filter("refresh")
         try:
-            refreshed = await model_class.objects.filter(**key_filter).get(
+            refreshed = await model_class._query_manager.filter(**key_filter).get(
                 client=client, using=using
             )
         except NotFoundError:

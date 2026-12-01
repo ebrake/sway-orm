@@ -30,52 +30,52 @@ from .conftest import (
 class TestAggregateShortcuts:
     @pytest.mark.asyncio
     async def test_count(self, db):
-        count = await Post.objects.filter(published=True).count(using=db.name)
+        count = await Post.filter(published=True).count(using=db.name)
         assert count == 4
 
     @pytest.mark.asyncio
     async def test_count_with_join(self, db):
         """count() must work when join() is applied (no dedup panic)."""
-        count = await Post.objects.join("author").count(using=db.name)
+        count = await Post.join("author").count(using=db.name)
         assert count == 6
 
     @pytest.mark.asyncio
     async def test_count_with_join_and_filter(self, db):
         """count() with join + filter on joined field."""
-        count = await Post.objects.join("author").filter(author__name="Alice").count(using=db.name)
+        count = await Post.join("author").filter(author__name="Alice").count(using=db.name)
         assert count == 2
 
     @pytest.mark.asyncio
     async def test_exists_with_join(self, db):
         """exists() must work when join() is applied (no dedup panic)."""
-        exists = await Post.objects.join("author").exists(using=db.name)
+        exists = await Post.join("author").exists(using=db.name)
         assert exists is True
 
     @pytest.mark.asyncio
     async def test_sum(self, db):
-        total = await Post.objects.filter(published=True).sum("views", using=db.name)
+        total = await Post.filter(published=True).sum("views", using=db.name)
         assert total == 435  # 120 + 35 + 80 + 200
 
     @pytest.mark.asyncio
     async def test_avg(self, db):
-        average = await Post.objects.filter(published=True).avg("views", using=db.name)
+        average = await Post.filter(published=True).avg("views", using=db.name)
         assert average == pytest.approx(108.75)
 
     @pytest.mark.asyncio
     async def test_avg_related_integer_returns_float(self, db):
-        average = await Post.objects.avg("author__id", using=db.name)
+        average = await Post.avg("author__id", using=db.name)
 
         assert isinstance(average, float)
         assert average == pytest.approx(2.0)
 
     @pytest.mark.asyncio
     async def test_max(self, db):
-        maximum = await Post.objects.max("views", using=db.name)
+        maximum = await Post.max("views", using=db.name)
         assert maximum == 200
 
     @pytest.mark.asyncio
     async def test_min(self, db):
-        minimum = await Post.objects.filter(published=True).min("views", using=db.name)
+        minimum = await Post.filter(published=True).min("views", using=db.name)
         assert minimum == 35
 
     @pytest.mark.asyncio
@@ -83,11 +83,11 @@ class TestAggregateShortcuts:
         ("operation", "expected"), [("sum", 155), ("avg", 77.5), ("min", 35), ("max", 120)]
     )
     async def test_shortcut_with_related_filter(self, db, operation, expected):
-        related = Post.objects.filter(author__name="Alice")
+        related = Post.filter(author__name="Alice")
         for query in (
             related,
-            Post.objects.filter(Q(author__name="Alice")),
-            Post.objects.join("author").filter(author__name="Alice"),
+            Post.filter(Q(author__name="Alice")),
+            Post.join("author").filter(author__name="Alice"),
         ):
             assert await getattr(query, operation)("views", using=db.name) == expected
 
@@ -96,7 +96,7 @@ class TestAggregateShortcuts:
 
     @pytest.mark.asyncio
     async def test_shortcut_with_no_matching_related_rows(self, db):
-        total = await Post.objects.filter(author__name="Nobody").sum("views", using=db.name)
+        total = await Post.filter(author__name="Nobody").sum("views", using=db.name)
         assert total is None
 
 
@@ -104,9 +104,9 @@ class TestPr8ReviewRegressions:
     @pytest.mark.asyncio
     async def test_min_max_alias_matching_timedelta_column_keep_units(self, db):
         for seconds in (90, 30):
-            await TdModel.objects.create(duration=timedelta(seconds=seconds), using=db.name)
+            await TdModel.create(duration=timedelta(seconds=seconds), using=db.name)
         plain = await (
-            TdModel.objects.order_by("duration")
+            TdModel.order_by("duration")
             .values_list("duration", flat=True)
             .all(using=db.name)
         )
@@ -114,7 +114,7 @@ class TestPr8ReviewRegressions:
         assert plain == [timedelta(seconds=30), timedelta(seconds=90)]
         for aggregate, seconds in ((Max, 90), (Min, 30)):
             values = await (
-                TdModel.objects.annotate(duration=aggregate("duration"))
+                TdModel.annotate(duration=aggregate("duration"))
                 .values_list("duration", flat=True)
                 .all(using=db.name)
             )
@@ -123,10 +123,10 @@ class TestPr8ReviewRegressions:
     @pytest.mark.asyncio
     async def test_sum_alias_matching_timedelta_column_is_not_dropped(self, db):
         for seconds in (90, 30):
-            await TdModel.objects.create(duration=timedelta(seconds=seconds), using=db.name)
+            await TdModel.create(duration=timedelta(seconds=seconds), using=db.name)
 
         values = await (
-            TdModel.objects.annotate(duration=Sum("duration"))
+            TdModel.annotate(duration=Sum("duration"))
             .values_list("duration", flat=True)
             .all(using=db.name)
         )
@@ -134,10 +134,10 @@ class TestPr8ReviewRegressions:
 
     async def _seed_suppliers(self, db):
         """Items (Acme, "x"), (Acme, "y"), (Bolt, "x"), in id order."""
-        acme = await Supplier.objects.create(name="Acme", using=db.name)
-        bolt = await Supplier.objects.create(name="Bolt", using=db.name)
+        acme = await Supplier.create(name="Acme", using=db.name)
+        bolt = await Supplier.create(name="Bolt", using=db.name)
         for supplier, cached in ((acme, "x"), (acme, "y"), (bolt, "x")):
-            await SuppliedItem.objects.create(
+            await SuppliedItem.create(
                 supplier_id=supplier.id, cached_supplier=cached, using=db.name
             )
 
@@ -146,7 +146,7 @@ class TestPr8ReviewRegressions:
         await self._seed_suppliers(db)
 
         names = await (
-            SuppliedItem.objects.filter().group_by("supplier__name")
+            SuppliedItem.filter().group_by("supplier__name")
             .annotate(n=Count("id"))
             .order_by("supplier__name")
             .values_list("supplier__name", flat=True)
@@ -155,7 +155,7 @@ class TestPr8ReviewRegressions:
         assert names == ["Acme", "Bolt"]
 
         without_aggregates = await (
-            SuppliedItem.objects.filter().group_by("supplier__name")
+            SuppliedItem.filter().group_by("supplier__name")
             .order_by("supplier__name")
             .values_list("supplier__name", flat=True)
             .all(using=db.name)
@@ -167,7 +167,7 @@ class TestPr8ReviewRegressions:
         await self._seed_suppliers(db)
 
         rows = await (
-            SuppliedItem.objects.filter().group_by("cached_supplier", "supplier__name")
+            SuppliedItem.filter().group_by("cached_supplier", "supplier__name")
             .annotate(n=Count("id"))
             .order_by("supplier__name", "cached_supplier")
             .values("cached_supplier", "supplier__name", "n")
@@ -184,7 +184,7 @@ class TestPr8ReviewRegressions:
         await self._seed_suppliers(db)
 
         by_relation = await (
-            SuppliedItem.objects.join("supplier")
+            SuppliedItem.join("supplier")
             .order_by("-supplier__name", "cached_supplier")
             .values_list("cached_supplier", flat=True)
             .all(using=db.name)
@@ -192,7 +192,7 @@ class TestPr8ReviewRegressions:
         assert by_relation == ["x", "x", "y"]
 
         by_column = await (
-            SuppliedItem.objects.order_by("-cached_supplier", "id")
+            SuppliedItem.order_by("-cached_supplier", "id")
             .values_list("cached_supplier", flat=True)
             .all(using=db.name)
         )
@@ -203,7 +203,7 @@ class TestPr8ReviewRegressions:
         """A base column labeled "supplier__name" stays in the main rows when
         the supplier relation is joined, and keeps its own value."""
         await self._seed_suppliers(db)
-        query = SuppliedItem.objects.join("supplier").order_by("id")
+        query = SuppliedItem.join("supplier").order_by("id")
 
         items = await query.all(using=db.name)
         assert [(item.cached_supplier, item.supplier.name) for item in items] == [
@@ -234,7 +234,7 @@ class TestPr8ReviewRegressions:
 
         monkeypatch.setattr(execution, "fetch_join_relation", capture)
         comments = await (
-            Comment.objects.join("post__author").order_by("id").all(using=db.name)
+            Comment.join("post__author").order_by("id").all(using=db.name)
         )
 
         assert compact_counts == [2]
@@ -249,7 +249,7 @@ class TestPr8ReviewRegressions:
 
     @pytest.mark.asyncio
     async def test_order_by_related_field_without_a_join(self, db):
-        query = Post.objects.order_by("-author__name", "id")
+        query = Post.order_by("-author__name", "id")
         expected = [
             "ML Basics",
             "Unpublished",
@@ -278,13 +278,13 @@ class TestPr8ReviewRegressions:
 class TestAnnotateGroupBy:
     @pytest.mark.asyncio
     async def test_order_by_aggregate_alias_matching_mapped_field(self, aliased_db):
-        midnight = await AliasedEvent.objects.get(title="Midnight", using=aliased_db.name)
-        await AliasedEvent.objects.create(
+        midnight = await AliasedEvent.get(title="Midnight", using=aliased_db.name)
+        await AliasedEvent.create(
             title="Another midnight", created=midnight.created, using=aliased_db.name
         )
 
         counts = await (
-            AliasedEvent.objects.annotate(title=Count("id"))
+            AliasedEvent.annotate(title=Count("id"))
             .group_by("created")
             .order_by("-title")
             .values_list("title", flat=True)
@@ -296,12 +296,12 @@ class TestAnnotateGroupBy:
     async def test_group_by_base_column_and_annotation_with_same_database_name(
         self, aliased_db
     ):
-        midnight = await AliasedEvent.objects.get(title="Midnight", using=aliased_db.name)
-        await AliasedEvent.objects.create(
+        midnight = await AliasedEvent.get(title="Midnight", using=aliased_db.name)
+        await AliasedEvent.create(
             title="midnight", created=midnight.created, using=aliased_db.name
         )
         rows = await (
-            AliasedEvent.objects.filter(title__in=["Midnight", "midnight"])
+            AliasedEvent.filter(title__in=["Midnight", "midnight"])
             .annotate(event_title=Lower("title"))
             .group_by("title", "event_title")
             .values("title", "event_title")
@@ -316,7 +316,7 @@ class TestAnnotateGroupBy:
     @pytest.mark.asyncio
     async def test_group_by_related_field(self, db):
         rows = await (
-            Post.objects.filter()
+            Post.filter()
             .group_by("author__name")
             .annotate(n=Count("id"))
             .order_by("author__name")
@@ -332,7 +332,7 @@ class TestAnnotateGroupBy:
     @pytest.mark.asyncio
     async def test_group_by_related_field_without_aggregates(self, db):
         rows = await (
-            Post.objects.filter()
+            Post.filter()
             .group_by("author__name")
             .order_by("author__name")
             .values("author__name")
@@ -348,7 +348,7 @@ class TestAnnotateGroupBy:
     @pytest.mark.asyncio
     async def test_grouped_union_orders_by_related_output_name(self, db):
         groups = (
-            Post.objects.filter()
+            Post.filter()
             .group_by("author__name")
             .values_list("author__name", flat=True)
         )
@@ -363,7 +363,7 @@ class TestAnnotateGroupBy:
 
     @pytest.mark.asyncio
     async def test_count_alias_matching_related_field_decodes_as_integer(self, db):
-        query = Post.objects.annotate(author__name=Count("author__id")).values_list(
+        query = Post.annotate(author__name=Count("author__id")).values_list(
             "author__name", flat=True
         )
 
@@ -374,7 +374,7 @@ class TestAnnotateGroupBy:
     @pytest.mark.asyncio
     async def test_sum_related_field(self, db):
         rows = await (
-            Post.objects.annotate(total=Sum("author__id"))
+            Post.annotate(total=Sum("author__id"))
             .group_by("author_id")
             .having(total__gt=2)
             .order_by("author_id")
@@ -388,7 +388,7 @@ class TestAnnotateGroupBy:
     async def test_ungrouped_related_selection_raises(self, db):
         with pytest.raises(ValueError, match=r"author__name.*group_by\(\)"):
             await (
-                Post.objects.join("author")
+                Post.join("author")
                 .annotate(n=Count("id"))
                 .values("author__name", "n")
                 .all(using=db.name)
@@ -398,7 +398,7 @@ class TestAnnotateGroupBy:
     async def test_ungrouped_related_selection_without_a_join_raises(self, db):
         with pytest.raises(ValueError, match=r"category__name.*group_by\(\)"):
             await (
-                Post.objects.annotate(n=Count("id"))
+                Post.annotate(n=Count("id"))
                 .values("category__name", "n")
                 .all(using=db.name)
             )
@@ -409,7 +409,7 @@ class TestAnnotateGroupBy:
     )
     async def test_grouped_aggregate_with_related_filter(self, db, author, expected):
         rows = await (
-            Post.objects.filter(author__name=author)
+            Post.filter(author__name=author)
             .annotate(n=Count("id", distinct=True))
             .group_by("author_id")
             .having(n__gt=1)
@@ -423,7 +423,7 @@ class TestAnnotateGroupBy:
     async def test_count_group_by(self, db):
         """Count posts per author using values() + group_by."""
         rows = await (
-            Post.objects.annotate(n=Count("id"))
+            Post.annotate(n=Count("id"))
             .group_by("author_id")
             .order_by("author_id")
             .values("author_id", "n")
@@ -438,7 +438,7 @@ class TestAnnotateGroupBy:
         """group_by().all() without values() raises TypeError."""
         with pytest.raises(TypeError, match="group_by.*values"):
             await (
-                Post.objects.annotate(n=Count("id"))
+                Post.annotate(n=Count("id"))
                 .group_by("author_id")
                 .all(using=db.name)
             )
@@ -447,7 +447,7 @@ class TestAnnotateGroupBy:
     async def test_having(self, db):
         """Group by author_id, keep only those with sum views > 100."""
         rows = await (
-            Post.objects.annotate(total=Sum("views"))
+            Post.annotate(total=Sum("views"))
             .group_by("author_id")
             .having(total__gt=100)
             .values("author_id", "total")
@@ -465,7 +465,7 @@ async def _seed_typed_groups(db):
         ("b", Decimal("3.75"), date(2024, 3, 10)),
         ("b", Decimal("1.50"), date(2024, 1, 5)),
     ]:
-        await AllTypes.objects.create(
+        await AllTypes.create(
             str_val=str_val, decimal_val=decimal_val, date_val=date_val, using=db.name
         )
 
@@ -480,7 +480,7 @@ class TestHavingAggregateTypes:
         """The alias may also be the aggregated field's name."""
         await _seed_typed_groups(db)
         rows = await (
-            AllTypes.objects.annotate(**{alias: Max("decimal_val")})
+            AllTypes.annotate(**{alias: Max("decimal_val")})
             .group_by("str_val")
             .having(**{f"{alias}__gt": Decimal("2.5")})
             .values("str_val")
@@ -492,7 +492,7 @@ class TestHavingAggregateTypes:
     async def test_max_date(self, db):
         await _seed_typed_groups(db)
         rows = await (
-            AllTypes.objects.annotate(last=Max("date_val"))
+            AllTypes.annotate(last=Max("date_val"))
             .group_by("str_val")
             .having(last__gt=date(2024, 3, 1))
             .values("str_val")
@@ -508,10 +508,10 @@ LONG_REPORT_LABEL = (
 
 class TestJoinedQueryReviewRegressions:
     async def _create_tenant_item(self, db):
-        tenant = await Tenant.objects.create(
+        tenant = await Tenant.create(
             name="Acme", duration=timedelta(seconds=90), using=db.name
         )
-        item = await TenantItem.objects.create(
+        item = await TenantItem.create(
             tenant_uuid=tenant.uuid,
             exists=timedelta(seconds=15),
             customer_facing_reporting_label_that_exceeds_the_postgresql_identifier_limit="Acme West",
@@ -523,7 +523,7 @@ class TestJoinedQueryReviewRegressions:
     async def test_alternate_fk_column_is_used_for_grouping_and_hydration(self, db):
         tenant, item = await self._create_tenant_item(db)
         rows = await (
-            TenantItem.objects.annotate(n=Count("*"))
+            TenantItem.annotate(n=Count("*"))
             .group_by("tenant__name")
             .values("tenant__name", "n")
             .all(using=db.name)
@@ -531,7 +531,7 @@ class TestJoinedQueryReviewRegressions:
         assert rows == [{"tenant__name": "Acme", "n": 1}]
 
         joined = (
-            await TenantItem.objects.join("tenant")
+            await TenantItem.join("tenant")
             .filter(tenant__name="Acme")
             .get(using=db.name)
         )
@@ -542,11 +542,11 @@ class TestJoinedQueryReviewRegressions:
 
     @pytest.mark.asyncio
     async def test_nested_joins_and_long_related_label(self, db):
-        link = await ReviewLink.objects.create(
+        link = await ReviewLink.create(
             post_id=1, post_author_id=2, using=db.name
         )
         rows = await (
-            ReviewLink.objects.annotate(n=Count("*"))
+            ReviewLink.annotate(n=Count("*"))
             .group_by("post_author__name", "post__author__name")
             .values("post_author__name", "post__author__name", "n")
             .all(using=db.name)
@@ -555,10 +555,10 @@ class TestJoinedQueryReviewRegressions:
             {"post_author__name": "Bob", "post__author__name": "Alice", "n": 1}
         ]
 
-        group = await ReviewGroup.objects.create(
+        group = await ReviewGroup.create(
             contributor_link_for_review_reports_id=link.id, using=db.name
         )
-        await ReviewReport.objects.create(
+        await ReviewReport.create(
             regional_reporting_group_for_review_id=group.id, using=db.name
         )
         path = (
@@ -566,7 +566,7 @@ class TestJoinedQueryReviewRegressions:
             "__contributor_link_for_review_reports__post__author__name"
         )
         labels = await (
-            ReviewReport.objects.filter()
+            ReviewReport.filter()
             .group_by(path)
             .values_list(path, flat=True)
             .all(using=db.name)
@@ -577,7 +577,7 @@ class TestJoinedQueryReviewRegressions:
     async def test_long_base_field_label_round_trips(self, db):
         await self._create_tenant_item(db)
         labels = await (
-            TenantItem.objects.filter()
+            TenantItem.filter()
             .group_by(LONG_REPORT_LABEL)
             .values_list(LONG_REPORT_LABEL, flat=True)
             .all(using=db.name)
@@ -588,7 +588,7 @@ class TestJoinedQueryReviewRegressions:
     async def test_grouped_exists_uses_a_boolean_decode_type(self, db):
         await self._create_tenant_item(db)
         exists = await (
-            TenantItem.objects.filter()
+            TenantItem.filter()
             .group_by("exists")
             .values("exists")
             .exists(using=db.name)
@@ -599,31 +599,31 @@ class TestJoinedQueryReviewRegressions:
     async def test_new_min_max_aliases_decode_as_timedeltas(self, db):
         await self._create_tenant_item(db)
         longest = await (
-            TenantItem.objects.annotate(longest=Max("tenant__duration"))
+            TenantItem.annotate(longest=Max("tenant__duration"))
             .values_list("longest", flat=True)
             .all(using=db.name)
         )
         assert longest == [timedelta(seconds=90)]
 
         for seconds in (30, 90):
-            await TdModel.objects.create(
+            await TdModel.create(
                 duration=timedelta(seconds=seconds), using=db.name
             )
-        assert await TdModel.objects.max("duration", using=db.name) == timedelta(
+        assert await TdModel.max("duration", using=db.name) == timedelta(
             seconds=90
         )
-        assert await TdModel.objects.min("duration", using=db.name) == timedelta(
+        assert await TdModel.min("duration", using=db.name) == timedelta(
             seconds=30
         )
 
     @pytest.mark.asyncio
     async def test_dotted_base_column_with_join_filters_and_scalar_expression(self, db):
-        supplier = await Supplier.objects.create(name="Acme", rating=11, using=db.name)
+        supplier = await Supplier.create(name="Acme", rating=11, using=db.name)
         for amount in (8, 7):
-            await SuppliedItem.objects.create(
+            await SuppliedItem.create(
                 supplier_id=supplier.id, amount=amount, using=db.name
             )
-        query = SuppliedItem.objects.join("supplier")
+        query = SuppliedItem.join("supplier")
         ordered = (
             await query.order_by("amount")
             .values_list("amount", flat=True)
@@ -639,7 +639,7 @@ class TestJoinedQueryReviewRegressions:
         assert matched == [{"amount": 7, "x": 7}]
 
         grouped = await (
-            SuppliedItem.objects.annotate(n=Count("*"))
+            SuppliedItem.annotate(n=Count("*"))
             .group_by("supplier__rating")
             .having(supplier__rating=11)
             .values("supplier__rating", "n")
@@ -650,10 +650,10 @@ class TestJoinedQueryReviewRegressions:
     @pytest.mark.asyncio
     async def test_distinct_values_deduplicate_across_joined_rows(self, db):
         for author_id in (1, 2):
-            await Post.objects.create(
+            await Post.create(
                 title="Shared Title", author_id=author_id, using=db.name
             )
-        query = Post.objects.join("author").filter(title="Shared Title").values("title")
+        query = Post.join("author").filter(title="Shared Title").values("title")
         assert await query.distinct().all(using=db.name) == [{"title": "Shared Title"}]
 
     @pytest.mark.asyncio
@@ -662,7 +662,7 @@ class TestJoinedQueryReviewRegressions:
         self, db, fields
     ):
         posts = await (
-            Post.objects.join("author")
+            Post.join("author")
             .filter(id__in=[1, 3])
             .select(*fields)
             .distinct()
@@ -676,7 +676,7 @@ class TestJoinedQueryReviewRegressions:
     @pytest.mark.asyncio
     async def test_related_ordering_supports_row_locks(self, db):
         async with atomic(using=db.name):
-            query = Post.objects.order_by("author__name").filter(id=1)
+            query = Post.order_by("author__name").filter(id=1)
             for locked in (query.for_update(), query.for_share()):
                 post = await locked.get(using=db.name)
                 assert post.title == "Rust Patterns"
@@ -686,7 +686,7 @@ class TestJoinedQueryReviewRegressions:
     @pytest.mark.asyncio
     async def test_fetch_rows_only_returns_explicit_columns(self, db):
         client = await get_connection(db.name)
-        query = Post.objects.order_by("author__name").filter(id=1).select("title")
+        query = Post.order_by("author__name").filter(id=1).select("title")
         assert await query.fetch_rows(client) == [{"title": "Rust Patterns"}]
         post = await query.get(client=client)
         assert post.author is not None
@@ -694,8 +694,8 @@ class TestJoinedQueryReviewRegressions:
 
     @pytest.mark.asyncio
     async def test_union_related_order_hydrates_both_operands(self, db):
-        first = Post.objects.filter(id=3)
-        second = Post.objects.filter(id=1)
+        first = Post.filter(id=3)
+        second = Post.filter(id=1)
         rows = await first.union_all(second).order_by("author__name").all(using=db.name)
         assert [post.id for post in rows] == [1, 3]
         assert [post.author.name for post in rows if post.author] == ["Alice", "Bob"]
@@ -712,12 +712,12 @@ class TestJoinedQueryReviewRegressions:
         self, db, field, expected_cached, expected_related
     ):
         for name, cached_name in [("Zebra", "Aardvark"), ("Aardvark", "Zebra")]:
-            supplier = await Supplier.objects.create(name=name, using=db.name)
-            await SuppliedItem.objects.create(
+            supplier = await Supplier.create(name=name, using=db.name)
+            await SuppliedItem.create(
                 supplier_id=supplier.id, cached_supplier=cached_name, using=db.name
             )
-        first = SuppliedItem.objects.join("supplier").filter(cached_supplier="Aardvark")
-        second = SuppliedItem.objects.filter(cached_supplier="Zebra")
+        first = SuppliedItem.join("supplier").filter(cached_supplier="Aardvark")
+        second = SuppliedItem.filter(cached_supplier="Zebra")
         items = await first.union(second).order_by(field).all(using=db.name)
 
         assert [item.cached_supplier for item in items] == expected_cached
@@ -725,15 +725,15 @@ class TestJoinedQueryReviewRegressions:
 
     @pytest.mark.asyncio
     async def test_long_join_labels_hydrate_nested_fields(self, db):
-        link = await ReviewLink.objects.create(post_id=1, post_author_id=2, using=db.name)
-        group = await ReviewGroup.objects.create(
+        link = await ReviewLink.create(post_id=1, post_author_id=2, using=db.name)
+        group = await ReviewGroup.create(
             contributor_link_for_review_reports_id=link.id, using=db.name
         )
-        report = await ReviewReport.objects.create(
+        report = await ReviewReport.create(
             regional_reporting_group_for_review_id=group.id, using=db.name
         )
         rows = await (
-            ReviewReport.objects.filter(id=report.id)
+            ReviewReport.filter(id=report.id)
             .join(
                 "regional_reporting_group_for_review"
                 "__contributor_link_for_review_reports__post__author"

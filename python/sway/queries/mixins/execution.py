@@ -237,7 +237,9 @@ def _filter_prefetch_key(
 ) -> None:
     # Bind through the referenced field's normal lookup/serialization path,
     # and let PostgreSQL apply that column's equality semantics.
-    node = model.objects.filter(**{f"{key.name}__in": values})._build_filter_tree()
+    node = model._query_manager.filter(
+        **{f"{key.name}__in": values}
+    )._build_filter_tree()
     assert node is not None and node["type"] == "condition"
     payload["filter_tree"] = {**node, "field": ref, "column": ref}
 
@@ -609,7 +611,7 @@ class ExecutionMixin(Generic[TModel]):
             Single result or None if no results
 
         Examples:
-            user = await User.objects.filter(is_active=True).first()
+            user = await User.filter(is_active=True).first()
         """
         exec_client = await _resolve_execution_client(using, client)
         query = self.limit(1)
@@ -632,7 +634,7 @@ class ExecutionMixin(Generic[TModel]):
             Single result or None if no results
 
         Examples:
-            user = await User.objects.order_by("created_at").last()
+            user = await User.order_by("created_at").last()
         """
         exec_client = await _resolve_execution_client(using, client)
         query = self._clone()
@@ -667,7 +669,7 @@ class ExecutionMixin(Generic[TModel]):
             bool: True if at least one record exists
 
         Examples:
-            await User.objects.filter(age__gte=18).exists()
+            await User.filter(age__gte=18).exists()
         """
         exec_client = await _resolve_execution_client(using, client)
 
@@ -719,7 +721,7 @@ class ExecutionMixin(Generic[TModel]):
             Single result
 
         Examples:
-            user = await User.objects.filter(id=1).get()
+            user = await User.filter(id=1).get()
         """
         exec_client = await _resolve_execution_client(using, client)
         query = self.limit(2)
@@ -750,7 +752,7 @@ class ExecutionMixin(Generic[TModel]):
             Single result or None
 
         Examples:
-            user = await User.objects.filter(email="test@example.com").get_or_none()
+            user = await User.filter(email="test@example.com").get_or_none()
         """
         try:
             return await self.get(using=using, client=client)
@@ -931,7 +933,7 @@ class ExecutionMixin(Generic[TModel]):
                 and remote.foreign_key
                 and _needs_database_key(parent_pk, local_key)
             ):
-                payload = target_model.objects._query()._build_ir(
+                payload = target_model._query_manager._query()._build_ir(
                     for_models=True, result_kinds=True
                 )
                 ref, label = _add_prefetch_key_join(
@@ -947,7 +949,7 @@ class ExecutionMixin(Generic[TModel]):
                 )
                 del rows
             else:
-                children = await target_model.objects.filter(
+                children = await target_model._query_manager.filter(
                     **{f"{fk_column}__in": unique_ids}
                 ).all(client=client)
 
@@ -1032,7 +1034,7 @@ class ExecutionMixin(Generic[TModel]):
             target_pk, through_model._db_meta.field_metadata.get(target_fk_column)
         )
         adapter = _plain_link_adapter(through_model, *link_fields, client)
-        link_query = through_model.objects.filter(
+        link_query = through_model._query_manager.filter(
             **{f"{source_fk_column}__in": unique_ids}
         )
         projected = adapter is not None
@@ -1087,7 +1089,7 @@ class ExecutionMixin(Generic[TModel]):
             links, target_fk_column, 1 if projected else None, matched_targets
         )
         targets = (
-            await target_model.objects.filter(
+            await target_model._query_manager.filter(
                 **{f"{target_pk.name}__in": target_ids}
             ).all(client=client)
             if target_ids

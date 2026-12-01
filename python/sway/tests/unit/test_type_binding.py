@@ -129,7 +129,7 @@ FILTER_CASES = [
     ids=[c[0] for c in FILTER_CASES],
 )
 def test_filter_binding(dialect, name, filters, expected):
-    _, params = TypeModel.objects.filter(**filters).sql(
+    _, params = TypeModel.filter(**filters).sql(
         dialect=dialect, with_types=True
     )
     assert params == expected, f"[{dialect}] {name}: {params} != {expected}"
@@ -153,7 +153,7 @@ STR_REGRESSION_CASES = [
 )
 def test_str_field_no_datetime_reinterpretation(dialect, name, value):
     """ISO datetime strings in str fields must bind as String, not datetime."""
-    _, params = TypeModel.objects.filter(name=value).sql(
+    _, params = TypeModel.filter(name=value).sql(
         dialect=dialect, with_types=True
     )
     assert params[0][0] == "String", (
@@ -205,7 +205,7 @@ OPERATOR_CASES = [
     ids=[c[0] for c in OPERATOR_CASES],
 )
 def test_operator_binding(dialect, name, filters, expected):
-    _, params = TypeModel.objects.filter(**filters).sql(
+    _, params = TypeModel.filter(**filters).sql(
         dialect=dialect, with_types=True
     )
     assert params == expected, f"[{dialect}] {name}: {params} != {expected}"
@@ -223,7 +223,7 @@ def test_operator_binding(dialect, name, filters, expected):
 def test_decimal_array_lookup_normalizes_before_checking_limits(
     dialect, lookup, operand
 ):
-    _, params = TypeModel.objects.filter(
+    _, params = TypeModel.filter(
         **{f"decimal_tags__{lookup}": [operand]}
     ).sql(dialect=dialect, with_types=True)
     assert params
@@ -240,7 +240,7 @@ def test_decimal_array_lookup_still_rejects_inexact_or_overflowing_values(
     dialect, lookup, operand
 ):
     with pytest.raises(RuntimeError, match="not a valid decimal value"):
-        TypeModel.objects.filter(**{f"decimal_tags__{lookup}": [operand]}).sql(
+        TypeModel.filter(**{f"decimal_tags__{lookup}": [operand]}).sql(
             dialect=dialect, with_types=True
         )
 
@@ -250,7 +250,7 @@ def test_decimal_array_lookup_still_rejects_inexact_or_overflowing_values(
 
 @pytest.mark.parametrize("dialect", DIALECTS)
 def test_multiple_filters_order(dialect):
-    _, params = TypeModel.objects.filter(age=25, name="Alice", active=True).sql(
+    _, params = TypeModel.filter(age=25, name="Alice", active=True).sql(
         dialect=dialect, with_types=True
     )
     assert len(params) == 3
@@ -264,7 +264,7 @@ def test_multiple_filters_order(dialect):
 
 @pytest.mark.parametrize("dialect", DIALECTS)
 def test_null_filter(dialect):
-    _, params = TypeModel.objects.filter(name__isnull=True).sql(
+    _, params = TypeModel.filter(name__isnull=True).sql(
         dialect=dialect, with_types=True
     )
     # isnull=True generates IS NULL in SQL, no params
@@ -281,7 +281,7 @@ def test_null_filter(dialect):
     ],
 )
 def test_sql_syntax(dialect, placeholder, quote):
-    sql, _ = TypeModel.objects.filter(age=25).sql(dialect=dialect)
+    sql, _ = TypeModel.filter(age=25).sql(dialect=dialect)
     assert placeholder in sql, f"[{dialect}] expected {placeholder} in: {sql}"
     assert f"{quote}age{quote}" in sql, (
         f"[{dialect}] expected {quote}age{quote} in: {sql}"
@@ -292,20 +292,20 @@ def test_sql_syntax(dialect, placeholder, quote):
 
 
 def test_without_types_returns_plain_values():
-    _, params = TypeModel.objects.filter(age=25, name="Alice").sql()
+    _, params = TypeModel.filter(age=25, name="Alice").sql()
     assert params == [25, "Alice"]
     assert isinstance(params[0], int)
     assert isinstance(params[1], str)
 
 
 def test_postgres_enum_filter_casts_parameter():
-    sql, params = TypeModel.objects.filter(status=Status.DRAFT).sql(dialect="postgres")
+    sql, params = TypeModel.filter(status=Status.DRAFT).sql(dialect="postgres")
     assert '$1::"status_enum"' in sql
     assert params == ["draft"]
 
 
 def test_postgres_enum_array_filter_casts_parameter():
-    sql, params = TypeModel.objects.filter(
+    sql, params = TypeModel.filter(
         status_tags=[Status.DRAFT],
     ).sql(dialect="postgres", with_types=True)
 
@@ -316,7 +316,7 @@ def test_postgres_enum_array_filter_casts_parameter():
 def test_enum_with_db_type_is_not_cast():
     # Explicit db_type = verbatim storage: value binds as a plain string,
     # no ::enum cast is emitted.
-    sql, params = TypeModel.objects.filter(text_status=Status.DRAFT).sql(
+    sql, params = TypeModel.filter(text_status=Status.DRAFT).sql(
         dialect="postgres"
     )
     assert "::" not in sql
@@ -342,7 +342,7 @@ def test_joined_enum_filter_and_result_columns_are_typed():
             is_table = True
             table_name = "posts"
 
-    query = Post.objects.filter(author__status=Status.DRAFT)
+    query = Post.filter(author__status=Status.DRAFT)
     query_ir = query.query()
     enum_spec = {
         "kind": "enum",
@@ -378,7 +378,7 @@ def test_joined_type_hint_does_not_replace_untyped_base_column():
         class Meta:
             is_table = True
 
-    query = Item.objects.join("supplier")
+    query = Item.join("supplier")
     for result in (query.to_ir(), query.values("cached_duration").to_ir()):
         assert "supplier.duration" in result["column_types"]
         assert "supplier__duration" not in result["column_types"]
@@ -397,7 +397,7 @@ def test_joined_type_hint_does_not_replace_untyped_base_column():
 )
 def test_count_filter_binding(dialect, name, filters, expected):
     """count() queries must bind filter values with correct types."""
-    query = TypeModel.objects.filter(**filters)
+    query = TypeModel.filter(**filters)
     clone = query._clone()
     clone._count = True
     _, params = clone.sql(dialect=dialect, with_types=True)
@@ -412,7 +412,7 @@ def test_count_filter_binding(dialect, name, filters, expected):
 )
 def test_exists_filter_binding(dialect, name, filters, expected):
     """exists() queries must bind filter values with correct types."""
-    query = TypeModel.objects.filter(**filters)
+    query = TypeModel.filter(**filters)
     clone = query._clone()
     clone._exists = True
     _, params = clone.sql(dialect=dialect, with_types=True)

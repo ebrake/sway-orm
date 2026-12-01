@@ -71,7 +71,7 @@ def assert_typed_equal(native, wire):
 async def test_native_select_matches_messagepack_models_values_and_joins(db):
     register_table(NativeResultChild, overwrite=True)
     token = UUID(int=50)
-    parent = await AllTypes.objects.create(
+    parent = await AllTypes.create(
         using=db.name,
         int_val=7,
         str_val="typed",
@@ -102,8 +102,8 @@ async def test_native_select_matches_messagepack_models_values_and_joins(db):
     )
 
     wire = BytesOnlyClient(db)
-    all_types = AllTypes.objects.filter(id=parent.id)
-    joined = NativeResultChild.objects.join("parent").order_by("id")
+    all_types = AllTypes.filter(id=parent.id)
+    joined = NativeResultChild.join("parent").order_by("id")
     for query in (
         all_types,
         all_types.values(),
@@ -138,7 +138,7 @@ async def test_flat_native_join_resolves_each_level_and_missing_ancestors(db):
         "(4, 3, 'four'), (5, 3, 'five')",
         client=db,
     )
-    query = NativeChainNode.objects.join("parent__parent__parent").order_by("id")
+    query = NativeChainNode.join("parent__parent__parent").order_by("id")
     flat = await query.fetch_rows(db)
     wire = await query.fetch_rows(BytesOnlyClient(db))
     assert_typed_equal(flat, wire)
@@ -212,7 +212,7 @@ async def test_nested_join_resolves_replaced_parent_after_child_validation(db, h
     ):
         await execute_raw(sql, client=db)
 
-    query = JoinComment.objects.join("post__author").order_by("id")
+    query = JoinComment.join("post__author").order_by("id")
     for client in (db, BytesOnlyClient(db)):
         roots.clear()
         canonical = JoinPost(id=2)
@@ -225,14 +225,14 @@ async def test_nested_join_resolves_replaced_parent_after_child_validation(db, h
 
 @pytest.mark.asyncio
 async def test_select_uses_native_pool_transaction_and_atomic_context(db, monkeypatch):
-    saved = await AllTypes.objects.create(using=db.name, int_val=17)
+    saved = await AllTypes.create(using=db.name, int_val=17)
 
     async def fail_if_bytes(*_args, **_kwargs):
         pytest.fail("SELECT unexpectedly used execute()")
 
     monkeypatch.setattr(type(db), "execute", fail_if_bytes)
     monkeypatch.setattr(AsyncTransaction, "execute", fail_if_bytes)
-    query = AllTypes.objects.filter(id=saved.id).values_list("int_val", flat=True)
+    query = AllTypes.filter(id=saved.id).values_list("int_val", flat=True)
     assert await query.all(client=db) == [17]
     async with AsyncTransaction(db) as transaction:
         assert await query.all(client=transaction) == [17]
@@ -312,14 +312,14 @@ async def wire_model_row(db, monkeypatch):
 async def test_wire_model_fields_and_native_before_validators(db, wire_model_row):
     micros = wire_model_row
     for client in (db, BytesOnlyClient(db)):
-        [row] = await WireModel.objects.all(client=client)
+        [row] = await WireModel.all(client=client)
         assert row.external == str(UUID(int=7))
         assert row.amount is WireAmount.EXACT
         assert row.fixed == "1.2300"
         assert_typed_equal(row.json_amount, Decimal("1.2300"))
         assert row.custom == RegisteredUUID(int=7)
         assert row.native == UUID(int=7)
-    [row] = await WireModel.objects.all(client=db)
+    [row] = await WireModel.all(client=db)
     assert row.elapsed == timedelta(microseconds=micros)
     assert row.elapsed_items == [
         timedelta(microseconds=micros),
@@ -330,7 +330,7 @@ async def test_wire_model_fields_and_native_before_validators(db, wire_model_row
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("wire_model_row")
 async def test_union_preserves_first_projection_wire_values(db):
-    base = WireModel.objects.query()
+    base = WireModel.query()
     fields = tuple(
         name for name in WireModel.model_fields if name not in {"external", "native"}
     )
@@ -355,7 +355,7 @@ async def test_union_preserves_first_projection_wire_values(db):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("wire_model_row")
 async def test_union_decodes_widened_wire_columns(db):
-    base = WireModel.objects.query()
+    base = WireModel.query()
     fields = tuple(
         name
         for name in WireModel.model_fields
@@ -406,7 +406,7 @@ async def test_union_tags_widened_native_columns_and_textualizes_widened_numbers
         "(1, '2024-01-02', '2024-01-03 04:05:06', 1.23, 2.34, 5)",
         client=db,
     )
-    base = WidenedResult.objects.query()
+    base = WidenedResult.query()
     dates = (
         base.select("native_date")
         .union_all(base.select("stamp"))
@@ -472,7 +472,7 @@ async def test_aggregate_aliases_keep_wire_text_for_json_model_fields(db):
         "(1.23, 4.56, 2, 10, NULL), (3, 7, 8, 20, NULL)",
         client=db,
     )
-    base = JsonAggregateResult.objects
+    base = JsonAggregateResult
     cases = [
         ("amount", "amount", Sum("amount"), Decimal("4.23")),
         ("amount", "amount", Max("other_numeric"), Decimal("8")),
@@ -511,7 +511,7 @@ async def test_integer_average_keeps_postgres_precision_for_decimal_model_fields
         "SELECT avg(quantity)::text AS mean FROM native_result_integer_average",
         client=db,
     )
-    query = AverageResult.objects.annotate(mean=Avg("quantity"))
+    query = AverageResult.annotate(mean=Avg("quantity"))
     for client in (db, BytesOnlyClient(db)):
         [model] = await query.all(client=client)
         assert_typed_equal(model.mean, Decimal(expected["mean"]))
@@ -541,7 +541,7 @@ async def test_duration_extrema_reach_model_validators_as_timedeltas(db):
         "CREATE TABLE native_duration_extrema (duration bigint, shortest bigint, longest bigint)",
         client=db,
     )
-    query = DurationResult.objects.annotate(shortest=Min("duration"), longest=Max("duration"))
+    query = DurationResult.annotate(shortest=Min("duration"), longest=Max("duration"))
     clients = (db, BytesOnlyClient(db))
     for client in clients:
         [row] = await query.all(client=client)
@@ -582,7 +582,7 @@ async def test_duration_sum_uses_wire_microseconds_for_integer_model_fields(db):
         "INSERT INTO native_result_duration_sum (duration) VALUES (500000), (1000000)",
         client=db,
     )
-    query = DurationSumResult.objects.annotate(total=Sum("duration"))
+    query = DurationSumResult.annotate(total=Sum("duration"))
     for client in (db, BytesOnlyClient(db)):
         [model] = await query.all(client=client)
         assert_typed_equal(model.total, 1_500_000)

@@ -12,4 +12,4 @@ def nullable_relations(company: Company) -> None:
 
 
 async def filter_company() -> Company:
-    return await Company.objects.filter(id=1, contact_user__isnull=True).get()
+    return await Company.filter(id=1, contact_user__isnull=True).get()

@@ -25,4 +25,4 @@ def check_types(status: Status, payload: JsonDict, ids: Ids) -> None:
 
 
 async def fetch_entry() -> Entry:
-    return await Entry.objects.get(id=1)
+    return await Entry.get(id=1)

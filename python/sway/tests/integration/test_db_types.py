@@ -134,9 +134,9 @@ class TestDbTypes:
             "uuid_arr": [uuid],
             "tstz_arr": [aware],
         }
-        await model.objects.create(using=db.name, **fields)
-        [row] = await model.objects.all(using=db.name)
-        [values] = await model.objects.values(*fields).all(using=db.name)
+        await model.create(using=db.name, **fields)
+        [row] = await model.all(using=db.name)
+        [values] = await model.values(*fields).all(using=db.name)
         for key, value in values.items():
             assert value == getattr(row, key)
             assert type(value) is type(getattr(row, key))
@@ -150,8 +150,8 @@ class TestDbTypes:
         db, model = typed_db
         if not _has(model,"varchar_val"):
             pytest.skip("No varchar field on this dialect model")
-        obj = await model.objects.create(varchar_val="hello world", using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(varchar_val="hello world", using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.varchar_val == "hello world"
 
     @pytest.mark.asyncio
@@ -161,8 +161,8 @@ class TestDbTypes:
             pytest.skip("No numeric/decimal field on this dialect model")
         field = "numeric_val" if _has(model,"numeric_val") else "decimal_val"
         val = Decimal("123.45")
-        obj = await model.objects.create(**{field: val}, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(**{field: val}, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert getattr(fetched, field) == val
 
     @pytest.mark.asyncio
@@ -170,8 +170,8 @@ class TestDbTypes:
         db, model = typed_db
         field = "bytea_val" if _has(model,"bytea_val") else "blob_val"
         data = b"\x00\x01\x02\xff"
-        obj = await model.objects.create(**{field: data}, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(**{field: data}, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert getattr(fetched, field) == data
 
     @pytest.mark.asyncio
@@ -185,8 +185,8 @@ class TestDbTypes:
         if field is None:
             pytest.skip("No JSON field on this dialect model")
         data = {"key": "value", "nested": [1, 2]}
-        obj = await model.objects.create(**{field: data}, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(**{field: data}, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert getattr(fetched, field) == data
 
     @pytest.mark.asyncio
@@ -195,8 +195,8 @@ class TestDbTypes:
         if not _has(model,"uuid_val"):
             pytest.skip("No UUID field on this dialect model")
         val = UUID("12345678-1234-5678-1234-567812345678")
-        obj = await model.objects.create(uuid_val=val, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(uuid_val=val, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.uuid_val == val
 
     @pytest.mark.asyncio
@@ -210,8 +210,8 @@ class TestDbTypes:
         if field is None:
             pytest.skip("No timestamp field on this dialect model")
         val = datetime(2024, 6, 15, 12, 30, 0)
-        obj = await model.objects.create(**{field: val}, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(**{field: val}, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert getattr(fetched, field) == val
 
     @pytest.mark.asyncio
@@ -220,8 +220,8 @@ class TestDbTypes:
         if not _has(model,"varchar_arr"):
             pytest.skip("No varchar array on this dialect model")
         val = ["alpha", "beta"]
-        obj = await model.objects.create(varchar_arr=val, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(varchar_arr=val, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.varchar_arr == val
 
     @pytest.mark.asyncio
@@ -230,8 +230,8 @@ class TestDbTypes:
         if not _has(model,"uuid_arr"):
             pytest.skip("No UUID array on this dialect model")
         val = [UUID("12345678-1234-5678-1234-567812345678")]
-        obj = await model.objects.create(uuid_arr=val, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(uuid_arr=val, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.uuid_arr == val
 
     @pytest.mark.asyncio
@@ -240,8 +240,8 @@ class TestDbTypes:
         if not _has(model,"int_arr"):
             pytest.skip("No int array on this dialect model")
         val = [1, 2, 3]
-        obj = await model.objects.create(int_arr=val, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(int_arr=val, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.int_arr == val
 
     @pytest.mark.asyncio
@@ -249,13 +249,13 @@ class TestDbTypes:
         db, model = typed_db
         if not _has(model, "char_arr"):
             pytest.skip("No array db_type overrides on this dialect model")
-        await model.objects.create(
+        await model.create(
             int_arr=[1, 2], char_arr=["abc", "de"], real_arr=[1.5, 0.25], using=db.name
         )
-        await model.objects.create(real_arr=[float("nan")], using=db.name)
+        await model.create(real_arr=[float("nan")], using=db.name)
 
         async def count(*args, **filters) -> int:
-            return await model.objects.filter(*args, **filters).count(using=db.name)
+            return await model.filter(*args, **filters).count(using=db.name)
 
         # integer[] has no = with the bigint[] values bind as, without a cast.
         assert await count(int_arr=[1, 2]) == 1
@@ -277,10 +277,10 @@ class TestDbTypes:
         if not _has(model, "bytea_arr"):
             pytest.skip("No bytea array on this dialect model")
         val = [b"\x00ab", b"cd"]
-        obj = await model.objects.create(bytea_arr=val, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(bytea_arr=val, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.bytea_arr == val
-        assert await model.objects.filter(bytea_arr=val).count(using=db.name) == 1
+        assert await model.filter(bytea_arr=val).count(using=db.name) == 1
 
     @pytest.mark.asyncio
     async def test_timestamptz_array_elements(self, typed_db):
@@ -290,11 +290,11 @@ class TestDbTypes:
         # Naive elements of a TIMESTAMPTZ[] column are taken as UTC (they
         # were stored as NULL).
         cest = timezone(timedelta(hours=2))
-        obj = await model.objects.create(
+        obj = await model.create(
             tstz_arr=[datetime(2024, 1, 1, 8, 0), datetime(2024, 1, 1, 10, 0, tzinfo=cest)],
             using=db.name,
         )
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         expected = datetime(2024, 1, 1, 8, 0, tzinfo=timezone.utc)
         assert fetched.tstz_arr == [expected, expected]
 
@@ -306,12 +306,12 @@ class TestDbTypes:
         # Strings are JSON strings, never parsed: text that is not JSON was
         # stored as NULL, and JSON text ("123", "null") changed type.
         strings = ['"hello"', "world", "123", "null", None]
-        obj = await model.objects.create(jsonb_arr=strings, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(jsonb_arr=strings, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.jsonb_arr == strings
 
         async def count(**filters) -> int:
-            return await model.objects.filter(**filters).count(using=db.name)
+            return await model.filter(**filters).count(using=db.name)
 
         assert await count(jsonb_arr=strings) == 1
         assert await count(jsonb_arr=["hello", "world", "123", "null", None]) == 0
@@ -322,8 +322,8 @@ class TestDbTypes:
         db, model = typed_db
         if not _has(model, "smallint_val"):
             pytest.skip("No SMALLINT field on this dialect model")
-        obj = await model.objects.create(smallint_val=val, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(smallint_val=val, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.smallint_val == val
         if val is not None:
             assert isinstance(fetched.smallint_val, int)
@@ -334,8 +334,8 @@ class TestDbTypes:
         db, model = typed_db
         if not _has(model, "smallint_arr"):
             pytest.skip("No SMALLINT array on this dialect model")
-        obj = await model.objects.create(smallint_arr=val, using=db.name)
-        fetched = await model.objects.get(id=obj.id, using=db.name)
+        obj = await model.create(smallint_arr=val, using=db.name)
+        fetched = await model.get(id=obj.id, using=db.name)
         assert fetched.smallint_arr == val
         if val is not None:
             assert all(isinstance(item, int) for item in fetched.smallint_arr)

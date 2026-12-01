@@ -123,17 +123,17 @@ async def measure(
     if kind == "text-prefetch":
         for model in (CollatedParent, CollatedChild):
             register_table(model, overwrite=True)
-        query = CollatedParent.objects.prefetch("children").order_by("code")
+        query = CollatedParent.prefetch("children").order_by("code")
         expected_count = 1_000
     elif kind == "flat-chain":
         register_table(ChainNode, overwrite=True)
-        query = ChainNode.objects.join("__".join(["parent"] * 8)).order_by("id")
+        query = ChainNode.join("__".join(["parent"] * 8)).order_by("id")
         expected_count = 64_000
     elif kind == "prefetch":
-        query = Author.objects.prefetch("posts__comments").order_by("id")
+        query = Author.prefetch("posts__comments").order_by("id")
         expected_count = workload.authors
     else:
-        query = Comment.objects.join("post__author").order_by("id")
+        query = Comment.join("post__author").order_by("id")
         expected_count = workload.authors * 64
     if workload.authors and workload.authors < fixture_authors:
         query = query.filter(id__lte=expected_count)

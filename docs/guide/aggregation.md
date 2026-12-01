@@ -10,18 +10,18 @@ Execute aggregate queries directly:
 
 ```python
 # COUNT
-count = await User.objects.count()
-active_count = await User.objects.filter(status="active").count()
+count = await User.count()
+active_count = await User.filter(status="active").count()
 
 # SUM
-total = await Order.objects.sum("amount")
+total = await Order.sum("amount")
 
 # AVG
-average = await User.objects.avg("age")
+average = await User.avg("age")
 
 # MAX / MIN
-highest = await Product.objects.max("price")
-lowest = await Product.objects.min("price")
+highest = await Product.max("price")
+lowest = await Product.min("price")
 ```
 
 ### Aggregate Classes
@@ -32,7 +32,7 @@ For more control, use aggregate classes:
 from sway import Count, Sum, Avg, Max, Min
 
 # With distinct
-unique_count = await User.objects.annotate(
+unique_count = await User.annotate(
     unique_cities=Count("city", distinct=True)
 ).all()
 ```
@@ -55,12 +55,12 @@ Add computed columns to query results:
 from sway import Count
 
 # Single annotation
-results = await User.objects.annotate(
+results = await User.annotate(
     post_count=Count("id")
 ).all()
 
 # Multiple annotations
-results = await Order.objects.annotate(
+results = await Order.annotate(
     total=Sum("amount"),
     avg_item=Avg("amount"),
 ).all()
@@ -72,7 +72,7 @@ Group results by one or more columns:
 
 ```python
 # Posts per author
-results = await Post.objects.values("author_id").annotate(
+results = await Post.values("author_id").annotate(
     count=Count("*")
 ).group_by("author_id").all()
 
@@ -83,7 +83,7 @@ results = await Post.objects.values("author_id").annotate(
 
 ```python
 # Sales by year and month
-results = await Order.objects.values("year", "month").annotate(
+results = await Order.values("year", "month").annotate(
     total=Sum("amount"),
     orders=Count("*")
 ).group_by("year", "month").all()
@@ -93,7 +93,7 @@ results = await Order.objects.values("year", "month").annotate(
 
 ```python
 # Active users per city
-results = await User.objects.filter(
+results = await User.filter(
     status="active"
 ).values("city").annotate(
     count=Count("*")
@@ -108,7 +108,7 @@ keys. The query joins the related table itself:
 ```python
 # Posts per author name
 results = await (
-    Post.objects.annotate(count=Count("*"))
+    Post.annotate(count=Count("*"))
     .group_by("author__name")
     .order_by("author__name")
     .values("author__name", "count")
@@ -134,7 +134,7 @@ Filter on aggregate results:
 
 ```python
 # Authors with more than 5 posts
-results = await Post.objects.values("author_id").annotate(
+results = await Post.values("author_id").annotate(
     count=Count("*")
 ).group_by("author_id").having(count__gt=5).all()
 ```
@@ -147,7 +147,7 @@ results = await Post.objects.values("author_id").annotate(
 
 ```python
 # High-value customers (total orders > $1000)
-results = await Order.objects.values("customer_id").annotate(
+results = await Order.values("customer_id").annotate(
     total=Sum("amount")
 ).group_by("customer_id").having(total__gte=1000).all()
 ```
@@ -158,7 +158,7 @@ Order by aggregate values:
 
 ```python
 # Top authors by post count
-results = await Post.objects.values("author_id").annotate(
+results = await Post.values("author_id").annotate(
     count=Count("*")
 ).group_by("author_id").order_by("-count").limit(10).all()
 ```
@@ -180,7 +180,7 @@ this applies to both `annotate(total=Sum("stock"))` and `sum("stock")`.
 ```python
 from sway import F
 
-query = Product.objects.annotate(double_stock=F("stock") * 2)
+query = Product.annotate(double_stock=F("stock") * 2)
 rows = await query.values("id", "double_stock").all()
 numbers = await query.values_list("double_stock", flat=True).all()
 raw_rows = await query.fetch_all()
@@ -198,7 +198,7 @@ string literal:
 ```python
 from sway import Coalesce, Value
 
-rows = await User.objects.annotate(
+rows = await User.annotate(
     display_name=Coalesce("nickname", "username", Value("anonymous"))
 ).values("id", "display_name").all()
 ```
@@ -208,7 +208,7 @@ rows = await User.objects.annotate(
 ```python
 from sway import Coalesce, Greatest
 
-rows = await Product.objects.annotate(
+rows = await Product.annotate(
     eff_min=Greatest(Coalesce("minimum_quantity", 1), 1)
 ).values("id", "eff_min").order_by("-eff_min").all()
 ```
@@ -274,7 +274,7 @@ arguments are columns; use `Value` for literals:
 ```python
 from sway import Concat, Value
 
-rows = await User.objects.annotate(
+rows = await User.annotate(
     full_name=Concat("first_name", "last_name", separator=" ")
 ).values("id", "full_name").all()
 ```
@@ -287,7 +287,7 @@ expression like the ones above, so it is read back with `.values()`:
 ```python
 from sway import RawSQL
 
-rows = await User.objects.annotate(
+rows = await User.annotate(
     name_length=RawSQL("LENGTH(name)")
 ).values("id", "name_length").all()
 ```
@@ -309,7 +309,7 @@ mapped from field names), and it takes no parameters.
 
 ```python
 # Top 10 players by score
-leaderboard = await Score.objects.values("user_id").annotate(
+leaderboard = await Score.values("user_id").annotate(
     total=Sum("points")
 ).group_by("user_id").order_by("-total").limit(10).all()
 ```
@@ -320,7 +320,7 @@ leaderboard = await Score.objects.values("user_id").annotate(
 # Daily sales totals
 from datetime import date
 
-report = await Order.objects.filter(
+report = await Order.filter(
     created_at__gte=date(2024, 1, 1)
 ).values("date").annotate(
     orders=Count("*"),
@@ -333,7 +333,7 @@ report = await Order.objects.filter(
 
 ```python
 # Products per category with price stats
-stats = await Product.objects.values("category_id").annotate(
+stats = await Product.values("category_id").annotate(
     count=Count("*"),
     avg_price=Avg("price"),
     min_price=Min("price"),
@@ -345,7 +345,7 @@ stats = await Product.objects.values("category_id").annotate(
 
 ```python
 # Most active users (by login count)
-active_users = await LoginLog.objects.values("user_id").annotate(
+active_users = await LoginLog.values("user_id").annotate(
     logins=Count("*")
 ).group_by("user_id").having(logins__gte=10).order_by("-logins").all()
 ```
@@ -354,7 +354,7 @@ active_users = await LoginLog.objects.values("user_id").annotate(
 
 ```python
 # Orders by year
-yearly = await Order.objects.filter(
+yearly = await Order.filter(
     created_at__year=2024
 ).values("created_at__year", "created_at__month").annotate(
     count=Count("*"),
@@ -380,12 +380,12 @@ class Order(Model):
 async def main():
     async with db.connect("postgresql://localhost/app"):
         # Total orders and revenue
-        total_orders = await Order.objects.count()
-        total_revenue = await Order.objects.sum("amount")
+        total_orders = await Order.count()
+        total_revenue = await Order.sum("amount")
         print(f"Orders: {total_orders}, Revenue: ${total_revenue}")
 
         # Revenue by status
-        by_status = await Order.objects.values("status").annotate(
+        by_status = await Order.values("status").annotate(
             count=Count("*"),
             total=Sum("amount")
         ).group_by("status").all()
@@ -394,7 +394,7 @@ async def main():
             print(f"{row['status']}: {row['count']} orders, ${row['total']}")
 
         # Top customers
-        top = await Order.objects.values("customer_id").annotate(
+        top = await Order.values("customer_id").annotate(
             orders=Count("*"),
             spent=Sum("amount")
         ).group_by("customer_id").order_by("-spent").limit(5).all()

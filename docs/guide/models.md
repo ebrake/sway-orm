@@ -82,7 +82,7 @@ unmatched.
 To target a row by its original key values, use a filtered queryset.
 
 ```python
-await Reading.objects.filter(id=reading.id, observed_at=original_time).update(value=3.5)
+await Reading.filter(id=reading.id, observed_at=original_time).update(value=3.5)
 ```
 
 An FK to a composite-key model can reference a separately unique column,
@@ -420,8 +420,8 @@ empty `update_fields` leaves an existing row untouched. When the primary key
 comes from a default, `pre_save` receives `is_create=True` and `post_save`
 receives `is_create=True` only if a row was inserted.
 
-Use `objects.create()` to insert a row with an explicit primary key.
-`objects.create(instance=obj)` populates the passed instance in place and
+Use `Model.create()` to insert a row with an explicit primary key.
+`Model.create(instance=obj)` populates the passed instance in place and
 returns that same object.
 For composite keys, see [Composite database primary keys](#composite-database-primary-keys).
 
@@ -460,7 +460,7 @@ await user.save(update_fields=["age"])
 Delete a record:
 
 ```python
-user = await User.objects.get(id=1)
+user = await User.get(id=1)
 await user.delete()
 ```
 
@@ -469,7 +469,7 @@ await user.delete()
 Reload from database:
 
 ```python
-user = await User.objects.get(id=1)
+user = await User.get(id=1)
 # ... some other process updates the database ...
 await user.refresh()  # Reload latest data
 ```
@@ -566,7 +566,7 @@ matches a column already present in the row.
 ### Serialization
 
 ```python
-user = await User.objects.get(id=1)
+user = await User.get(id=1)
 
 # To dict
 data = user.model_dump()
@@ -601,7 +601,7 @@ the field name otherwise.
 ## Generated Type Stubs
 
 Configure model modules in `sway_config.py`, then generate `.pyi` files beside
-them for typed manager and query methods:
+them for typed model and query methods:
 
 ```python
 # sway_config.py
@@ -668,7 +668,7 @@ Instance updates through `save()`, as well as `delete()` and `refresh()`,
 match the full key using the instance's current values. See
 [Composite database primary keys](#composite-database-primary-keys) for insert
 and upsert behavior. For queryset deletes, filter by both key values,
-for example `await Reading.objects.filter(id=row_id, observed_at=at).delete()`.
+for example `await Reading.filter(id=row_id, observed_at=at).delete()`.
 Adding singleton uniqueness on `id` would exclude the dimension and is
 invalid. A foreign key between an ordinary table and a hypertable must
 reference an eligible unique key. Sway rejects relationships between

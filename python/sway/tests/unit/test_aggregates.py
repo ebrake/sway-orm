@@ -114,9 +114,9 @@ class QuotedProduct(Model):
 def test_explicit_filter_and_group_joins_use_the_fk_target_column():
     register_table(Tenant)
     queries = (
-        TenantItem.objects.join("tenant"),
-        TenantItem.objects.filter(tenant__name="Acme"),
-        TenantItem.objects.annotate(n=Count("*")).group_by("tenant__name"),
+        TenantItem.join("tenant"),
+        TenantItem.filter(tenant__name="Acme"),
+        TenantItem.annotate(n=Count("*")).group_by("tenant__name"),
     )
     for query in queries:
         assert query.to_ir()["joins"][0]["target_column"] == "tenant_uuid"
@@ -128,7 +128,7 @@ def test_nested_join_keeps_distinct_path_and_reuses_parent_alias():
     register_table(AggregateSupplier)
     register_table(ReviewPost)
     query = (
-        ReviewComment.objects.filter(post__author__name="Alice")
+        ReviewComment.filter(post__author__name="Alice")
         .group_by("post_author__name", "post__author__name")
         .values("post_author__name", "post__author__name")
     )
@@ -148,7 +148,7 @@ def test_nested_join_keeps_distinct_path_and_reuses_parent_alias():
 def test_dotted_base_column_reserves_the_join_alias():
     register_table(AggregateSupplier)
     query = (
-        QuotedProduct.objects.join("supplier")
+        QuotedProduct.join("supplier")
         .filter(amount=7, supplier__rating=11)
         .order_by("amount", "supplier__rating")
     )
@@ -166,7 +166,7 @@ def test_dotted_base_column_reserves_the_join_alias():
 @pytest.mark.parametrize("related_filter", [False, True])
 def test_group_by_selected_scalar_annotation(related_filter):
     register_table(AggregateSupplier)
-    query = ReviewPost.objects.annotate(bucket=Lower("title")).group_by("bucket")
+    query = ReviewPost.annotate(bucket=Lower("title")).group_by("bucket")
     if related_filter:
         query = query.filter(author__name="Alice")
 
@@ -178,7 +178,7 @@ def test_group_by_selected_scalar_annotation(related_filter):
 
 
 def test_order_by_base_column_or_aggregate_alias_with_same_name():
-    query = SuppliedProduct.objects.filter().group_by("cached_supplier").annotate(
+    query = SuppliedProduct.filter().group_by("cached_supplier").annotate(
         supplier__name=Count("*")
     )
     sql, _ = query.order_by("cached_supplier").sql()
@@ -194,7 +194,7 @@ def test_order_by_base_column_or_aggregate_alias_with_same_name():
 
 def test_group_by_base_column_and_scalar_annotation_with_same_database_name():
     query = (
-        BucketPost.objects.annotate(bucket=Lower("title"))
+        BucketPost.annotate(bucket=Lower("title"))
         .group_by("title", "bucket")
         .values("title", "bucket")
     )
@@ -207,8 +207,8 @@ def test_group_by_base_column_and_scalar_annotation_with_same_database_name():
 
 def test_union_related_order_projects_the_same_joins_in_every_operand():
     register_table(AggregateSupplier)
-    first = ReviewPost.objects.filter(id=1)
-    second = ReviewPost.objects.filter(
+    first = ReviewPost.filter(id=1)
+    second = ReviewPost.filter(
         regional_affiliate_with_a_long_name_east__name="Alice"
     )
     query = first.union_all(second).order_by("author__name")
@@ -232,7 +232,7 @@ def test_long_join_aliases_fit_and_long_group_labels_are_restored():
     east = "department_with_a_long_name_for_reporting__regional_affiliate_with_a_long_name_east__name"
     west = "department_with_a_long_name_for_reporting__regional_affiliate_with_a_long_name_west__name"
     query = (
-        ReviewComment.objects.annotate(_sway_k0=Count("*"))
+        ReviewComment.annotate(_sway_k0=Count("*"))
         .group_by(east, west)
         .values(east, west, "_sway_k0")
     )
@@ -250,23 +250,23 @@ def test_long_join_aliases_fit_and_long_group_labels_are_restored():
 
 def test_ordering_by_a_related_field_locks_only_the_base_table():
     register_table(AggregateSupplier)
-    sql, _ = ReviewPost.objects.order_by("author__name").for_update().sql()
+    sql, _ = ReviewPost.order_by("author__name").for_update().sql()
     assert sql.endswith(f'FOR UPDATE OF "{ReviewPost.get_table_name()}"')
 
 
 def test_distinct_with_explicit_columns_requires_ordering_by_selected_columns():
     register_table(AggregateSupplier)
-    query = ReviewPost.objects.order_by("author__name").values("title").distinct()
+    query = ReviewPost.order_by("author__name").values("title").distinct()
     with pytest.raises(ValueError, match="author__name"):
         query.to_ir()
 
-    sql, _ = ReviewPost.objects.order_by("author__name").distinct().sql()
+    sql, _ = ReviewPost.order_by("author__name").distinct().sql()
     assert '"author"."name" AS "author__name"' in sql
 
 
 def test_distinct_values_omit_joined_columns():
     register_table(AggregateSupplier)
-    query = ReviewPost.objects.join("author").values("title").distinct()
+    query = ReviewPost.join("author").values("title").distinct()
     sql, _ = query.sql()
     assert query.to_ir()["project_joins"] is False
     assert "LEFT JOIN" in sql
@@ -276,7 +276,7 @@ def test_distinct_values_omit_joined_columns():
 def test_docs_group_posts_by_author():
     register_table(AggregateSupplier)
     query = (
-        ReviewPost.objects.annotate(count=Count("*"))
+        ReviewPost.annotate(count=Count("*"))
         .group_by("author__name")
         .order_by("author__name")
         .values("author__name", "count")
@@ -288,7 +288,7 @@ def test_docs_group_posts_by_author():
 
 def test_related_grouping_adds_join():
     register_table(AggregateSupplier)
-    query = SuppliedProduct.objects.filter()
+    query = SuppliedProduct.filter()
     ir = (
         query.group_by("supplier__name")
         .annotate(n=Count("id"))
@@ -305,7 +305,7 @@ def test_related_grouping_adds_join():
 
 def test_related_aggregate_input_adds_join():
     register_table(AggregateSupplier)
-    ir = SuppliedProduct.objects.annotate(total=Sum("supplier__rating")).to_ir()
+    ir = SuppliedProduct.annotate(total=Sum("supplier__rating")).to_ir()
 
     assert ir["aggregates"][0]["field"] == "supplier.supplier_rating"
     assert [join["path"] for join in ir["joins"]] == ["supplier"]
@@ -315,7 +315,7 @@ def test_related_aggregate_input_adds_join():
 
 def test_order_by_preserves_aggregate_alias_matching_mapped_field():
     ir = (
-        AggregateSupplier.objects.annotate(rating=Max("rating"))
+        AggregateSupplier.annotate(rating=Max("rating"))
         .order_by("-rating")
         .to_ir()
     )
@@ -327,7 +327,7 @@ def test_order_by_preserves_aggregate_alias_matching_mapped_field():
 @pytest.mark.parametrize("replacement", [Sum("id"), F("id")])
 def test_replacing_related_aggregate_drops_its_implicit_join(replacement):
     register_table(AggregateSupplier)
-    original = SuppliedProduct.objects.annotate(total=Sum("supplier__rating"))
+    original = SuppliedProduct.annotate(total=Sum("supplier__rating"))
     replaced = original.annotate(total=replacement)
 
     assert not replaced.to_ir().get("joins")
@@ -341,7 +341,7 @@ def test_replacing_related_aggregate_drops_its_implicit_join(replacement):
 def test_mapped_base_column_with_double_underscore_stays_on_base_table():
     register_table(AggregateSupplier)
     query = (
-        SuppliedProduct.objects.join("supplier")
+        SuppliedProduct.join("supplier")
         .group_by("cached_supplier")
         .annotate(n=Count("id"))
         .order_by("cached_supplier")
@@ -360,7 +360,7 @@ def test_mapped_base_column_with_double_underscore_stays_on_base_table():
 
 def test_ungrouped_related_selection_requires_grouping_without_an_explicit_join():
     register_table(AggregateSupplier)
-    query = SuppliedProduct.objects.annotate(n=Count("id")).values("supplier__name", "n")
+    query = SuppliedProduct.annotate(n=Count("id")).values("supplier__name", "n")
 
     with pytest.raises(ValueError, match=r"supplier__name.*group_by\(\)"):
         query.to_ir()
@@ -369,7 +369,7 @@ def test_ungrouped_related_selection_requires_grouping_without_an_explicit_join(
 def test_related_and_same_named_base_group_keys_get_distinct_labels():
     register_table(AggregateSupplier)
     query = (
-        SuppliedProduct.objects.filter()
+        SuppliedProduct.filter()
         .group_by("cached_supplier", "supplier__name")
         .annotate(n=Count("id"))
         .values("cached_supplier", "supplier__name", "n")
@@ -390,7 +390,7 @@ def test_related_and_same_named_base_group_keys_get_distinct_labels():
 @pytest.mark.parametrize("explicit_join", [False, True])
 def test_order_by_related_field_plans_its_join(explicit_join):
     register_table(AggregateSupplier)
-    query = SuppliedProduct.objects.filter()
+    query = SuppliedProduct.filter()
     if explicit_join:
         query = query.join("supplier")
     query = query.order_by("-supplier__name")
@@ -401,7 +401,7 @@ def test_order_by_related_field_plans_its_join(explicit_join):
     sql, _ = query.sql()
     assert sql.endswith('ORDER BY "supplier"."name" DESC')
     # The base column keeps its field name as its spelling.
-    by_column = SuppliedProduct.objects.order_by("cached_supplier").to_ir()
+    by_column = SuppliedProduct.order_by("cached_supplier").to_ir()
     assert by_column["order_by"] == [("supplier__name", "ASC")]
     assert not by_column.get("joins")
 
@@ -409,7 +409,7 @@ def test_order_by_related_field_plans_its_join(explicit_join):
 def test_order_by_annotation_alias_is_not_a_relation_path():
     register_table(AggregateSupplier)
     ir = (
-        SuppliedProduct.objects.annotate(supplier__name=Count("id"))
+        SuppliedProduct.annotate(supplier__name=Count("id"))
         .order_by("-supplier__name")
         .to_ir()
     )
@@ -419,7 +419,7 @@ def test_order_by_annotation_alias_is_not_a_relation_path():
 
 
 def test_order_by_random_plans_no_join():
-    assert not SuppliedProduct.objects.order_by("?").to_ir().get("joins")
+    assert not SuppliedProduct.order_by("?").to_ir().get("joins")
 
 
 class Ledger(Model):
@@ -431,18 +431,18 @@ class Ledger(Model):
 
 
 def test_dotted_db_column_stays_one_identifier():
-    total = Ledger.objects.annotate(total=Sum("amount"))
+    total = Ledger.annotate(total=Sum("amount"))
     assert total.to_ir()["aggregates"][0]["field"] == "legacy.amount"
     sql, _ = total.sql()
     assert 'SUM("legacy.amount") AS "total"' in sql
 
-    ordered = Ledger.objects.order_by("amount")
+    ordered = Ledger.order_by("amount")
     assert ordered.to_ir()["order_by"] == [("legacy.amount", "ASC")]
     sql, _ = ordered.sql()
     assert sql.endswith('ORDER BY "legacy.amount" ASC')
 
     grouped = (
-        Ledger.objects.filter()
+        Ledger.filter()
         .group_by("amount")
         .annotate(n=Count("id"))
         .values("amount", "n")
@@ -616,7 +616,7 @@ class TestAnnotateMethod:
 
     def test_annotate_with_count(self):
         """Test annotate() with Count."""
-        query = Product.objects.filter().annotate(total=Count("*"))
+        query = Product.filter().annotate(total=Count("*"))
         ir = query.to_ir()
 
         assert ir["aggregates"] is not None
@@ -626,7 +626,7 @@ class TestAnnotateMethod:
 
     def test_annotate_with_sum(self):
         """Test annotate() with Sum."""
-        query = Product.objects.filter().annotate(total_price=Sum("price"))
+        query = Product.filter().annotate(total_price=Sum("price"))
         ir = query.to_ir()
 
         assert ir["aggregates"][0]["op"] == "sum"
@@ -634,14 +634,14 @@ class TestAnnotateMethod:
 
     def test_annotate_with_avg(self):
         """Test annotate() with Avg."""
-        query = Product.objects.filter().annotate(avg_rating=Avg("rating"))
+        query = Product.filter().annotate(avg_rating=Avg("rating"))
         ir = query.to_ir()
 
         assert ir["aggregates"][0]["op"] == "avg"
 
     def test_annotate_immutability(self):
         """Test that annotate() returns new instance."""
-        base = Product.objects.filter()
+        base = Product.filter()
         annotated = base.annotate(total=Count("*"))
 
         assert base is not annotated
@@ -652,7 +652,7 @@ class TestGroupByMethod:
 
     def test_group_by_single_field(self):
         """Test group_by() with single field."""
-        query = Product.objects.filter().annotate(count=Count("*")).group_by("category")
+        query = Product.filter().annotate(count=Count("*")).group_by("category")
         ir = query.to_ir()
 
         assert ir["group_by"] is not None
@@ -660,14 +660,14 @@ class TestGroupByMethod:
 
     def test_group_by_multiple_fields(self):
         """Test group_by() with multiple fields."""
-        query = Product.objects.filter().annotate(count=Count("*")).group_by("category", "name")
+        query = Product.filter().annotate(count=Count("*")).group_by("category", "name")
         ir = query.to_ir()
 
         assert len(ir["group_by"]) == 2
 
     def test_group_by_immutability(self):
         """Test that group_by() returns new instance."""
-        base = Product.objects.filter().annotate(count=Count("*"))
+        base = Product.filter().annotate(count=Count("*"))
         grouped = base.group_by("category")
 
         assert base is not grouped
@@ -679,7 +679,7 @@ class TestHavingMethod:
     def test_having_with_condition(self):
         """Test having() with condition via kwargs."""
         query = (
-            Product.objects.filter()
+            Product.filter()
             .annotate(count=Count("*"))
             .group_by("category")
             .having(id__gt=0)  # Use kwargs for having clause
@@ -691,7 +691,7 @@ class TestHavingMethod:
     def test_having_alias_ending_in_a_lookup_name(self):
         """An alias like "tags__contains" is the alias, not alias + lookup."""
         query = (
-            Product.objects.filter()
+            Product.filter()
             .annotate(tags__contains=Count("*"), total=Count("*"))
             .group_by("category")
             .having(tags__contains=3, total__gt=1)
@@ -706,7 +706,7 @@ class TestHavingMethod:
 
     def test_having_unsupported_lookup_on_an_alias(self):
         """A lookup having() cannot apply to an alias names the alias."""
-        query = Product.objects.annotate(total=Count("*")).group_by("category")
+        query = Product.annotate(total=Count("*")).group_by("category")
         with pytest.raises(ValueError, match="Unsupported lookup 'bogus'"):
             query.having(total__bogus=1)
         with pytest.raises(ValueError, match="Unsupported lookup 'contains'"):
@@ -715,7 +715,7 @@ class TestHavingMethod:
     def test_having_model_keys_take_the_model_path(self):
         """Keys that do not start with an alias are model field filters."""
         query = (
-            Product.objects.annotate(total=Count("*"))
+            Product.annotate(total=Count("*"))
             .group_by("category")
             .having(name__startswith="a", total__gte=2)
         )
@@ -736,7 +736,7 @@ class TestManagerAggregates:
         # count() expects aggregate result with _count field
         stub = StubExecuteClient([(["_count"], [[3]])])
 
-        count = await Product.objects.count(client=stub)
+        count = await Product.count(client=stub)
 
         assert count == 3
 
@@ -745,7 +745,7 @@ class TestManagerAggregates:
         """Test manager.sum() method."""
         stub = StubExecuteClient([(["__sum__"], [[150.0]])])
 
-        await Product.objects.sum("price", client=stub)
+        await Product.sum("price", client=stub)
 
         # Result depends on implementation
         assert stub.calls[0]["aggregates"][0]["op"] == "sum"
@@ -755,7 +755,7 @@ class TestManagerAggregates:
         """Test manager.avg() method."""
         stub = StubExecuteClient([(["__avg__"], [[4.5]])])
 
-        await Product.objects.avg("rating", client=stub)
+        await Product.avg("rating", client=stub)
 
         assert stub.calls[0]["aggregates"][0]["op"] == "avg"
 
@@ -764,7 +764,7 @@ class TestManagerAggregates:
         """Test manager.max() method."""
         stub = StubExecuteClient([(["__max__"], [[99.99]])])
 
-        await Product.objects.max("price", client=stub)
+        await Product.max("price", client=stub)
 
         assert stub.calls[0]["aggregates"][0]["op"] == "max"
 
@@ -773,7 +773,7 @@ class TestManagerAggregates:
         """Test manager.min() method."""
         stub = StubExecuteClient([(["__min__"], [[0.99]])])
 
-        await Product.objects.min("price", client=stub)
+        await Product.min("price", client=stub)
 
         assert stub.calls[0]["aggregates"][0]["op"] == "min"
 
@@ -783,7 +783,7 @@ class TestAggregatesWithFilters:
 
     def test_filter_then_annotate(self):
         """Test filter().annotate()."""
-        query = Product.objects.filter(category="electronics").annotate(
+        query = Product.filter(category="electronics").annotate(
             total=Count("*")
         )
         ir = query.to_ir()
@@ -794,7 +794,7 @@ class TestAggregatesWithFilters:
     def test_annotate_then_filter(self):
         """Test annotate().filter() - filter applied to base query."""
         query = (
-            Product.objects.filter()
+            Product.filter()
             .annotate(total=Count("*"))
             .filter(category="electronics")
         )
@@ -808,7 +808,7 @@ class TestGroupByWithAggregates:
 
     def test_group_by_with_count(self):
         """Test group_by with Count."""
-        query = Product.objects.filter().annotate(count=Count("*")).group_by("category")
+        query = Product.filter().annotate(count=Count("*")).group_by("category")
         ir = query.to_ir()
 
         assert ir["aggregates"][0]["op"] == "count"
@@ -816,7 +816,7 @@ class TestGroupByWithAggregates:
 
     def test_group_by_with_sum(self):
         """Test group_by with Sum."""
-        query = Product.objects.filter().annotate(total=Sum("price")).group_by("category")
+        query = Product.filter().annotate(total=Sum("price")).group_by("category")
         ir = query.to_ir()
 
         assert ir["aggregates"][0]["op"] == "sum"
@@ -824,7 +824,7 @@ class TestGroupByWithAggregates:
 
     def test_group_by_with_avg(self):
         """Test group_by with Avg."""
-        query = Product.objects.filter().annotate(avg_price=Avg("price")).group_by("category")
+        query = Product.filter().annotate(avg_price=Avg("price")).group_by("category")
         ir = query.to_ir()
 
         assert ir["aggregates"][0]["op"] == "avg"
@@ -835,7 +835,7 @@ class TestMultipleAggregates:
 
     def test_multiple_aggregates_in_annotate(self):
         """Test that multiple aggregates are all included in IR."""
-        query = Product.objects.filter().annotate(
+        query = Product.filter().annotate(
             total=Count("*"),
             avg_price=Avg("price"),
             max_price=Max("price"),
@@ -854,7 +854,7 @@ class TestMultipleAggregates:
     def test_multiple_aggregates_with_group_by(self):
         """Test multiple aggregates with GROUP BY."""
         query = (
-            Product.objects.filter()
+            Product.filter()
             .annotate(
                 count=Count("*"),
                 total_price=Sum("price"),
@@ -870,7 +870,7 @@ class TestMultipleAggregates:
     def test_chained_annotate_calls(self):
         """Test chaining multiple annotate() calls."""
         query = (
-            Product.objects.filter().annotate(total=Count("*")).annotate(avg_price=Avg("price"))
+            Product.filter().annotate(total=Count("*")).annotate(avg_price=Avg("price"))
         )
         ir = query.to_ir()
 

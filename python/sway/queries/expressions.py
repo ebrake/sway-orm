@@ -37,13 +37,13 @@ Column names:
 
 Use Cases:
     # Atomic increment (no race condition)
-    await User.objects.filter(id=1).update(login_count=F("login_count") + 1)
+    await User.filter(id=1).update(login_count=F("login_count") + 1)
 
     # Percentage increase
-    await Product.objects.filter(category="sale").update(price=F("price") * 0.9)
+    await Product.filter(category="sale").update(price=F("price") * 0.9)
 
     # Combine columns
-    await Order.objects.update(total=F("price") * F("quantity"))
+    await Order.query().update(total=F("price") * F("quantity"))
 
 Internal Structure:
     F("name") creates:

@@ -59,9 +59,9 @@ async def setup_tables(db: AsyncDatabase) -> None:
 
 async def seed_data(db: AsyncDatabase) -> list[Account]:
     """Insert sample accounts."""
-    await Account.objects.filter().delete(using=db.name)
+    await Account.filter().delete(using=db.name)
 
-    accounts = await Account.objects.bulk_create(
+    accounts = await Account.bulk_create(
         [
             {"owner": "Alice", "balance": 100000},  # $1000
             {"owner": "Bob", "balance": 50000},  # $500
@@ -74,7 +74,7 @@ async def seed_data(db: AsyncDatabase) -> list[Account]:
 
 async def print_balances(db: AsyncDatabase) -> None:
     """Print current account balances."""
-    accounts = await Account.objects.order_by("owner").all(using=db.name)
+    accounts = await Account.order_by("owner").all(using=db.name)
     for acc in accounts:
         print(f"      {acc.owner}: ${acc.balance / 100:.2f}")
 
@@ -96,13 +96,13 @@ async def transfer_funds(
     """
     async with atomic(using=db.name) as tx:
         # Debit from source account (atomic decrement)
-        await Account.objects.filter(id=from_id).update(
+        await Account.filter(id=from_id).update(
             balance=F("balance") - amount,
             client=tx,
         )
 
         # Credit to destination account (atomic increment)
-        await Account.objects.filter(id=to_id).update(
+        await Account.filter(id=to_id).update(
             balance=F("balance") + amount,
             client=tx,
         )
@@ -117,12 +117,12 @@ async def demo_successful_transaction(
 
     async with atomic(using=db.name) as tx:
         # Debit Alice
-        await Account.objects.filter(id=accounts[0].id).update(
+        await Account.filter(id=accounts[0].id).update(
             balance=accounts[0].balance - 10000,
             client=tx,
         )
         # Credit Bob
-        await Account.objects.filter(id=accounts[1].id).update(
+        await Account.filter(id=accounts[1].id).update(
             balance=accounts[1].balance + 10000,
             client=tx,
         )
@@ -141,7 +141,7 @@ async def demo_failed_transaction(db: AsyncDatabase, accounts: list[Account]) ->
     try:
         async with atomic(using=db.name) as tx:
             # Debit Bob
-            await Account.objects.filter(id=accounts[1].id).update(
+            await Account.filter(id=accounts[1].id).update(
                 balance=accounts[1].balance - 5000,
                 client=tx,
             )
@@ -150,7 +150,7 @@ async def demo_failed_transaction(db: AsyncDatabase, accounts: list[Account]) ->
             raise ValueError("Simulated error during transfer!")
 
             # This never executes
-            await Account.objects.filter(id=accounts[2].id).update(
+            await Account.filter(id=accounts[2].id).update(
                 balance=accounts[2].balance + 5000,
                 client=tx,
             )
@@ -170,7 +170,7 @@ async def demo_nested_transactions(db: AsyncDatabase, accounts: list[Account]) -
 
     async with atomic(using=db.name) as outer_tx:
         # First operation in outer transaction
-        await Account.objects.filter(id=accounts[0].id).update(
+        await Account.filter(id=accounts[0].id).update(
             balance=accounts[0].balance - 2000,  # -$20 from Alice
             client=outer_tx,
         )
@@ -179,7 +179,7 @@ async def demo_nested_transactions(db: AsyncDatabase, accounts: list[Account]) -
         try:
             async with atomic(using=db.name) as inner_tx:
                 # This will be in a savepoint
-                await Account.objects.filter(id=accounts[2].id).update(
+                await Account.filter(id=accounts[2].id).update(
                     balance=accounts[2].balance + 2000,  # +$20 to Charlie
                     client=inner_tx,
                 )
@@ -193,7 +193,7 @@ async def demo_nested_transactions(db: AsyncDatabase, accounts: list[Account]) -
 
         # Outer transaction can still continue and commit
         # But Charlie's credit is rolled back
-        await Account.objects.filter(id=accounts[1].id).update(
+        await Account.filter(id=accounts[1].id).update(
             balance=accounts[1].balance + 2000,  # +$20 to Bob instead
             client=outer_tx,
         )
@@ -228,13 +228,13 @@ async def main() -> None:
         await demo_successful_transaction(db, accounts)
 
         # Refresh account data
-        accounts = list(await Account.objects.order_by("id").all(using=db.name))
+        accounts = list(await Account.order_by("id").all(using=db.name))
 
         # Demo 2: Failed transaction with rollback
         await demo_failed_transaction(db, accounts)
 
         # Refresh account data
-        accounts = list(await Account.objects.order_by("id").all(using=db.name))
+        accounts = list(await Account.order_by("id").all(using=db.name))
 
         # Demo 3: Nested transactions
         await demo_nested_transactions(db, accounts)

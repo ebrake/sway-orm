@@ -147,17 +147,17 @@ async def test_fetch_models_releases_result_before_validation(monkeypatch, joine
                 ]
             ]
         )
-        (post,) = await ReleaseTestPost.objects.join("author").fetch_models(stub)
+        (post,) = await ReleaseTestPost.join("author").fetch_models(stub)
         assert post.author is not None
         assert post.author.email == "ada@example.com"
     else:
         stub = StubExecuteClient([[["email"], [["ada@example.com"]]]])
-        (user,) = await User.objects.query().select("email").fetch_models(stub)
+        (user,) = await User.query().select("email").fetch_models(stub)
         assert user.email == "ada@example.com"
 
 
 def test_queryset_filter_uses_field_helper() -> None:
-    query = User.objects.filter(email="ada@example.com")
+    query = User.filter(email="ada@example.com")
     ir = query.to_ir()
 
     assert ir["filter_tree"]["field"] == "email"
@@ -180,7 +180,7 @@ class RenamedKeyUser(Model):
 
 
 def test_partial_model_projection_includes_primary_key() -> None:
-    query = RenamedKeyUser.objects.filter().select("email")
+    query = RenamedKeyUser.filter().select("email")
 
     assert query.to_ir()["cols"] == ["email", "user_id"]
     assert query.values().to_ir()["cols"] == ["email"]
@@ -190,7 +190,7 @@ def test_partial_model_projection_includes_primary_key() -> None:
 
 
 def test_union_branches_use_the_same_projection_mode() -> None:
-    query = RenamedKeyUser.objects.filter().select("email")
+    query = RenamedKeyUser.filter().select("email")
     union = query.union(query).values_list("email", flat=True).to_ir()
     assert union["cols"] == union["union_query"]["cols"] == ["email"]
 
@@ -215,7 +215,7 @@ def test_union_branches_share_join_projection_with_distinct() -> None:
         class Meta:
             is_table = True
 
-    query = Post.objects.join("author").select("id", "title")
+    query = Post.join("author").select("id", "title")
     assert "project_joins" not in query.distinct().to_ir()
     assert "project_joins" not in query.select("title").distinct().to_ir()
 
@@ -238,7 +238,7 @@ def test_union_branches_share_join_projection_with_distinct() -> None:
 
 
 def test_union_with_explicit_primary_key_retains_each_projection() -> None:
-    query = RenamedKeyUser.objects.filter()
+    query = RenamedKeyUser.filter()
     keyed = query.select("id")
     legacy = query.select("legacy_id")
 
@@ -252,7 +252,7 @@ def test_union_with_explicit_primary_key_retains_each_projection() -> None:
 
 
 def test_union_with_aggregate_branch_does_not_append_primary_keys() -> None:
-    query = RenamedKeyUser.objects.filter()
+    query = RenamedKeyUser.filter()
     plain = query.select("legacy_id")
     counted = query.select("legacy_id").annotate(total=Count("id"))
 
@@ -282,8 +282,8 @@ def test_bulk_insert_keeps_conflict_clause() -> None:
 
 
 def test_union_across_models_does_not_append_primary_keys() -> None:
-    renamed = RenamedKeyUser.objects.filter().select("email")
-    user = User.objects.filter().select("email")
+    renamed = RenamedKeyUser.filter().select("email")
+    user = User.filter().select("email")
 
     union = renamed.union_all(user).to_ir()
 
@@ -293,7 +293,7 @@ def test_union_across_models_does_not_append_primary_keys() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("distinct", [False, True])
 async def test_raw_fetch_uses_only_selected_columns(distinct: bool) -> None:
-    query = RenamedKeyUser.objects.filter().select("email")
+    query = RenamedKeyUser.filter().select("email")
     if distinct:
         query = query.distinct()
     stub = StubExecuteClient([[["email"], [["ada@example.com"]]]])
@@ -304,7 +304,7 @@ async def test_raw_fetch_uses_only_selected_columns(distinct: bool) -> None:
 
 @pytest.mark.asyncio
 async def test_model_fetch_adds_primary_key_to_partial_projection() -> None:
-    query = RenamedKeyUser.objects.filter().select("email")
+    query = RenamedKeyUser.filter().select("email")
     stub = StubExecuteClient([[["email", "user_id"], [["ada@example.com", 42]]]])
 
     users = await query.all(client=stub)
@@ -443,44 +443,44 @@ def test_lookup_generation_for_strings_and_numbers() -> None:
         class Meta:
             is_table = True
 
-    ir = Product.objects.filter(title__icontains="foo").to_ir()
+    ir = Product.filter(title__icontains="foo").to_ir()
     cond = ir["filter_tree"]
     assert cond["operator"] == "ILIKE"
     assert cond["value"] == "%foo%"
 
-    ir = Product.objects.filter(title__startswith="Bar").to_ir()
+    ir = Product.filter(title__startswith="Bar").to_ir()
     cond = ir["filter_tree"]
     assert cond["operator"] == "LIKE"
     assert cond["value"] == "Bar%"
 
-    ir = Product.objects.filter(rating__gt=10).to_ir()
+    ir = Product.filter(rating__gt=10).to_ir()
     cond = ir["filter_tree"]
     assert cond["operator"] == ">"
     assert cond["value"] == 10
 
-    ir = Product.objects.filter(rating__between=(1, 5)).to_ir()
+    ir = Product.filter(rating__between=(1, 5)).to_ir()
     cond = ir["filter_tree"]
     assert cond["operator"] == "BETWEEN"
     assert cond["value"] == [1, 5]
 
-    ir = Product.objects.filter(rating__isnull=True).to_ir()
+    ir = Product.filter(rating__isnull=True).to_ir()
     cond = ir["filter_tree"]
     assert cond["operator"] == "IS NULL"
 
-    ir = Product.objects.filter(rating=None).to_ir()
+    ir = Product.filter(rating=None).to_ir()
     cond = ir["filter_tree"]
     assert cond["operator"] == "IS NULL"
 
     # Signature tests removed - filter() accepts **kwargs dynamically
 
     with pytest.raises(FieldLookupError):
-        Product.objects.filter(title__unknown="foo")
+        Product.filter(title__unknown="foo")
 
     with pytest.raises(FieldLookupValueError):
-        Product.objects.filter(title__contains=123)
+        Product.filter(title__contains=123)
 
     with pytest.raises(FieldError):
-        Product.objects.filter(missing="foo")
+        Product.filter(missing="foo")
 
     clear_registry()
 
@@ -499,14 +499,14 @@ async def test_async_manager_all_modes() -> None:
     payload = (["id", "email"], [[1, "foo@example.com"]])
     stub = StubExecuteClient([payload, payload, payload])
 
-    models = await Customer.objects.all(client=stub)
+    models = await Customer.all(client=stub)
     assert len(models) == 1
     assert isinstance(models[0], Customer)
 
-    rows = await Customer.objects.all(client=stub, mode="dict")
+    rows = await Customer.all(client=stub, mode="dict")
     assert rows == [{"id": 1, "email": "foo@example.com"}]
 
-    raw = await Customer.objects.all(client=stub, mode="msgpack")
+    raw = await Customer.all(client=stub, mode="msgpack")
     assert raw == msgpack.packb(payload)
 
     clear_registry()
@@ -524,21 +524,21 @@ async def test_async_manager_get_variants() -> None:
             is_table = True
 
     stub_ok = StubExecuteClient([(["id", "title"], [[1, "Hello"]])])
-    article = await Article.objects.get(client=stub_ok, title="Hello")
+    article = await Article.get(client=stub_ok, title="Hello")
     assert isinstance(article, Article)
     assert article.title == "Hello"
 
     stub_none = StubExecuteClient([([], [])])
     with pytest.raises(NotFoundError):
-        await Article.objects.get(client=stub_none, title="missing")
+        await Article.get(client=stub_none, title="missing")
 
     stub_multi = StubExecuteClient([(["id", "title"], [[1, "A"], [2, "B"]])])
     with pytest.raises(MultipleObjectsReturned):
-        await Article.objects.get(client=stub_multi, title__icontains="a")
+        await Article.get(client=stub_multi, title__icontains="a")
 
     stub_optional = StubExecuteClient([([], [])])
     assert (
-        await Article.objects.get_or_none(client=stub_optional, title="missing") is None
+        await Article.get_or_none(client=stub_optional, title="missing") is None
     )
 
     clear_registry()
@@ -561,13 +561,13 @@ async def test_async_manager_first_last_and_count() -> None:
 
     stub = StubExecuteClient([first_payload, last_payload])
 
-    first = await LogEntry.objects.first(client=stub)
+    first = await LogEntry.first(client=stub)
     assert isinstance(first, LogEntry)
 
-    last = await LogEntry.objects.last(client=stub)
+    last = await LogEntry.last(client=stub)
     assert isinstance(last, LogEntry)
 
-    count = await LogEntry.objects.count(client=StubExecuteClient([count_payload]))
+    count = await LogEntry.count(client=StubExecuteClient([count_payload]))
     assert count == 2
 
     clear_registry()
@@ -589,7 +589,7 @@ async def test_async_manager_create_update_delete_and_save() -> None:
         "columns": ["id", "name", "price"],
         "rows": [[1, "Widget", None]]
     }])
-    item = await Item.objects.create(client=create_stub, name="Widget")
+    item = await Item.create(client=create_stub, name="Widget")
     assert isinstance(item, Item)
     assert create_stub.calls[0]["op"] == "insert"
     assert create_stub.calls[0]["values"]["name"] == "Widget"
@@ -609,7 +609,7 @@ async def test_async_manager_create_update_delete_and_save() -> None:
     assert update_stub.calls[0]["values"]["price"] == 5
 
     update_count_stub = StubExecuteClient([{"affected": 3}])
-    result = await Item.objects.filter(name__icontains="gad").update(
+    result = await Item.filter(name__icontains="gad").update(
         price=100,
         client=update_count_stub,
     )
@@ -617,7 +617,7 @@ async def test_async_manager_create_update_delete_and_save() -> None:
     assert update_count_stub.calls[0]["op"] == "update"
 
     delete_stub = StubExecuteClient([{"affected": 2}])
-    deleted = await Item.objects.filter(name__icontains="widget").delete(
+    deleted = await Item.filter(name__icontains="widget").delete(
         client=delete_stub
     )
     assert deleted == 2
@@ -654,7 +654,7 @@ async def test_update_validates_enum_values() -> None:
     )
 
     valid_stub = StubExecuteClient([{"affected": 1}])
-    result = await Post.objects.filter(id=1).update(
+    result = await Post.filter(id=1).update(
         status="published",
         status_tags=["draft", "published"],
         client=valid_stub,
@@ -665,7 +665,7 @@ async def test_update_validates_enum_values() -> None:
     assert valid_stub.calls[0]["values"]["status_tags"] == ["draft", "published"]
 
     null_stub = StubExecuteClient([{"affected": 1}])
-    result = await Post.objects.filter(id=1).update(
+    result = await Post.filter(id=1).update(
         status_tags=None,
         client=null_stub,
     )
@@ -674,7 +674,7 @@ async def test_update_validates_enum_values() -> None:
 
     invalid_stub = StubExecuteClient([{"affected": 1}])
     with pytest.raises(ValidationError):
-        await Post.objects.filter(id=1).update(
+        await Post.filter(id=1).update(
             status="deleted",
             client=invalid_stub,
         )
@@ -682,7 +682,7 @@ async def test_update_validates_enum_values() -> None:
 
     invalid_list_stub = StubExecuteClient([{"affected": 1}])
     with pytest.raises(ValidationError):
-        await Post.objects.filter(id=1).update(
+        await Post.filter(id=1).update(
             status_tags=["draft", "deleted"],
             client=invalid_list_stub,
         )
@@ -701,29 +701,29 @@ def test_queryset_values_distinct_and_slicing() -> None:
         class Meta:
             is_table = True
 
-    query = Sample.objects.values("id", "email")
+    query = Sample.values("id", "email")
     ir = query.to_ir()
     assert ir["cols"] == ["id", "email"]
     assert query._result_mode == "dict"
 
-    list_query = Sample.objects.values_list("id", flat=True)
+    list_query = Sample.values_list("id", flat=True)
     ir_list = list_query.to_ir()
     assert ir_list["cols"] == ["id"]
     assert list_query._values_flat is True
 
     with pytest.raises(ValueError):
-        Sample.objects.values_list("id", "email", flat=True)
+        Sample.values_list("id", "email", flat=True)
 
-    distinct_query = Sample.objects.distinct()
+    distinct_query = Sample.distinct()
     distinct_ir = distinct_query.to_ir()
     assert distinct_ir.get("distinct") is True
 
-    sliced = Sample.objects.filter()[5:10]
+    sliced = Sample.filter()[5:10]
     slice_ir = sliced.to_ir()
     assert slice_ir["offset"] == 5
     assert slice_ir["limit"] == 5
 
-    single = Sample.objects.filter()[3]
+    single = Sample.filter()[3]
     single_ir = single.to_ir()
     assert single_ir["offset"] == 3
     assert single_ir["limit"] == 1
@@ -743,15 +743,15 @@ async def test_values_list_execution_returns_expected_shapes() -> None:
             is_table = True
 
     stub_flat = StubExecuteClient([(["id"], [[1], [2]])])
-    flat_result = await Sample.objects.values_list("id", flat=True).fetch_all(stub_flat)
+    flat_result = await Sample.values_list("id", flat=True).fetch_all(stub_flat)
     assert flat_result == [1, 2]
 
     stub_dict = StubExecuteClient([(["id", "email"], [[1, "a"], [2, "b"]])])
-    dict_result = await Sample.objects.values("id", "email").fetch_all(stub_dict)
+    dict_result = await Sample.values("id", "email").fetch_all(stub_dict)
     assert dict_result == [{"id": 1, "email": "a"}, {"id": 2, "email": "b"}]
 
     stub_tuple = StubExecuteClient([(["id", "email"], [[1, "a"]])])
-    tuple_result = await Sample.objects.values_list("id", "email").fetch_all(stub_tuple)
+    tuple_result = await Sample.values_list("id", "email").fetch_all(stub_tuple)
     assert tuple_result == [(1, "a")]
 
     clear_registry()
@@ -803,7 +803,7 @@ def test_join_ir_contains_join_spec() -> None:
         class Meta:
             is_table = True
 
-    ir = Post.objects.join("author").to_ir()
+    ir = Post.join("author").to_ir()
     assert "joins" in ir
     join_spec = ir["joins"][0]
     assert join_spec["path"] == "author"
@@ -826,8 +826,8 @@ def test_union_ir_contains_union_query() -> None:
         class Meta:
             is_table = True
 
-    q1 = Item.objects.filter(status="active")
-    q2 = Item.objects.filter(status="premium")
+    q1 = Item.filter(status="active")
+    q2 = Item.filter(status="premium")
 
     # UNION (distinct)
     ir = q1.union(q2).to_ir()
@@ -880,7 +880,7 @@ async def test_join_hydrates_related_models() -> None:
         },
     )
     stub = StubExecuteClient([dedup_result])
-    posts = await Post.objects.join("author").fetch_models(stub)
+    posts = await Post.join("author").fetch_models(stub)
     assert posts[0].author is not None
     assert posts[0].author.email == "ada@example.com"
 
@@ -906,7 +906,7 @@ async def test_flat_join_fetch_rejects_base_field_collision() -> None:
         class Meta:
             is_table = True
 
-    query = Item.objects.join("supplier")
+    query = Item.join("supplier")
     assert query.to_ir()["joins"][0]["path"] == "supplier"
 
     stub = StubExecuteClient([])
@@ -968,7 +968,7 @@ async def test_flat_join_fetch_rejects_nested_field_collision() -> None:
         class Meta:
             is_table = True
 
-    query = Post.objects.join("author__company")
+    query = Post.join("author__company")
     stub = StubExecuteClient([])
     with pytest.raises(
         ValueError, match=r"'author__company__name'.*'author'.*'author__company'"
@@ -1025,7 +1025,7 @@ async def test_prefetch_populates_reverse_relation() -> None:
     base_rows = [[{"id": 1, "title": "Hello", "author_id": 2}]]
     comment_rows = [[{"id": 5, "post_id": 1, "body": "Nice"}]]
     stub = StubExecuteClient(base_rows + comment_rows)
-    posts = await Post.objects.prefetch("comments").fetch_models(stub)
+    posts = await Post.prefetch("comments").fetch_models(stub)
     assert len(posts[0].comments) == 1
     assert posts[0].comments[0].body == "Nice"
 
@@ -1039,14 +1039,14 @@ async def test_prefetch_populates_reverse_relation() -> None:
             is_table = True
 
     # Year lookup creates AND of two conditions (>= start, < end)
-    filter_tree = Event.objects.filter(created_at__year=2024).to_ir()["filter_tree"]
+    filter_tree = Event.filter(created_at__year=2024).to_ir()["filter_tree"]
     assert filter_tree["type"] == "and"
     conditions = filter_tree["conditions"]
     assert conditions[0]["operator"] == ">="
     assert conditions[1]["operator"] == "<"
 
     # Month lookup also creates AND of two conditions
-    filter_tree_month = Event.objects.filter(created_at__month=(2024, 3)).to_ir()[
+    filter_tree_month = Event.filter(created_at__month=(2024, 3)).to_ir()[
         "filter_tree"
     ]
     assert filter_tree_month["type"] == "and"
@@ -1055,7 +1055,7 @@ async def test_prefetch_populates_reverse_relation() -> None:
     assert conditions_month[1]["operator"] == "<"
 
     # Day lookup also creates AND of two conditions
-    filter_tree_day = Event.objects.filter(created_at__day=(2024, 3, 15)).to_ir()[
+    filter_tree_day = Event.filter(created_at__day=(2024, 3, 15)).to_ir()[
         "filter_tree"
     ]
     assert filter_tree_day["type"] == "and"
@@ -1064,10 +1064,10 @@ async def test_prefetch_populates_reverse_relation() -> None:
     assert conditions_day[1]["operator"] == "<"
 
     with pytest.raises(FieldLookupValueError):
-        Event.objects.filter(created_at__month=3)
+        Event.filter(created_at__month=3)
 
     with pytest.raises(FieldLookupValueError):
-        Event.objects.filter(created_at__day=(2024, 2, 30))
+        Event.filter(created_at__day=(2024, 2, 30))
 
     clear_registry()
 
@@ -1084,7 +1084,7 @@ async def test_async_manager_bulk_create_and_get_or_create() -> None:
             is_table = True
 
     bulk_stub = StubExecuteClient([{"affected": 2, "inserted_ids": [1, 2]}])
-    created = await Entry.objects.bulk_create(
+    created = await Entry.bulk_create(
         [{"id": 1, "value": "a"}, Entry(id=2, value="b")],
         client=bulk_stub,
     )
@@ -1093,12 +1093,12 @@ async def test_async_manager_bulk_create_and_get_or_create() -> None:
     # bulk_create uses single INSERT with multiple VALUES, so only one call
 
     get_stub = StubExecuteClient([(["id", "value"], [[1, "a"]])])
-    obj, created_flag = await Entry.objects.get_or_create(client=get_stub, id=1)
+    obj, created_flag = await Entry.get_or_create(client=get_stub, id=1)
     assert created_flag is False
     assert isinstance(obj, Entry)
 
     gor_stub = StubExecuteClient([([], []), {"affected": 1, "inserted_ids": [3]}])
-    obj2, created_flag2 = await Entry.objects.get_or_create(
+    obj2, created_flag2 = await Entry.get_or_create(
         client=gor_stub,
         defaults={"value": "c"},
         id=3,
@@ -1123,7 +1123,7 @@ async def test_async_manager_update_or_create() -> None:
             is_table = True
 
     stub = StubExecuteClient([([], []), {"affected": 1, "inserted_ids": [1]}])
-    obj, created = await Thing.objects.update_or_create(
+    obj, created = await Thing.update_or_create(
         client=stub,
         defaults={"value": "created"},
         id=1,
@@ -1147,7 +1147,7 @@ async def test_async_manager_upsert_placeholder() -> None:
             is_table = True
 
     with pytest.raises(ManagerError):
-        await Thing.objects.upsert()
+        await Thing.upsert()
 
     clear_registry()
 
@@ -1188,9 +1188,9 @@ async def test_transaction_atomic_reuses_transaction(
 
     async with atomic() as ctx:
         assert get_active_transaction("default") is ctx.transaction
-        await Sample.objects.all()
+        await Sample.all()
         async with atomic():
-            await Sample.objects.count()
+            await Sample.count()
             ctx.set_rollback(True)
 
     assert call_log.count(("enter", "default")) == 1
@@ -1234,14 +1234,14 @@ async def test_async_manager_unimplemented_create() -> None:
             is_table = True
 
     with pytest.raises(ManagerError):
-        await Dummy.objects.create()
+        await Dummy.create()
 
     clear_registry()
 
 
 def test_query_select_requires_non_empty_column_list() -> None:
     """Test that select() method requires at least one column."""
-    query = User.objects.filter()
+    query = User.filter()
     with pytest.raises(ValueError):
         query.select()
 
@@ -1251,7 +1251,7 @@ async def test_query_all_executes_models() -> None:
     """Test that query.all() returns model instances."""
     payload = (["id", "email", "is_active"], [[1, "ada@example.com", True]])
     stub = StubExecuteClient([payload])
-    users = await User.objects.all(client=stub)
+    users = await User.all(client=stub)
     assert len(users) == 1
     assert users[0].email == "ada@example.com"
 
@@ -1261,7 +1261,7 @@ async def test_query_all_respects_values_mode() -> None:
     """Test that values_list with flat=True returns list of values."""
     payload = (["email"], [["ada@example.com"]])
     stub = StubExecuteClient([payload])
-    emails = await User.objects.values_list("email", flat=True).all(client=stub)
+    emails = await User.values_list("email", flat=True).all(client=stub)
     assert emails == ["ada@example.com"]
 
 
@@ -1270,7 +1270,7 @@ async def test_query_first_respects_values_mode() -> None:
     """first() after values() returns a dict, same shape as all()."""
     payload = (["id", "email"], [[1, "ada@example.com"]])
     stub = StubExecuteClient([payload])
-    row = await User.objects.values("id", "email").first(client=stub)
+    row = await User.values("id", "email").first(client=stub)
     assert row == {"id": 1, "email": "ada@example.com"}
 
 
@@ -1283,9 +1283,9 @@ async def test_query_first_respects_values_list_modes() -> None:
             (["email"], [["ada@example.com"]]),
         ]
     )
-    pair = await User.objects.values_list("id", "email").first(client=stub)
+    pair = await User.values_list("id", "email").first(client=stub)
     assert pair == (1, "ada@example.com")
-    email = await User.objects.values_list("email", flat=True).first(client=stub)
+    email = await User.values_list("email", flat=True).first(client=stub)
     assert email == "ada@example.com"
 
 
@@ -1294,7 +1294,7 @@ async def test_query_last_respects_values_mode() -> None:
     """last() after values() returns a dict."""
     payload = (["id"], [[7]])
     stub = StubExecuteClient([payload])
-    row = await User.objects.values("id").last(client=stub)
+    row = await User.values("id").last(client=stub)
     assert row == {"id": 7}
 
 
@@ -1302,9 +1302,9 @@ async def test_query_last_respects_values_mode() -> None:
 async def test_query_get_respects_values_mode() -> None:
     """get()/get_or_none() after values() return dicts."""
     stub = StubExecuteClient([(["id"], [[1]]), (["id"], [[1]])])
-    row = await User.objects.filter(id=1).values("id").get(client=stub)
+    row = await User.filter(id=1).values("id").get(client=stub)
     assert row == {"id": 1}
-    row = await User.objects.filter(id=1).values("id").get_or_none(client=stub)
+    row = await User.filter(id=1).values("id").get_or_none(client=stub)
     assert row == {"id": 1}
 
 
@@ -1313,7 +1313,7 @@ async def test_query_first_returns_model_by_default() -> None:
     """Without values()/values_list(), first() still hydrates a model."""
     payload = (["id", "email", "is_active"], [[1, "ada@example.com", True]])
     stub = StubExecuteClient([payload])
-    user = await User.objects.first(client=stub)
+    user = await User.first(client=stub)
     assert isinstance(user, User)
     assert user.email == "ada@example.com"
 
@@ -1323,7 +1323,7 @@ async def test_query_all_conflicting_execution_args() -> None:
     """Test that providing both client and using raises error."""
     stub = StubExecuteClient([([], [])])
     with pytest.raises(ManagerError):
-        await User.objects.all(client=stub, using="default")
+        await User.all(client=stub, using="default")
 
 
 # ==========================
@@ -1351,7 +1351,7 @@ def test_fk_filter_parses_nested_path() -> None:
             is_table = True
 
     # Filter by FK traversal
-    query = Post.objects.filter(author__age__gte=18)
+    query = Post.filter(author__age__gte=18)
     ir = query.to_ir()
 
     # Should have JOIN
@@ -1388,12 +1388,12 @@ def test_fk_filter_uuid_range() -> None:
 
     lower = UUID("10000000-0000-4000-8000-000000000001")
     upper = UUID("90000000-0000-4000-8000-000000000003")
-    ir = Post.objects.filter(author__slug__range=(lower, upper)).to_ir()
+    ir = Post.filter(author__slug__range=(lower, upper)).to_ir()
     assert len(ir["joins"]) == 1
     assert ir["filter_tree"]["column"] == "author.slug"
     assert ir["filter_tree"]["operator"] == "BETWEEN"
     assert ir["filter_tree"]["value"] == [str(lower), str(upper)]
-    _, params = Post.objects.filter(author__slug__range=(lower, upper)).sql(
+    _, params = Post.filter(author__slug__range=(lower, upper)).sql(
         dialect="postgres", with_types=True
     )
     assert params == [("Uuid", str(lower)), ("Uuid", str(upper))]
@@ -1419,7 +1419,7 @@ def test_fk_filter_exact_lookup() -> None:
         class Meta:
             is_table = True
 
-    query = Article.objects.filter(writer__name="Alice")
+    query = Article.filter(writer__name="Alice")
     ir = query.to_ir()
 
     assert len(ir["joins"]) == 1
@@ -1448,7 +1448,7 @@ def test_fk_filter_string_lookups() -> None:
         class Meta:
             is_table = True
 
-    query = Comment.objects.filter(person__email__icontains="@gmail")
+    query = Comment.filter(person__email__icontains="@gmail")
     ir = query.to_ir()
 
     assert len(ir["joins"]) == 1
@@ -1481,7 +1481,7 @@ def test_fk_filter_in_q_expression() -> None:
             is_table = True
 
     # Q expression with FK traversal and OR
-    query = Pet.objects.filter(
+    query = Pet.filter(
         Q(name="Fluffy") | Q(owner__verified=True)
     )
     ir = query.to_ir()
@@ -1524,7 +1524,7 @@ def test_fk_filter_exclude() -> None:
         class Meta:
             is_table = True
 
-    query = Order.objects.exclude(account__active=False)
+    query = Order.exclude(account__active=False)
     ir = query.to_ir()
 
     assert len(ir["joins"]) == 1
@@ -1559,11 +1559,11 @@ def test_fk_filter_invalid_path_raises() -> None:
 
     # nonexistent field in FK chain
     with pytest.raises(FieldError):
-        Product.objects.filter(category__nonexistent=True)
+        Product.filter(category__nonexistent=True)
 
     # invalid lookup on FK field
     with pytest.raises(FieldLookupError):
-        Product.objects.filter(category__name__badlookup="test")
+        Product.filter(category__name__badlookup="test")
 
     clear_registry()
 
@@ -1607,7 +1607,7 @@ def test_multi_level_fk_traversal() -> None:
             is_table = True
 
     # 3-level traversal: post -> user -> profile -> country
-    query = Post.objects.filter(user__profile__country__name="USA")
+    query = Post.filter(user__profile__country__name="USA")
     ir = query.to_ir()
 
     # Should have 3 JOINs
@@ -1652,7 +1652,7 @@ def test_q_multiple_fk_paths() -> None:
             is_table = True
 
     # Two different FK traversals in one Q expression
-    query = Article.objects.filter(
+    query = Article.filter(
         Q(author__age__gte=18) & Q(editor__name__icontains="smith")
     )
     ir = query.to_ir()
@@ -1688,7 +1688,7 @@ def test_fk_traversal_with_isnull() -> None:
         class Meta:
             is_table = True
 
-    query = Team.objects.filter(manager__name__isnull=True)
+    query = Team.filter(manager__name__isnull=True)
     ir = query.to_ir()
 
     assert len(ir["joins"]) == 1

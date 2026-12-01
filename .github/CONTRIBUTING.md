@@ -53,7 +53,7 @@ python/sway/
 │   ├── lookups.py      # Field lookups (__gte, __contains, etc.)
 │   └── registry.py     # Model registry
 ├── queries/
-│   ├── manager.py      # QueryManager (Model.objects interface)
+│   ├── manager.py      # Model-bound query entry points
 │   ├── select.py       # Query (SelectQuery)
 │   ├── insert.py       # InsertQuery
 │   ├── q.py            # Q expressions (AND/OR/NOT)
@@ -200,7 +200,7 @@ RUST_LOG=sway_driver=debug python your_script.py
 ```python
 import msgpack
 
-query = User.objects.filter(age__gte=18)
+query = User.filter(age__gte=18)
 ir_dict = query.to_ir()
 ir_bytes = msgpack.packb(ir_dict)
 print(f"IR size: {len(ir_bytes)} bytes")
@@ -210,7 +210,7 @@ print(f"IR structure: {ir_dict}")
 ### Get Generated SQL
 
 ```python
-query = User.objects.filter(age__gte=18).limit(10)
+query = User.filter(age__gte=18).limit(10)
 sql, params = query.sql()
 print(f"SQL: {sql}")
 print(f"Params: {params}")

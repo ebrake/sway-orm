@@ -50,7 +50,7 @@ Sway ORM is a type-safe asynchronous ORM for PostgreSQL, with Pydantic models an
 
 ## Features
 
-- **Django-style API** — Familiar `Model.objects.filter()` syntax
+- **Model queries** — Start directly with `Model.filter()`
 - **Pydantic v2 models** — Full validation, type hints, serialization
 - **Async-first** — Built for modern async Python with `asyncio`
 - **Rust performance** — SQL generation and execution in native Rust
@@ -77,14 +77,10 @@ Built on Pydantic v2, Sway provides full type checking for models and queries. Y
 
 ### Familiar API
 
-If you know Django ORM, you know Sway. The QuerySet API follows Django conventions:
+Sway uses Django-style lookups and starts queries directly on the model.
 
 ```python
-# Django
-User.objects.filter(age__gte=18).exclude(status="banned").order_by("-created_at")
-
-# Sway
-await User.objects.filter(age__gte=18).exclude(status="banned").order_by("-created_at").all()
+await User.filter(age__gte=18).exclude(status="banned").order_by("-created_at").all()
 ```
 
 ### Async Native
@@ -95,8 +91,8 @@ No sync wrappers or thread pools. Sway is async from the ground up:
 from sway.db import transaction
 
 async with transaction.atomic():
-    user = await User.objects.create(name="Alice")
-    await Profile.objects.create(user_id=user.id)
+    user = await User.create(name="Alice")
+    await Profile.create(user_id=user.id)
 ```
 
 ## Database Support

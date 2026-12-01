@@ -112,7 +112,7 @@ async def main():
     await db.init(default="postgresql://localhost/app")
 
     # Create
-    alice = await User.objects.create(
+    alice = await User.create(
         name="Alice",
         email="alice@example.com",
         age=30
@@ -120,7 +120,7 @@ async def main():
     print(f"Created user: {alice.name} (id={alice.id})")
 
     # Read
-    users = await User.objects.filter(age__gte=25).all()
+    users = await User.filter(age__gte=25).all()
     print(f"Found {len(users)} users aged 25+")
 
     # Update
@@ -148,8 +148,8 @@ python main.py
 ### Create
 
 ```python
-# Via manager
-user = await User.objects.create(name="Alice", email="alice@example.com")
+# Via the model class
+user = await User.create(name="Alice", email="alice@example.com")
 
 # Via instance
 user = User(name="Bob", email="bob@example.com")
@@ -160,46 +160,46 @@ await user.save()
 
 ```python
 # Get all
-users = await User.objects.all()
+users = await User.all()
 
 # Get by ID (raises NotFoundError if not found)
-user = await User.objects.get(id=1)
+user = await User.get(id=1)
 
 # Get or None
-user = await User.objects.get_or_none(id=999)
+user = await User.get_or_none(id=999)
 
 # Filter
-adults = await User.objects.filter(age__gte=18).all()
+adults = await User.filter(age__gte=18).all()
 
 # First/Last
-first = await User.objects.first()
-last = await User.objects.last()
+first = await User.first()
+last = await User.last()
 ```
 
 ### Update
 
 ```python
 # Via instance
-user = await User.objects.get(id=1)
+user = await User.get(id=1)
 user.name = "Alice Smith"
 await user.save()
 
 # Bulk update (returns affected row count)
-count = await User.objects.filter(age__lt=18).update(status="minor")
+count = await User.filter(age__lt=18).update(status="minor")
 
 # With returning=True to get updated rows back
-rows = await User.objects.filter(age__lt=18).update(status="minor", returning=True)
+rows = await User.filter(age__lt=18).update(status="minor", returning=True)
 ```
 
 ### Delete
 
 ```python
 # Via instance
-user = await User.objects.get(id=1)
+user = await User.get(id=1)
 await user.delete()
 
 # Bulk delete
-count = await User.objects.filter(status="inactive").delete()
+count = await User.filter(status="inactive").delete()
 ```
 
 ## Next Steps

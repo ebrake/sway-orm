@@ -631,18 +631,18 @@ async def create_author(db, **overrides):
     """Create an Author with sensible defaults."""
     defaults = {"name": "Test Author", "email": f"{uuid.uuid4().hex}@test.com"}
     defaults.update(overrides)
-    return await Author.objects.create(**defaults, using=db.name)
+    return await Author.create(**defaults, using=db.name)
 
 
 async def create_post(db, *, author_id, **overrides):
     """Create a Post with sensible defaults."""
     defaults = {"title": "Test Post", "author_id": author_id}
     defaults.update(overrides)
-    return await Post.objects.create(**defaults, using=db.name)
+    return await Post.create(**defaults, using=db.name)
 
 
 async def create_tag(db, **overrides):
     """Create a Tag with a unique name."""
     defaults = {"name": f"tag_{uuid.uuid4().hex[:8]}"}
     defaults.update(overrides)
-    return await Tag.objects.create(**defaults, using=db.name)
+    return await Tag.create(**defaults, using=db.name)

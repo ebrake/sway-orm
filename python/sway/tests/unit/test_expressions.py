@@ -458,28 +458,28 @@ class TestQInQuery:
     def test_filter_with_q_single(self):
         """Test filter with single Q expression."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(Q(name="test")).to_ir()
+        ir = SwayTestModel.filter(Q(name="test")).to_ir()
 
         assert "filter_tree" in ir
 
     def test_filter_with_q_multiple(self):
         """Test filter with multiple Q expressions."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(Q(name="test"), Q(age__gte=18)).to_ir()
+        ir = SwayTestModel.filter(Q(name="test"), Q(age__gte=18)).to_ir()
 
         assert ir is not None
 
     def test_filter_with_q_and_kwargs(self):
         """Test filter with Q and kwargs."""
         registered_tables()
-        ir = SwayTestModel.objects.filter(Q(name="test"), is_active=True).to_ir()
+        ir = SwayTestModel.filter(Q(name="test"), is_active=True).to_ir()
 
         assert ir is not None
 
     def test_exclude_negates(self):
         """Test exclude() creates negated conditions."""
         registered_tables()
-        query = SwayTestModel.objects.exclude(is_active=True)
+        query = SwayTestModel.exclude(is_active=True)
         ir = query.to_ir()
 
         assert ir is not None

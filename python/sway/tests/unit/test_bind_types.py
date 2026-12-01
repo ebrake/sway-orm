@@ -58,25 +58,25 @@ class TestBindTypesMetadata:
 
 class TestBindTypesBinding:
     def test_decimal_filter_on_money_column_binds_as_decimal(self):
-        _, params = HintModel.objects.filter(amount=Decimal("2.50")).sql(
+        _, params = HintModel.filter(amount=Decimal("2.50")).sql(
             dialect="postgres", with_types=True
         )
         assert params == [("Decimal", "2.50")]
 
     def test_uuid_filter_on_domain_column_binds_as_uuid(self):
-        _, params = HintModel.objects.filter(ref=U).sql(
+        _, params = HintModel.filter(ref=U).sql(
             dialect="postgres", with_types=True
         )
         assert params == [("Uuid", str(U))]
 
     def test_text_column_string_is_not_reinterpreted(self):
-        _, params = HintModel.objects.filter(code="2024-01-15T12:30:00Z").sql(
+        _, params = HintModel.filter(code="2024-01-15T12:30:00Z").sql(
             dialect="postgres", with_types=True
         )
         assert params == [("String", "2024-01-15T12:30:00Z")]
 
     def test_enum_with_db_type_binds_plain_string_without_cast(self):
-        sql, params = HintModel.objects.filter(status=HintStatus.DRAFT).sql(
+        sql, params = HintModel.filter(status=HintStatus.DRAFT).sql(
             dialect="postgres", with_types=True
         )
         assert "::" not in sql

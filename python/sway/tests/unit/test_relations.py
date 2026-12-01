@@ -492,7 +492,7 @@ class TestJoinRelations:
             class Meta:
                 is_table = True
 
-        ir = Blog.objects.join("writer").to_ir()
+        ir = Blog.join("writer").to_ir()
 
         assert "joins" in ir
         assert len(ir["joins"]) == 1
@@ -531,7 +531,7 @@ class TestJoinRelations:
         )
 
         stub = StubExecuteClient([dedup_result])
-        stories = await Story.objects.join("creator").fetch_models(stub)
+        stories = await Story.join("creator").fetch_models(stub)
 
         assert len(stories) == 1
         assert stories[0].creator is not None
@@ -584,7 +584,7 @@ class TestJoinRelations:
         )
 
         stub = StubExecuteClient([dedup_result])
-        books = await Book.objects.join("publisher").fetch_models(stub)
+        books = await Book.join("publisher").fetch_models(stub)
 
         assert len(books) == 5
 
@@ -645,7 +645,7 @@ class TestPrefetchRelations:
             class Meta:
                 is_table = True
 
-        query = Product.objects.prefetch("reviews")
+        query = Product.prefetch("reviews")
 
         # Prefetch paths are stored on the QuerySet itself
         assert len(query._prefetch_paths) == 1
@@ -675,7 +675,7 @@ class TestPrefetchRelations:
         note_rows = [(["id", "task_id", "text"], [[1, 1, "Note 1"]])]
 
         stub = StubExecuteClient(base_rows + note_rows)
-        tasks = await Task.objects.prefetch("notes").fetch_models(stub)
+        tasks = await Task.prefetch("notes").fetch_models(stub)
 
         assert len(tasks) == 1
         assert len(tasks[0].notes) == 1
@@ -765,7 +765,7 @@ class TestRelationValidation:
                 is_table = True
 
         with pytest.raises(ValueError):
-            SimpleModel.objects.join()
+            SimpleModel.join()
 
     def test_prefetch_requires_path(self):
         """Test that prefetch() requires at least one path."""
@@ -777,7 +777,7 @@ class TestRelationValidation:
                 is_table = True
 
         with pytest.raises(ValueError):
-            SimpleModel.objects.prefetch()
+            SimpleModel.prefetch()
 
 
 class TestDbFkParameter:
@@ -917,7 +917,7 @@ class TestM2MPrefetchExecution:
                 return MsgpackResultSet(self.payloads.pop(0))
 
         stub = NativeClient(post_rows + link_rows + tag_rows)
-        posts = await Post.objects.prefetch("tags").fetch_models(stub)
+        posts = await Post.prefetch("tags").fetch_models(stub)
 
         assert validated == [1, 2, 3, 4, 5, 6, 7]
         assert len(stub.calls) == 3
@@ -983,7 +983,7 @@ class TestNestedJoinHydration:
         stub = StubExecuteClient([dedup_result])
 
         # Build query with nested joins
-        query = User.objects.join("profile").join("profile__country")
+        query = User.join("profile").join("profile__country")
         users = await query.fetch_models(stub)
 
         assert len(users) == 1

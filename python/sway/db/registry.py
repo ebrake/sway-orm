@@ -5,15 +5,15 @@ The "default" connection is used when no explicit name is specified.
 
 Why a Registry?
     Queries need database connections, but models don't store connection refs.
-    The registry provides a global lookup: Model.objects uses get_connection()
+    The registry provides a global lookup: model queries use get_connection()
     to find the right pool.
 
     # At startup
     await db.init(default="postgresql://...", analytics="postgresql://...")
 
     # In queries (implicit lookup via registry)
-    users = await User.objects.all()  # Uses "default"
-    stats = await Metric.objects.all(using="analytics")  # Uses "analytics"
+    users = await User.all()  # Uses "default"
+    stats = await Metric.all(using="analytics")  # Uses "analytics"
 
 Functions:
     register_connection(database, overwrite=False):
@@ -36,7 +36,7 @@ Thread Safety:
     happens at startup before concurrent access.
 
 Transaction Integration:
-    QueryManager._resolve_client() checks get_active_transaction() before
+    Query._resolve_client() checks get_active_transaction() before
     falling back to get_connection(). This ensures queries inside atomic()
     use the transaction, not a new pool connection.
 """

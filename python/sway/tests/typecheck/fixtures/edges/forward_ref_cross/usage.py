@@ -5,4 +5,4 @@ from sibling import Owner
 
 
 async def run() -> tuple[list[Pet], list[Owner]]:
-    return await Pet.objects.all(), await Owner.objects.all()
+    return await Pet.all(), await Owner.all()

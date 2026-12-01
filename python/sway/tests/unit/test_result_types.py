@@ -129,7 +129,7 @@ async def test_tagged_values_through_execution_entry_points():
         None,
         ["uuid", None, "timedelta"],
     ]
-    values = ResultRecord.objects.values("id", "external_id", "duration")
+    values = ResultRecord.values("id", "external_id", "duration")
     row = {
         "id": UUID_VALUE,
         "external_id": UUID_TEXT,
@@ -141,20 +141,20 @@ async def test_tagged_values_through_execution_entry_points():
     assert await values.first(client=stub) == row
     assert await values.last(client=stub) == row
     assert await values.filter(id=UUID_VALUE).get(client=stub) == row
-    assert await ResultRecord.objects.values_list("id", "external_id").all(
+    assert await ResultRecord.values_list("id", "external_id").all(
         client=stub
     ) == [(UUID_VALUE, UUID_TEXT)]
-    assert await ResultRecord.objects.values_list("id", flat=True).all(client=stub) == [
+    assert await ResultRecord.values_list("id", flat=True).all(client=stub) == [
         UUID_VALUE
     ]
     assert await values.fetch_one(stub) == row
-    assert await ResultRecord.objects.values_list("id").fetch_one(stub) == (UUID_VALUE,)
+    assert await ResultRecord.values_list("id").fetch_one(stub) == (UUID_VALUE,)
     assert (
-        await ResultRecord.objects.values_list("id", flat=True).fetch_one(stub)
+        await ResultRecord.values_list("id", flat=True).fetch_one(stub)
         == UUID_VALUE
     )
     assert (
-        await ResultRecord.objects.values_list("id", flat=True).fetch_one(stub) is None
+        await ResultRecord.values_list("id", flat=True).fetch_one(stub) is None
     )
     assert all(call["result_kinds"] is True for call in stub.calls)
     expected_refs = {
@@ -184,7 +184,7 @@ async def test_tagged_values_through_execution_entry_points():
 async def test_projected_annotations_follow_core_tags(annotation, expected, kind):
     payload = [["alias"], [[UUID_TEXT]], None, [kind]]
     stub = StubExecuteClient([payload, payload])
-    query = ResultRecord.objects.annotate(alias=annotation)
+    query = ResultRecord.annotate(alias=annotation)
     assert await query.values("alias").all(client=stub) == [{"alias": expected}]
     assert await query.values_list("alias", flat=True).all(client=stub) == [expected]
 
@@ -198,9 +198,9 @@ async def test_terminal_min_and_max_keep_text_for_the_input_field():
             [["_max"], [[UUID_TEXT]], None, ["uuid"]],
         ]
     )
-    assert await ResultRecord.objects.min("external_id", client=stub) == UUID_TEXT
-    assert await ResultRecord.objects.max("external_id", client=stub) == UUID_TEXT
-    assert await ResultRecord.objects.max("id", client=stub) == UUID_VALUE
+    assert await ResultRecord.min("external_id", client=stub) == UUID_TEXT
+    assert await ResultRecord.max("external_id", client=stub) == UUID_TEXT
+    assert await ResultRecord.max("id", client=stub) == UUID_VALUE
 
 
 @pytest.mark.asyncio
@@ -212,11 +212,11 @@ async def test_array_of_strings_keeps_text_in_values_modes(field, wire):
     payload = [[field], [[wire]], None, None]
     alias_payload = [["alias"], [[wire]], None, None]
     stub = StubExecuteClient([payload, payload, alias_payload])
-    assert await ResultRecord.objects.values(field).all(client=stub) == [{field: wire}]
-    assert await ResultRecord.objects.values_list(field, flat=True).all(
+    assert await ResultRecord.values(field).all(client=stub) == [{field: wire}]
+    assert await ResultRecord.values_list(field, flat=True).all(
         client=stub
     ) == [wire]
-    query = ResultRecord.objects.annotate(alias=Coalesce(field, []))
+    query = ResultRecord.annotate(alias=Coalesce(field, []))
     assert await query.values("alias").all(client=stub) == [{"alias": wire}]
 
 
@@ -234,7 +234,7 @@ async def test_relation_kinds_convert_data_before_flattening(tagged):
         related["kinds"] = ["uuid", None, "timedelta"]
         payload.append(None)
     stub = StubExecuteClient([payload])
-    rows = await ResultLink.objects.join("record").values().all(client=stub)
+    rows = await ResultLink.join("record").values().all(client=stub)
     [call] = stub.calls
     [join] = call["joins"]
     assert f"{join['alias']}.external_uuid" in call["text_columns"]
@@ -292,11 +292,11 @@ async def test_aggregate_results_use_core_encoding(
     method = "sum" if aggregate is Sum else "avg"
     payload = [["value"], [[wire]], None, [kind]]
     stub = StubExecuteClient([payload] * 3 + [[[f"_{method}"], [[wire]], None, [kind]]])
-    query = ResultRecord.objects.annotate(value=aggregate(field))
+    query = ResultRecord.annotate(value=aggregate(field))
     [row] = await query.values("value").all(client=stub)
     [(item,)] = await query.values_list("value").all(client=stub)
     [flat] = await query.values_list("value", flat=True).all(client=stub)
-    terminal = await getattr(ResultRecord.objects, method)(field, client=stub)
+    terminal = await getattr(ResultRecord, method)(field, client=stub)
     for actual in (row["value"], item, flat, terminal):
         assert actual == expected
         assert type(actual) is type(expected)
@@ -306,7 +306,7 @@ async def test_aggregate_results_use_core_encoding(
 @pytest.mark.asyncio
 async def test_legacy_terminal_max_decodes_duration_seconds():
     stub = StubExecuteClient([[["_max"], [[1.25]]]])
-    assert await ResultRecord.objects.max("duration", client=stub) == timedelta(
+    assert await ResultRecord.max("duration", client=stub) == timedelta(
         seconds=1.25
     )
 
@@ -316,12 +316,12 @@ async def test_legacy_terminal_max_decodes_duration_seconds():
 async def test_untagged_values_stay_raw_and_legacy_terminal_sum_converts(kinds_tail):
     payload = [["total"], [["1500000"]], *kinds_tail]
     stub = StubExecuteClient([payload, payload, payload, [["_sum"], [["1500000"]]]])
-    query = ResultRecord.objects.annotate(total=Sum("duration"))
+    query = ResultRecord.annotate(total=Sum("duration"))
     total = timedelta(seconds=1.5)
     assert await query.values("total").all(client=stub) == [{"total": "1500000"}]
     assert await query.values_list("total").all(client=stub) == [("1500000",)]
     assert await query.values_list("total", flat=True).all(client=stub) == ["1500000"]
-    assert await ResultRecord.objects.sum("duration", client=stub) == total
+    assert await ResultRecord.sum("duration", client=stub) == total
 
 
 def test_json_validated_model_fields_request_wire_text():
@@ -369,7 +369,7 @@ async def test_only_model_reads_request_wire_text_for_aggregate_destinations(ali
             is_table = True
 
     register_table(JsonAggregateRecord, overwrite=True)
-    query = JsonAggregateRecord.objects.annotate(**{alias: Sum("native")})
+    query = JsonAggregateRecord.annotate(**{alias: Sum("native")})
     stub = StubExecuteClient(
         [[[alias], [["1.25"]]], [[alias], [["1.25"]], None, ["decimal"]]]
     )
@@ -411,7 +411,7 @@ class AggregateDestinationRecord(Model):
     ],
 )
 async def test_only_model_reads_describe_aggregate_destinations(alias, kind, wire):
-    query = AggregateDestinationRecord.objects.annotate(**{alias: Avg("quantity")})
+    query = AggregateDestinationRecord.annotate(**{alias: Avg("quantity")})
     stub = StubExecuteClient([[[alias], []], [[alias], []]])
     assert await query.all(client=stub) == []
     assert await query.values(alias).all(client=stub) == []
@@ -429,7 +429,7 @@ async def test_only_model_reads_request_kinds_for_their_wire_columns():
     stub = StubExecuteClient(
         [payload, payload, [["_count"], [[1]]], [["exists"], [[True]]]]
     )
-    query = ResultRecord.objects.filter()
+    query = ResultRecord.filter()
     assert await query.fetch_msgpack(stub) == msgpack.packb(payload)
     [model] = await query.fetch_models(stub)
     assert model.id == UUID_VALUE
@@ -456,16 +456,16 @@ async def test_values_list_uses_the_last_position_for_repeated_labels():
         ["uuid", None, "uuid"],
     ]
     stub = StubExecuteClient([payload] * 4)
-    assert await ResultRecord.objects.values_list().all(client=stub) == [
+    assert await ResultRecord.values_list().all(client=stub) == [
         (UUID_VALUE, UUID_TEXT)
     ]
-    assert await ResultRecord.objects.values_list("id", flat=True).all(client=stub) == [
+    assert await ResultRecord.values_list("id", flat=True).all(client=stub) == [
         UUID_VALUE
     ]
-    assert await ResultRecord.objects.values_list("duration", flat=True).all(
+    assert await ResultRecord.values_list("duration", flat=True).all(
         client=stub
     ) == [None]
-    assert await ResultRecord.objects.values_list("duration", "id").all(
+    assert await ResultRecord.values_list("duration", "id").all(
         client=stub
     ) == [(None, UUID_VALUE)]
 
@@ -474,4 +474,4 @@ async def test_values_list_uses_the_last_position_for_repeated_labels():
 async def test_values_list_flat_requires_a_single_result_field():
     stub = StubExecuteClient([[["id", "duration"], [[UUID_TEXT, 2.5]]]])
     with pytest.raises(ValueError, match="requires exactly one field"):
-        await ResultRecord.objects.values_list(flat=True).all(client=stub)
+        await ResultRecord.values_list(flat=True).all(client=stub)

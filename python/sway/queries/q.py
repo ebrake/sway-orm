@@ -38,10 +38,10 @@ Implementation:
     JOINs are automatically added to the query.
 
 Usage in Queries:
-    User.objects.filter(Q(age__gte=18) | Q(premium=True))
-    User.objects.filter(Q(status="active"), name__startswith="A")  # mixed
-    User.objects.exclude(Q(role="bot") | Q(status="banned"))
-    Post.objects.filter(user__age__gte=18)  # FK traversal with auto-JOIN
+    User.filter(Q(age__gte=18) | Q(premium=True))
+    User.filter(Q(status="active"), name__startswith="A")  # mixed
+    User.exclude(Q(role="bot") | Q(status="banned"))
+    Post.filter(user__age__gte=18)  # FK traversal with auto-JOIN
 """
 
 from __future__ import annotations
