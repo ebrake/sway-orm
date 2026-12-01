@@ -1,0 +1,7 @@
+---
+source: crates/sway-sql/tests/golden_ddl.rs
+expression: sql
+---
+DROP TYPE "post_status_enum";
+
+DROP TABLE "enum_posts"

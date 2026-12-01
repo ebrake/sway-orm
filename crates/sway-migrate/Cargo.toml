@@ -1,0 +1,12 @@
+[package]
+name = "sway-migrate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sway-codec = { path = "../sway-codec" }
+serde_json.workspace = true

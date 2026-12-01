@@ -1,0 +1,72 @@
+# Pre-commit hooks for Sway ORM
+# Install: pre-commit install
+# Run manually: pre-commit run --all-files
+
+repos:
+  # Ruff - fast Python linter and formatter (replaces black, isort, flake8)
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.4
+    hooks:
+      - id: ruff
+        args: ["--fix", "--config", "pyproject.toml"]
+        files: ^python/sway/
+        exclude: ^python/sway/tests/
+      - id: ruff-format
+        args: ["--config", "pyproject.toml"]
+        files: ^python/sway/
+        exclude: ^python/sway/tests/
+
+  # mypy type checking
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: mypy python/sway --config-file pyproject.toml
+        language: system
+        files: ^python/sway/
+        exclude: ^python/sway/tests/
+        types: [python]
+        pass_filenames: false
+
+  # Rust formatting
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all --
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      - id: cargo-check
+        name: cargo check
+        entry: cargo check --workspace
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --workspace -- -D warnings
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+  # General file checks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        # Preserve the published crate so the driver patch remains reviewable.
+        exclude: ^vendor/sqlx-postgres/
+      - id: end-of-file-fixer
+        exclude: ^vendor/sqlx-postgres/
+      - id: check-yaml
+        exclude: mkdocs\.yml$
+      - id: check-toml
+      - id: check-added-large-files
+        args: ["--maxkb=500"]
+      - id: check-merge-conflict
+      - id: detect-private-key
+        # The upstream SSL example contains only a PEM marker and placeholder.
+        exclude: ^vendor/sqlx-postgres/src/options/mod\.rs$

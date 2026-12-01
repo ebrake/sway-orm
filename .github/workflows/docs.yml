@@ -1,0 +1,56 @@
+name: Deploy docs
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version to deploy (e.g., v0.1.0)'
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to deploy (e.g., v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0  # Needed for mike to work with git history
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.0.0
+
+      - name: Set up Python
+        run: uv python install 3.15
+
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.15
+          uv pip install -r docs/requirements.txt
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Extract version number
+        id: version
+        run: |
+          # v0.1.0 -> 0.1
+          VERSION="${{ inputs.version }}"
+          VERSION="${VERSION#v}"           # Remove 'v' prefix
+          VERSION="${VERSION%.*}"          # Remove patch version
+          echo "short=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy docs
+        run: |
+          uv run --no-project mike deploy ${{ steps.version.outputs.short }} latest --update-aliases --push
+          uv run --no-project mike set-default latest --push

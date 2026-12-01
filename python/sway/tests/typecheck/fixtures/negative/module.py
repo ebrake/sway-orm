@@ -1,0 +1,18 @@
+"""Minimal model for the negative typecheck fixture."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from sway import Field, Model
+
+
+class Item(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    name: str = Field(default="")
+    qty: int = Field(default=0)
+    key: UUID | None = Field(default=None)
+    tags: list[str] = Field(default_factory=list)
+
+    class Meta:
+        is_table = True

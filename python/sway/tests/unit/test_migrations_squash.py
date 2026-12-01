@@ -1,0 +1,344 @@
+"""Tests for `sway migrations squash` core logic.
+
+Covers: legacy-format history → single new-format initial migration,
+raw-SQL detection, history replacement, idempotency, empty dir.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from sway import Field, Model
+from sway.core import migration_compute_diff
+from sway.migrations.extract import extract_current_schema
+from sway.migrations.generator import generate_migration_file
+from sway.migrations.replay import MigrationReplayError, replay_migrations
+from sway.migrations.squash import squash_migrations
+from sway.models.registry import unregister_table
+
+
+def test_squash_preserves_replacement_foreign_key(tmp_path):
+    class Parent(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    class Child(Model):
+        id: int = Field(db_pk=True)
+        parent: Parent | None = Field(default=None, db_on_delete="CASCADE")
+
+        class Meta:
+            is_table = True
+
+    old = extract_current_schema()
+    old_json = json.dumps(old)
+    initial = json.loads(migration_compute_diff('{"version": 1, "tables": {}}', old_json))
+    generate_migration_file(initial, tmp_path, "initial")
+
+    [fk] = old["tables"]["child"]["foreign_keys"]
+    fk["on_delete"] = "SET NULL"
+    replacement = json.loads(migration_compute_diff(old_json, json.dumps(old)))
+    assert [op["type"] for op in replacement] == ["drop_foreign_key", "add_foreign_key"]
+    generate_migration_file(replacement, tmp_path, "change_delete_rule")
+
+    assert squash_migrations(tmp_path).new_file is not None
+    squashed = replay_migrations(str(tmp_path))
+    assert squashed["tables"]["child"]["foreign_keys"] == [fk]
+
+
+@pytest.mark.parametrize("default", [None, "42"])
+@pytest.mark.parametrize("ending", ["rename", "drop", "restore"])
+def test_squash_checks_surviving_sequences_from_serial_conversions(
+    tmp_path, default, ending
+):
+    field = {
+        "name": "id",
+        "column_type": {"kind": "big_integer"},
+        "nullable": False,
+        "primary_key": True,
+        "unique": False,
+    }
+    initial = tmp_path / "0001_initial.py"
+    initial.write_text(
+        f"depends_on = None\ndef upgrade(ctx):\n"
+        f"    ctx.create_table('readings', [{field!r}])\n"
+    )
+    change = tmp_path / "0002_integer.py"
+    end = {
+        "rename": "    ctx.rename_table('readings', 'events')\n"
+        "    ctx.rename_column('events', 'id', 'event_id')\n",
+        "drop": "    ctx.drop_table('readings')\n"
+        f"    ctx.create_table('readings', [{dict(field, db_type='INTEGER')!r}])\n",
+        "restore": "    ctx.alter_column('readings', 'id', db_type=None, default=None)\n",
+    }[ending]
+    change.write_text(
+        f"depends_on = '0001_initial'\ndef upgrade(ctx):\n"
+        f"    ctx.alter_column('readings', 'id', db_type='INTEGER', default={default!r})\n"
+        + end
+    )
+    snapshot = replay_migrations(str(tmp_path))
+    if ending == "rename":
+        original = {p.name: p.read_bytes() for p in (initial, change)}
+        with pytest.raises(MigrationReplayError, match=r"owned sequences for 'events'\.'event_id'"):
+            squash_migrations(tmp_path)
+        assert {p.name: p.read_bytes() for p in tmp_path.glob("*.py")} == original
+        assert replay_migrations(str(tmp_path)) == snapshot
+    else:
+        assert squash_migrations(tmp_path).new_file is not None
+        assert replay_migrations(str(tmp_path)) == snapshot
+
+LEGACY_0001 = '''"""Legacy-format migration (python_type field dicts)."""
+
+depends_on = None
+
+
+def upgrade(ctx):
+    ctx.create_table(
+        "users",
+        fields=[
+            {
+                "name": "id",
+                "python_type": "int",
+                "db_type": None,
+                "nullable": False,
+                "primary_key": True,
+                "unique": False,
+                "default": None,
+                "auto_increment": True,
+            },
+            {
+                "name": "email",
+                "python_type": "str",
+                "db_type": None,
+                "nullable": False,
+                "primary_key": False,
+                "unique": True,
+                "default": None,
+                "auto_increment": False,
+                "max_length": 255,
+            },
+        ],
+    )
+
+
+def downgrade(ctx):
+    ctx.drop_table("users")
+'''
+
+LEGACY_0002 = '''"""Legacy add_column + manual SQL."""
+
+depends_on = "0001_users"
+
+
+def upgrade(ctx):
+    ctx.add_column(
+        "users",
+        {
+            "name": "age",
+            "python_type": "int",
+            "db_type": None,
+            "nullable": True,
+            "primary_key": False,
+            "unique": False,
+            "default": None,
+            "auto_increment": False,
+        },
+    )
+    ctx.execute("UPDATE users SET age = 0 WHERE age IS NULL")
+
+
+def downgrade(ctx):
+    ctx.drop_column("users", "age")
+'''
+
+
+LEGACY_IDENTITY = '''"""Legacy-format migration with a hand-written column definition."""
+
+depends_on = None
+
+
+def upgrade(ctx):
+    ctx.create_table(
+        "identity_authors",
+        fields=[
+            {
+                "name": "id",
+                "python_type": "int",
+                "db_type": "bigint GENERATED ALWAYS AS IDENTITY",
+                "nullable": True,
+                "primary_key": True,
+                "unique": False,
+                "default": None,
+                "auto_increment": False,
+            },
+            {
+                "name": "name",
+                "python_type": "str",
+                "db_type": None,
+                "nullable": False,
+                "primary_key": False,
+                "unique": False,
+                "default": None,
+                "auto_increment": False,
+            },
+        ],
+    )
+'''
+
+
+def _write_legacy_history(migrations_dir: Path) -> None:
+    migrations_dir.mkdir(parents=True, exist_ok=True)
+    (migrations_dir / "0001_users.py").write_text(LEGACY_0001)
+    (migrations_dir / "0002_add_age.py").write_text(LEGACY_0002)
+
+
+class TestSquash:
+    def test_empty_dir_is_noop(self, tmp_path):
+        result = squash_migrations(tmp_path)
+        assert result.new_file is None
+        assert result.deleted_files == []
+
+    def test_replaces_history_with_single_file(self, tmp_path, recwarn):
+        _write_legacy_history(tmp_path)
+
+        result = squash_migrations(tmp_path, name="squashed")
+
+        assert result.new_file is not None
+        assert result.new_file.name == "0001_squashed.py"
+        assert sorted(result.deleted_files) == ["0001_users.py", "0002_add_age.py"]
+        # Only the new file remains
+        remaining = sorted(p.name for p in tmp_path.glob("[0-9]*.py"))
+        assert remaining == ["0001_squashed.py"]
+        assert result.table_count == 1
+
+    def test_new_file_is_in_spec_format(self, tmp_path):
+        _write_legacy_history(tmp_path)
+        result = squash_migrations(tmp_path)
+
+        content = result.new_file.read_text()
+        assert "column_type" in content
+        assert "python_type" not in content
+        # depends_on resets — this is the new initial migration
+        assert "depends_on = None" in content
+
+    def test_raw_sql_files_reported(self, tmp_path):
+        _write_legacy_history(tmp_path)
+        result = squash_migrations(tmp_path)
+
+        assert result.raw_sql_files == ["0002_add_age.py"]
+        assert sorted(result.legacy_files) == ["0001_users.py", "0002_add_age.py"]
+
+    def test_legacy_field_next_to_enum_add_value_replays(self, tmp_path):
+        (tmp_path / "0001_create.py").write_text(
+            '''depends_on = None
+
+
+def upgrade(ctx):
+    ctx.create_enum_type("status_enum", ["draft"])
+    ctx.create_table(
+        "articles",
+        fields=[
+            {
+                "name": "id",
+                "python_type": "int",
+                "db_type": None,
+                "nullable": False,
+                "primary_key": True,
+                "unique": False,
+                "default": None,
+                "auto_increment": True,
+            },
+            {
+                "name": "status",
+                "column_type": {
+                    "kind": "enum",
+                    "name": "status_enum",
+                    "values": ["draft"],
+                },
+                "db_type": None,
+                "nullable": False,
+                "primary_key": False,
+                "unique": False,
+                "default": None,
+                "auto_increment": False,
+            },
+        ],
+    )
+'''
+        )
+        (tmp_path / "0002_add_value.py").write_text(
+            '''depends_on = "0001_create"
+
+
+def upgrade(ctx):
+    ctx.add_enum_value("status_enum", "published")
+'''
+        )
+
+        snapshot = replay_migrations(str(tmp_path))
+
+        fields = snapshot["tables"]["articles"]["fields"]
+        status = next(field for field in fields if field["name"] == "status")
+        assert status["column_type"]["values"] == ["draft", "published"]
+
+    def test_squashed_history_replays_to_same_schema(self, tmp_path, recwarn):
+        _write_legacy_history(tmp_path)
+        before = replay_migrations(str(tmp_path))
+
+        squash_migrations(tmp_path)
+        after = replay_migrations(str(tmp_path))
+
+        assert before["tables"].keys() == after["tables"].keys()
+        users_before = {f["name"]: f for f in before["tables"]["users"]["fields"]}
+        users_after = {f["name"]: f for f in after["tables"]["users"]["fields"]}
+        assert users_before.keys() == users_after.keys()
+        for col in users_before:
+            assert (
+                users_before[col]["column_type"] == users_after[col]["column_type"]
+            ), col
+
+    def test_squashed_legacy_history_matches_live_model(self, tmp_path, recwarn):
+        """A db_type the mapping does not recognize is `unknown` on both
+        sides — legacy history (and its squash) and the live model — so
+        makemigrations right after squash has nothing to emit."""
+        (tmp_path / "0001_authors.py").write_text(LEGACY_IDENTITY)
+
+        class IdentityAuthor(Model):
+            id: int | None = Field(
+                default=None,
+                db_pk=True,
+                db_type="bigint GENERATED ALWAYS AS IDENTITY",
+            )
+            name: str
+
+            class Meta:
+                is_table = True
+                table_name = "identity_authors"
+
+        try:
+            squash_migrations(tmp_path)
+            old = replay_migrations(str(tmp_path))
+            new = extract_current_schema("postgres")
+            new["tables"] = {"identity_authors": new["tables"]["identity_authors"]}
+            ops = json.loads(migration_compute_diff(json.dumps(old), json.dumps(new)))
+        finally:
+            unregister_table(IdentityAuthor)
+
+        assert ops == []
+
+    def test_squash_is_idempotent(self, tmp_path):
+        _write_legacy_history(tmp_path)
+        squash_migrations(tmp_path)
+        first = replay_migrations(str(tmp_path))
+
+        result = squash_migrations(tmp_path)
+        second = replay_migrations(str(tmp_path))
+
+        # Re-squashing the squashed history: no legacy, no raw SQL, same schema
+        assert result.legacy_files == []
+        assert result.raw_sql_files == []
+        assert first["tables"] == second["tables"]
