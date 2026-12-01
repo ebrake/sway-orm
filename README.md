@@ -6,19 +6,26 @@ Sway ORM is a type-safe, asynchronous ORM for PostgreSQL with Pydantic models an
 
 ## Features
 
-- Pydantic v2 models with validation, type hints, and serialization.
-- Familiar `Model.objects.filter()` queries, joins, relationship prefetch, aggregates, and bulk operations.
-- Native PostgreSQL arrays, JSONB, enums, UUIDs, decimals, `RETURNING`, and row locks.
-- Array and JSON lookups: `contains`, `contained_by`, and `overlap`.
-- Async transactions with nested savepoints and public transaction-depth reporting.
-- PostgreSQL `LISTEN`/`NOTIFY` subscriptions on dedicated connections with `db.listen()`.
-- Composite primary keys and declarative TimescaleDB hypertables.
-- Schema migrations with extension management, PostgreSQL advisory locking, and transactional DDL.
-- Rust SQL generation, connection pooling, and native Python rows for ORM reads.
-- Atomic get-or-create and scan I/O statistics on PostgreSQL 19.
-- Cache-disabled unnamed statements for PostgreSQL/PgBouncer, including cold custom-type decoding without replaying queries.
+### Core Features
 
+- Pydantic v2 models with validation, type hints, and serialization.
 - Generated type stubs for models and queries, checked with mypy, pyright, and ty.
+- Familiar `Model.objects.filter()` queries, joins, relationship prefetch, aggregates, and bulk operations.
+- Async SQL generation and execution in Rust, with native Python rows for ORM reads.
+- Named connection pools and FastAPI startup and shutdown with `db.lifespan()`.
+- Async transactions with nested savepoints and public transaction-depth reporting.
+- `Q` and `F` expressions, raw SQL, `UNION` queries, and query plans with `explain()`.
+- Schema migrations with `sway makemigrations` and `sway migrate`. Apply pending migrations out of order when their declared dependencies are satisfied. See [migration dependencies](https://github.com/ebrake/sway-orm/blob/main/docs/guide/migrations.md#migration-dependencies).
+
+### Built for PostgreSQL
+
+- Native arrays, JSONB, enums, UUIDs, and decimals, plus `RETURNING` and row-level locking.
+- Array and JSON lookups with `contains`, `contained_by`, and `overlap`.
+- Composite primary keys, `NULLS NOT DISTINCT` constraints, and declarative TimescaleDB hypertables.
+- Migration support for extension management, PostgreSQL advisory locks, and transactional DDL where supported.
+- `LISTEN`/`NOTIFY` subscriptions on dedicated connections with `db.listen()`.
+- Atomic get-or-create and scan I/O statistics on PostgreSQL 19.
+- Cache-disabled unnamed statements for PostgreSQL and PgBouncer, including cold custom-type decoding without replaying queries.
 
 ## Installation
 

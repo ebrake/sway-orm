@@ -4,14 +4,25 @@
 
 The first release of Sway ORM supports PostgreSQL 18+ and Python 3.15+. Install `sway-orm` from PyPI, import `sway` in Python, and run migrations with `sway` on the command line.
 
-- Define typed Pydantic models and build asynchronous queries with joins, prefetch, aggregates, and bulk operations.
-- Use PostgreSQL arrays, JSONB, enums, composite primary keys, `NULLS NOT DISTINCT`, and row locks.
-- Manage schema changes with transactional migrations, extension installation, advisory locking, and declarative TimescaleDB hypertables.
-- Subscribe to PostgreSQL notifications with `db.listen()` and use nested transactions with savepoints.
-- Use native Rust wheels for CPython 3.15, including free-threaded builds, on Linux, Apple Silicon macOS, and Windows.
+Native Rust wheels are available for CPython 3.15, including free-threaded builds, on Linux, Apple Silicon macOS, and Windows.
 
-### Moving an existing application
+### Core Features
 
-Update application and migration-file imports to `sway`, use `sway` in scripts, and rename the CLI configuration file to `sway_config.py`. Application table names and migration filenames can stay as they are.
+- Pydantic v2 models with validation, type hints, and serialization.
+- Generated type stubs for models and queries, checked with mypy, pyright, and ty.
+- Familiar `Model.objects.filter()` queries, joins, relationship prefetch, aggregates, and bulk operations.
+- Async SQL generation and execution in Rust, with native Python rows for ORM reads.
+- Named connection pools and FastAPI startup and shutdown with `db.lifespan()`.
+- Async transactions with nested savepoints and public transaction-depth reporting.
+- `Q` and `F` expressions, raw SQL, `UNION` queries, and query plans with `explain()`.
+- Schema migrations with `sway makemigrations` and `sway migrate`. Apply pending migrations out of order when their declared dependencies are satisfied. See [migration dependencies](https://github.com/ebrake/sway-orm/blob/main/docs/guide/migrations.md#migration-dependencies).
 
-Before running migration commands against an existing database, stop any other migration runners and rename its migration history table to `sway_migrations` in the same schema. This preserves the applied migration records. Run `sway showmigrations` to confirm that the history matches the migration files before applying new changes.
+### Built for PostgreSQL
+
+- Native arrays, JSONB, enums, UUIDs, and decimals, plus `RETURNING` and row-level locking.
+- Array and JSON lookups with `contains`, `contained_by`, and `overlap`.
+- Composite primary keys, `NULLS NOT DISTINCT` constraints, and declarative TimescaleDB hypertables.
+- Migration support for extension management, PostgreSQL advisory locks, and transactional DDL where supported.
+- `LISTEN`/`NOTIFY` subscriptions on dedicated connections with `db.listen()`.
+- Atomic get-or-create and scan I/O statistics on PostgreSQL 19.
+- Cache-disabled unnamed statements for PostgreSQL and PgBouncer, including cold custom-type decoding without replaying queries.
