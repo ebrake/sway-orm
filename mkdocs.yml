@@ -1,5 +1,5 @@
 site_name: Sway ORM
-site_description: Type-safe asynchronous ORM for PostgreSQL 18+
+site_description: Type-safe asynchronous ORM for PostgreSQL with a Rust core
 site_url: https://ebrake.github.io/sway-orm/
 repo_url: https://github.com/ebrake/sway-orm
 repo_name: ebrake/sway-orm

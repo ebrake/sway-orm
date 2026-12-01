@@ -15,7 +15,7 @@ rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/ebrake/sway-orm"
 homepage = "https://github.com/ebrake/sway-orm"
-description = "Type-safe asynchronous ORM for PostgreSQL 18+"
+description = "Type-safe asynchronous ORM for PostgreSQL with a Rust core"
 
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
