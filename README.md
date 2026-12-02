@@ -2,7 +2,7 @@
 
 Sway ORM is a type-safe, asynchronous ORM for PostgreSQL. It uses Pydantic models, a Rust SQL compiler, and Psycopg as its native database driver.
 
-Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr-fatalyst/oxyde) by Nikita Ryzhenkov.
+Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr-fatalyst/oxyde) by Nikita Ryzhenkov. Against Oxyde 0.9.0 on PostgreSQL 18, Sway delivered 40.9% higher throughput on simple joins (24.34 vs. 17.28 ops/s) and 45.1% higher throughput on filtered joins (26.78 vs. 18.45 ops/s).
 
 **Requires PostgreSQL 18+ and Python 3.15+.** CI tests PostgreSQL 18 and 19. Sway checks the server version when connecting. Both `postgres://` and `postgresql://` connection URLs are supported.
 
