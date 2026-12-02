@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Restore SQLx parity for pool acquisition by bounding Psycopg connection attempts by default. A stalled handshake releases the pool worker so it can retry and grow the pool.
+- Add `PoolSettings.connect_timeout` and TCP keepalive defaults for pooled and notification connections. [Connection settings](guide/connections.md#connection-timeouts-and-tcp-keepalives)
+
 ## 1.1.0
 
 ### PostgreSQL driver

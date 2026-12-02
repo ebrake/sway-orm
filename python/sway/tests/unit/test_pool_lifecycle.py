@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
+from unittest.mock import AsyncMock
 
 import pytest
+from psycopg.errors import ConnectionTimeout
 
+from sway.core import _psycopg
 from sway.db.pool import (
     AsyncDatabase,
     PoolSettings,
@@ -24,12 +28,21 @@ from sway.db.registry import (
 async def _mock_pool_backend(pool_name: str) -> str:
     return "postgres"
 
+
 @pytest.fixture(autouse=True)
 def reset_connections():
     """Reset connection registry before each test."""
     _CONNECTIONS.clear()
     yield
     _CONNECTIONS.clear()
+
+
+@pytest.fixture
+def version_probe(monkeypatch):
+    connect = AsyncMock()
+    connect.return_value.__aenter__.return_value.info.server_version = 180000
+    monkeypatch.setattr(_psycopg.AsyncConnection, "connect", connect)
+    return connect
 
 
 class TestPoolSettings:
@@ -41,6 +54,7 @@ class TestPoolSettings:
 
         assert settings.max_connections is None
         assert settings.min_connections is None
+        assert settings.connect_timeout is None
 
     def test_custom_settings(self):
         """Test PoolSettings with custom values."""
@@ -62,6 +76,7 @@ class TestPoolSettings:
         payload = settings.to_payload()
 
         assert payload is not None
+        assert "connect_timeout" not in payload
 
     def test_to_payload_with_values(self):
         """Test to_payload() with custom values."""
@@ -69,24 +84,29 @@ class TestPoolSettings:
             max_connections=20,
             min_connections=5,
             acquire_timeout=10.0,
+            connect_timeout=3,
         )
         payload = settings.to_payload()
 
+        assert payload is not None
         assert payload["max_connections"] == 20
         assert payload["min_connections"] == 5
         assert payload["acquire_timeout"] == 10.0
+        assert payload["connect_timeout"] == 3.0
 
     def test_to_payload_timedelta_conversion(self):
         """Test to_payload() converts timedelta to float."""
         settings = PoolSettings(
             acquire_timeout=timedelta(seconds=5),
+            connect_timeout=timedelta(seconds=2.5),
             idle_timeout=timedelta(minutes=5),
         )
         payload = settings.to_payload()
 
+        assert payload is not None
         assert payload["acquire_timeout"] == 5.0
+        assert payload["connect_timeout"] == 2.5
         assert payload["idle_timeout"] == 300.0
-
 
     def test_to_payload_transaction_settings(self):
         """Test to_payload() includes transaction settings."""
@@ -98,6 +118,74 @@ class TestPoolSettings:
 
         assert payload["transaction_timeout"] == 600.0
         assert payload["transaction_cleanup_interval"] == 120.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("acquire_timeout", "connect_timeout", "query", "expected"),
+    [
+        (None, None, "", 10),
+        (5, None, "", 5),
+        (5.5, None, "", 6),
+        (0.5, None, "", 1),
+        (5, None, "?connect_timeout=12", None),
+        (5, 11.5, "", 12),
+        (5, 3, "?connect_timeout=12", 3),
+    ],
+)
+async def test_connect_timeout_option(
+    version_probe, acquire_timeout, connect_timeout, query, expected
+):
+    url = f"postgresql://localhost/test{query}"
+    settings = PoolSettings(
+        acquire_timeout=acquire_timeout, connect_timeout=connect_timeout
+    )
+    async with AsyncDatabase(url, name="connect_options", settings=settings):
+        pool = _psycopg._pool("connect_options")
+        assert version_probe.await_args.args == (url,)
+        assert (
+            pool.pool.kwargs == pool.connect_options == version_probe.await_args.kwargs
+        )
+        if expected is None:
+            assert "connect_timeout" not in pool.connect_options
+        else:
+            assert pool.connect_options["connect_timeout"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("version_probe")
+@pytest.mark.parametrize(
+    "query", ["", "?keepalives=0&keepalives_idle=20&tcp_user_timeout=0"]
+)
+async def test_tcp_defaults_preserve_url_parameters(query):
+    url = f"postgresql://localhost/test{query}"
+    expected = {"keepalives_interval": 5, "keepalives_count": 3}
+    if not query:
+        expected.update(keepalives=1, keepalives_idle=15, tcp_user_timeout=30000)
+
+    async with AsyncDatabase(url, name="tcp_options"):
+        options = _psycopg._pool("tcp_options").connect_options
+        tcp_options = {
+            key: value
+            for key, value in options.items()
+            if key.startswith(("keepalives", "tcp_"))
+        }
+        assert tcp_options == expected
+
+
+@pytest.mark.asyncio
+async def test_default_connect_deadline_obeys_subsecond_acquire_timeout(version_probe):
+    async def stalled_connect(*_args, **_kwargs):
+        await asyncio.Future()
+
+    url = "postgresql://localhost/test"
+    settings = PoolSettings(acquire_timeout=0.1)
+    async with AsyncDatabase(url, name="short_deadline", settings=settings):
+        pool = _psycopg._pool("short_deadline")
+        version_probe.side_effect = stalled_connect
+        async with asyncio.timeout(1):
+            with pytest.raises(ConnectionTimeout, match="connection timeout expired"):
+                await pool.pool.connection_class.connect(url, **pool.connect_options)
 
 
 class TestNormalizeDuration:

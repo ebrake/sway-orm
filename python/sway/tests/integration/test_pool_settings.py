@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from time import time
 
 import pytest
 import pytest_asyncio
@@ -12,6 +14,7 @@ from sway.core.wrapper import DatabaseError
 from sway.queries.raw import execute_raw
 
 from .conftest import _DIALECTS
+from .test_listen import run_postgres_proxy
 
 
 @pytest_asyncio.fixture(params=_DIALECTS)
@@ -82,3 +85,36 @@ async def test_query_pool_acquire_timeout_raises_database_error(postgres_url):
             with pytest.raises(DatabaseError, match="pool timed out") as error:
                 await execute_raw("SELECT 1", client=database)
             assert isinstance(error.value, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_stalled_connection_times_out_and_pool_recovers(postgres_url, caplog):
+    settings = PoolSettings(
+        min_connections=0, max_connections=1, acquire_timeout=5, connect_timeout=2
+    )
+    async with run_postgres_proxy(postgres_url) as proxy:
+        name = f"stalled_{uuid.uuid4().hex}"
+        async with db.connect(proxy.url, name=name, settings=settings) as database:
+            # The version probe uses real Postgres. Stall the pool's first connection.
+            proxy.stall_startup = True
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            log_started = time()
+            caplog.clear()
+            with pytest.raises(DatabaseError, match="pool timed out"):
+                await execute_raw("SELECT 1", client=database)
+            assert 4.5 <= loop.time() - started <= 7
+
+            failures = [
+                record
+                for record in caplog.records
+                if record.name == "psycopg.pool"
+                and record.getMessage().startswith("error connecting")
+            ]
+            assert failures
+            assert "connection timeout expired" in failures[0].getMessage()
+            assert 1.5 <= failures[0].created - log_started <= 3.5
+
+            proxy.stall_startup = False
+            rows = await execute_raw("SELECT 1 AS ok", client=database)
+            assert rows[0]["ok"] == 1

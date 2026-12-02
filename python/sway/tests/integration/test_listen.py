@@ -92,6 +92,7 @@ class ProxyConnection:
 class PostgresProxy:
     url: str = ""
     refuse: asyncio.Event = field(default_factory=asyncio.Event)
+    stall_startup: bool = False
     stall_listen: bool = False
     drop_after_listen: bool = False
     inject_on_listen: str | None = None
@@ -131,6 +132,12 @@ async def run_postgres_proxy(
         proxy.connections.append(connection)
         try:
             if proxy.refuse.is_set():
+                return
+            if proxy.stall_startup:
+                # Accept the socket and read until it closes without answering.
+                with suppress(ConnectionError):
+                    while await reader.read(65536):
+                        pass
                 return
             if host.startswith("/"):
                 upstream_reader, upstream_writer = await asyncio.open_unix_connection(

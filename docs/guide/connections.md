@@ -135,6 +135,7 @@ settings = PoolSettings(
 
     # Timeouts
     acquire_timeout=30.0,         # Max wait for connection (seconds)
+    connect_timeout=10,           # Max wait per new connection address (seconds)
     idle_timeout=600.0,           # Close idle connections after (seconds)
     max_lifetime=1800.0,          # Max connection age (seconds)
 
@@ -146,6 +147,34 @@ settings = PoolSettings(
     transaction_cleanup_interval=60,  # Cleanup check interval (seconds)
 )
 ```
+
+### Connection timeouts and TCP keepalives
+
+`acquire_timeout` limits how long a caller waits for a pooled connection and
+defaults to 30 seconds. `connect_timeout` limits how long Psycopg waits to open
+a new connection at each address. By default, Sway uses the smaller of 10 seconds
+and `acquire_timeout`, rounded up to whole seconds. Psycopg enforces a two-second
+minimum. If rounding or that minimum would put the default above the acquire
+window, Sway applies the acquire deadline to the pool worker.
+
+Set `PoolSettings(connect_timeout=5)` or add `?connect_timeout=5` to the URL to
+override the default. `PoolSettings` takes precedence when both are set and
+accepts seconds or a `timedelta`, rounded up to whole seconds.
+
+Pool and notification connections also use these TCP settings to detect dead
+peers and stalled sockets on supported platforms.
+
+| URL parameter | Default | Effect |
+|---|---:|---|
+| `keepalives` | `1` | Enable client-side TCP keepalives |
+| `keepalives_idle` | `15` | Send a probe after 15 seconds of inactivity |
+| `keepalives_interval` | `5` | Retry an unacknowledged probe after 5 seconds |
+| `keepalives_count` | `3` | Treat the connection as dead after 3 missed probes |
+| `tcp_user_timeout` | `30000` | Close the connection after 30,000 milliseconds of unacknowledged data |
+
+Override any TCP default in the database URL, for example
+`postgresql://localhost/mydb?keepalives_idle=30&tcp_user_timeout=45000`.
+See [PostgreSQL connection parameters](https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-PARAMKEYWORDS).
 
 ### TLS Settings
 

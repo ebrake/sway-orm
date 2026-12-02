@@ -86,6 +86,7 @@ class PoolSettings:
     # PostgreSQL-specific
     pg_application_name: str | None = None  # Visible in pg_stat_activity
     pg_statement_cache_capacity: int | None = None  # Prepared statement cache size
+    connect_timeout: float | int | timedelta | None = None
 
     def to_payload(self) -> dict[str, Any] | None:
         payload: dict[str, Any] = {}
@@ -98,6 +99,8 @@ class PoolSettings:
             payload["idle_timeout"] = value
         if (value := _normalize_duration(self.acquire_timeout)) is not None:
             payload["acquire_timeout"] = value
+        if (value := _normalize_duration(self.connect_timeout)) is not None:
+            payload["connect_timeout"] = value
         if (value := _normalize_duration(self.max_lifetime)) is not None:
             payload["max_lifetime"] = value
         if self.test_before_acquire is not None:

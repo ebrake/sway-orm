@@ -10,7 +10,17 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from functools import cache
 from itertools import count
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, LiteralString, cast, overload
+from math import ceil
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Literal,
+    LiteralString,
+    Self,
+    cast,
+    overload,
+)
 from uuid import UUID
 from weakref import WeakSet
 
@@ -18,6 +28,7 @@ import psycopg
 from psycopg import AsyncConnection, AsyncRawCursor, sql
 from psycopg.abc import AdaptContext
 from psycopg.adapt import Dumper, Loader
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.types import TypeInfo
 from psycopg.types.array import ArrayLoader
 from psycopg.types.datetime import (
@@ -244,6 +255,38 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
                 connection.adapters.register_loader(oid8.oid, IntLoader)
 
     with _database_errors():
+        url_options = conninfo_to_dict(url)
+        connection_class: type[AsyncConnection[Any]] = AsyncConnection
+        if "connect_timeout" in settings:
+            options["connect_timeout"] = ceil(settings["connect_timeout"])
+        elif "connect_timeout" not in url_options:
+            connect_timeout = ceil(min(10, timeout))
+            options["connect_timeout"] = connect_timeout
+            if max(2, connect_timeout) > timeout:
+                # The pool's checkout deadline does not cancel its worker.
+                # Enforce the budget here if Psycopg's integer timeout is longer.
+                class BoundedConnection(AsyncConnection[Any]):
+                    @classmethod
+                    async def connect(cls, conninfo: str = "", **kwargs: Any) -> Self:
+                        try:
+                            async with asyncio.timeout(timeout):
+                                return await super().connect(conninfo, **kwargs)
+                        except TimeoutError as error:
+                            raise psycopg.errors.ConnectionTimeout(
+                                "connection timeout expired"
+                            ) from error
+
+                connection_class = BoundedConnection
+        for key, default in (
+            ("keepalives", 1),
+            ("keepalives_idle", 15),
+            ("keepalives_interval", 5),
+            ("keepalives_count", 3),
+            ("tcp_user_timeout", 30000),
+        ):
+            if key not in url_options:
+                options[key] = default
+
         try:
             async with asyncio.timeout(timeout):
                 async with await AsyncConnection.connect(url, **options) as probe:
@@ -256,6 +299,7 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
             )
         pool = AsyncConnectionPool(
             url,
+            connection_class=connection_class,
             kwargs=options,
             min_size=min_size,
             max_size=max_size,
