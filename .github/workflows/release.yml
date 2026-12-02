@@ -284,12 +284,19 @@ jobs:
           github-token: ${{ github.token }}
           pattern: ${{ needs.build-sdist.outputs.recovery_artifact_pattern }}
 
+      # GitHub resolves the changelog's MkDocs-relative links against the
+      # release page, so point them at the files in the release tag.
+      - name: Render release notes
+        env:
+          RELEASE_TAG: ${{ needs.build-sdist.outputs.tag }}
+        run: python scripts/render_release_notes.py docs/changelog.md --ref "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
+
       - name: Create Release
         uses: softprops/action-gh-release@v3.0.0
         with:
           files: dist/*
           fail_on_unmatched_files: true
-          body_path: docs/changelog.md
+          body_path: ${{ runner.temp }}/release-notes.md
           tag_name: ${{ needs.build-sdist.outputs.tag }}
           # The existing tag fixes the source commit. A branch target avoids
           # GitHub's workflow-write restriction when main advances later.
