@@ -6,9 +6,9 @@ from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
 
 from sway._msgpack import msgpack
-from sway.core.wrapper import explain_query, render_sql_debug
 from sway.db.pool import _msgpack_encoder
 from sway.queries.base import SupportsExecute, _resolve_pool_name
+lazy from sway.core.wrapper import explain_query, render_sql_debug
 
 if TYPE_CHECKING:
     from sway.models.base import Model

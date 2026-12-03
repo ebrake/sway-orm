@@ -43,14 +43,14 @@ Example:
 
 import warnings
 
-from .base import Model
-from .decorators import (  # Keep Index for Meta.indexes, Check for Meta.constraints
+lazy from .base import Model
+lazy from .decorators import (  # Keep Index for Meta.indexes, Check for Meta.constraints
     Check,
     Index,
 )
-from .field import Field, SwayFieldInfo
-from .metadata import Hypertable
-from .registry import (
+lazy from .field import Field, SwayFieldInfo
+lazy from .metadata import Hypertable
+lazy from .registry import (
     clear_registry,
     iter_tables,
     register_table,

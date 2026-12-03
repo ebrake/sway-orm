@@ -75,82 +75,27 @@ Rust Integration:
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
+lazy import asyncio
 
 from sway._msgpack import msgpack
 from sway.db.pool import _msgpack_encoder, _normalize_duration
 from sway.db.registry import get_connection
+lazy from sway.core import begin_transaction as _begin_transaction
+lazy from sway.core import commit_transaction as _commit_transaction
+lazy from sway.core import create_savepoint as _create_savepoint
+lazy from sway.core import execute_in_transaction as _execute_in_transaction
+lazy from sway.core import execute_rows_in_transaction as _execute_rows_in_transaction
+lazy from sway.core import release_savepoint as _release_savepoint
+lazy from sway.core import rollback_to_savepoint as _rollback_to_savepoint
+lazy from sway.core import rollback_transaction as _rollback_transaction
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase
     from sway.queries._result_set import ResultSet
-
-try:
-    from sway.core import begin_transaction as _begin_transaction
-    from sway.core import commit_transaction as _commit_transaction
-    from sway.core import create_savepoint as _create_savepoint
-    from sway.core import execute_in_transaction as _execute_in_transaction
-    from sway.core import execute_rows_in_transaction as _execute_rows_in_transaction
-    from sway.core import release_savepoint as _release_savepoint
-    from sway.core import rollback_to_savepoint as _rollback_to_savepoint
-    from sway.core import rollback_transaction as _rollback_transaction
-except ImportError:
-    # Stub for when the Rust module is not built
-    async def _execute_in_transaction(
-        pool_name: str, tx_id: int, ir_bytes: bytes
-    ) -> bytes:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _execute_rows_in_transaction(
-        pool_name: str, tx_id: int, ir_bytes: bytes
-    ) -> ResultSet:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _begin_transaction(pool_name: str) -> int:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _commit_transaction(tx_id: int) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _rollback_transaction(tx_id: int) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _create_savepoint(tx_id: int, savepoint_name: str) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _rollback_to_savepoint(tx_id: int, savepoint_name: str) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
-
-    async def _release_savepoint(tx_id: int, savepoint_name: str) -> None:
-        raise RuntimeError(
-            "Rust core module not available. Reinstall sway-orm, "
-            "or run make build-core-dev in a source checkout."
-        )
 
 
 # Active transactions per connection (ContextVar for async safety)

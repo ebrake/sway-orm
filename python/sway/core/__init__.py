@@ -46,7 +46,7 @@ Submodules:
 """
 
 from . import ir
-from .wrapper import (
+lazy from .wrapper import (
     ModelKeys,
     SchemaReplay,
     begin_transaction,

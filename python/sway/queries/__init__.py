@@ -49,14 +49,14 @@ Example:
     )
 """
 
-from .aggregates import Aggregate, Avg, Concat, Count, Max, Min, RawSQL, Sum
-from .base import SupportsExecute
-from .expressions import Coalesce, F, Greatest, Lower, Upper, Value
-from .manager import QueryManager
-from .q import Q
-from .raw import execute_raw
-from .select import Query
-from .typed import FlatValuesListQuery, ValuesListQuery, ValuesQuery
+lazy from .aggregates import Aggregate, Avg, Concat, Count, Max, Min, RawSQL, Sum
+lazy from .base import SupportsExecute
+lazy from .expressions import Coalesce, F, Greatest, Lower, Upper, Value
+lazy from .manager import QueryManager
+lazy from .q import Q
+lazy from .raw import execute_raw
+lazy from .select import Query
+lazy from .typed import FlatValuesListQuery, ValuesListQuery, ValuesQuery
 
 __all__ = [
     "Query",

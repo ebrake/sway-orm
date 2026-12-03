@@ -55,6 +55,29 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+# The Psycopg execution backend loads on first use, so defining models and
+# building queries does not import psycopg or open a pool.
+lazy from ._psycopg import (
+    begin_transaction,
+    close_all_pools,
+    close_pool,
+    commit_transaction,
+    create_savepoint,
+    execute,
+    execute_in_transaction,
+    execute_rows,
+    execute_rows_in_transaction,
+    init_pool,
+    init_pool_overwrite,
+    listen,
+    pool_backend,
+    release_savepoint,
+    render_sql,
+    rollback_to_savepoint,
+    rollback_transaction,
+)
+lazy from ._psycopg import explain as explain_query
+
 # Expected ABI version - must match __abi_version__ in Rust module
 EXPECTED_ABI_VERSION = 6
 
@@ -199,33 +222,12 @@ except ImportError:  # pragma: no cover - extension missing or older
         """Stub: Rust core does not expose feature version checks."""
 
 
-# The execution backend uses the SQL compiler and public error types above.
-from . import _psycopg  # noqa: E402
-
-execute = _psycopg.execute
-listen = _psycopg.listen
-execute_in_transaction = _psycopg.execute_in_transaction
-execute_rows = _psycopg.execute_rows
-execute_rows_in_transaction = _psycopg.execute_rows_in_transaction
-init_pool = _psycopg.init_pool
-init_pool_overwrite = _psycopg.init_pool_overwrite
-close_pool = _psycopg.close_pool
-close_all_pools = _psycopg.close_all_pools
-begin_transaction = _psycopg.begin_transaction
-commit_transaction = _psycopg.commit_transaction
-rollback_transaction = _psycopg.rollback_transaction
-create_savepoint = _psycopg.create_savepoint
-rollback_to_savepoint = _psycopg.rollback_to_savepoint
-release_savepoint = _psycopg.release_savepoint
-pool_backend = _psycopg.pool_backend
-render_sql = _psycopg.render_sql
-explain_query = _psycopg.explain
-
-
 __all__ = [
     "listen",
     "execute",
     "execute_in_transaction",
+    "execute_rows",
+    "execute_rows_in_transaction",
     "serialize_column_values",
     "init_pool",
     "init_pool_overwrite",

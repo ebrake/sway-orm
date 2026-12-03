@@ -6,6 +6,7 @@ import importlib
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import LazyImportType, ModuleType
 
 import typer
 
@@ -66,6 +67,26 @@ def load_config() -> SwayConfig | None:
         return None
 
 
+def _resolve_lazy_imports(module: ModuleType, seen: set[str]) -> None:
+    """Resolve the lazy imports of a models module and its package submodules.
+
+    Under ``-X lazy_imports=all``, a package that re-exports its models leaves
+    the defining submodules unimported, so their models never register.
+    """
+    if module.__name__ in seen:
+        return
+    seen.add(module.__name__)
+    package = module.__name__.partition(".")[0]
+    for name, value in list(vars(module).items()):
+        if isinstance(value, LazyImportType):
+            value = getattr(module, name)
+        if (
+            isinstance(value, ModuleType)
+            and value.__name__.partition(".")[0] == package
+        ):
+            _resolve_lazy_imports(value, seen)
+
+
 def import_models(modules: list[str]) -> int:
     """Import modules to register models.
 
@@ -80,9 +101,10 @@ def import_models(modules: list[str]) -> int:
         sys.path.insert(0, ".")
 
     imported = 0
+    seen: set[str] = set()
     for module_name in modules:
         try:
-            importlib.import_module(module_name)
+            _resolve_lazy_imports(importlib.import_module(module_name), seen)
             imported += 1
         except ImportError as e:
             typer.secho(

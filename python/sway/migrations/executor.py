@@ -6,12 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sway._msgpack import msgpack
-from sway.core import (
-    begin_transaction,
-    commit_transaction,
-    execute_in_transaction,
-    rollback_transaction,
-)
 from sway.core.ir import build_raw_sql_ir
 from sway.db.pool import _msgpack_encoder
 from sway.db.registry import get_connection as _get_connection_async
@@ -34,6 +28,12 @@ from sway.migrations.utils import (
     list_migration_files,
     load_migration_module,
     parse_query_result,
+)
+lazy from sway.core import (
+    begin_transaction,
+    commit_transaction,
+    execute_in_transaction,
+    rollback_transaction,
 )
 
 if TYPE_CHECKING:
