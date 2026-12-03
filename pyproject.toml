@@ -149,7 +149,7 @@ exclude = ["^python/sway/tests/", "^build/"]
 [tool.pyright]
 include = ["python/sway"]
 exclude = ["python/sway/tests", "**/__pycache__"]
-# Resolve sway from source when the package is not installed (CI lint job).
+# Resolve sway from the source tree.
 extraPaths = ["python"]
 venvPath = "."
 venv = ".venv"
