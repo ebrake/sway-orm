@@ -62,8 +62,6 @@ Rust Processing:
     SQL and typed bindings → Psycopg → Python rows
 """
 
-from __future__ import annotations
-
 from collections.abc import MutableMapping, Sequence
 from typing import Any
 

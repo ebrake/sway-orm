@@ -1,7 +1,5 @@
 """Configuration loading from sway_config.py."""
 
-from __future__ import annotations
-
 import importlib
 import sys
 from dataclasses import dataclass, field

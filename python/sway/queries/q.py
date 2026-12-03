@@ -44,8 +44,6 @@ Usage in Queries:
     Post.filter(user__age__gte=18)  # FK traversal with auto-JOIN
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, Any
 
 from sway.core.ir import FilterNode, filter_and, filter_not, filter_or

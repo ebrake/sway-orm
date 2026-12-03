@@ -30,8 +30,6 @@ Functions:
         list[Annotated[str, Field(max_length=100)]]  →  {"max_length": 100}
 """
 
-from __future__ import annotations
-
 from types import NoneType, UnionType
 from typing import Annotated, Any, Union, cast, get_args, get_origin
 

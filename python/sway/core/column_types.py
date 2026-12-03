@@ -20,8 +20,6 @@ the column is simply omitted from ``column_types`` and Rust falls back to
 native conversion / runtime DB type info — exactly the legacy behavior.
 """
 
-from __future__ import annotations
-
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum

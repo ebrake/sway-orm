@@ -1,7 +1,5 @@
 """Aggregation mixin for query building."""
 
-from __future__ import annotations
-
 from collections.abc import Container
 from datetime import timedelta
 from decimal import Decimal

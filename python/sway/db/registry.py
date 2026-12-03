@@ -41,8 +41,6 @@ Transaction Integration:
     use the transaction, not a new pool connection.
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 lazy from sway.core import close_all_pools

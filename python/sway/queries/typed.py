@@ -12,8 +12,6 @@ never instantiated — if one ever were, it would behave exactly like a plain
 
 # pyright: reportIncompatibleMethodOverride=false
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from sway.models.base import Model

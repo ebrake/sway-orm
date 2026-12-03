@@ -9,8 +9,6 @@ Column type classification lives in `core/column_types.py`
 Uses exact type() lookup — no issubclass ordering issues (bool vs int).
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta

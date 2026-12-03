@@ -51,8 +51,6 @@ Example:
             is_table = True
 """
 
-from __future__ import annotations
-
 from typing import Any, Literal
 
 from pydantic.fields import FieldInfo, PydanticUndefined

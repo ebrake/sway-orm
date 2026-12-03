@@ -43,8 +43,6 @@ IR Format:
     {"func": "count", "field": "id", "distinct": True}
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 from sway.queries.expressions import Coalesce, Concat, RawSQL

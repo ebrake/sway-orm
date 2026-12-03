@@ -1,7 +1,5 @@
 """Mutation mixin for query building."""
 
-from __future__ import annotations
-
 import warnings
 from collections import Counter
 from collections.abc import Iterable, Iterator

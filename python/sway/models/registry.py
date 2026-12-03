@@ -45,8 +45,6 @@ Migration Integration:
     and generate schema diffs.
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 lazy from sway.migrations.extract import _extract_models_schema

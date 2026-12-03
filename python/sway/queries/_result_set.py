@@ -1,7 +1,5 @@
 """Native rows and the adapter for MessagePack-only clients."""
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sway._msgpack import msgpack

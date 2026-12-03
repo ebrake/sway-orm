@@ -17,8 +17,6 @@ Example:
     new_user = await User.create(name="Alice")
 """
 
-from __future__ import annotations
-
 from collections.abc import Coroutine, Iterable, Sequence
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, overload
 

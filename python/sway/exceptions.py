@@ -24,8 +24,6 @@ Exception hierarchy:
 UnsupportedServerVersionError inherits from the Rust core's DatabaseError.
 """
 
-from __future__ import annotations
-
 from sway.core.wrapper import UnsupportedServerVersionError
 
 
