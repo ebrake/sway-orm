@@ -131,7 +131,7 @@ def test_ty_stub_suppressions_are_current(
             "-c",
             "analysis.respect-type-ignore-comments=false",
             "--error",
-            "ignore-comment-unknown-rule",
+            "unknown-rule-in-ignore-comment",
             "--error",
             "renamed-rule-in-ignore-comment",
             "--error",
