@@ -338,7 +338,9 @@ def upgrade(ctx):
     monkeypatch.setattr(
         migrations,
         "load_config_or_exit",
-        lambda: SimpleNamespace(migrations_dir=str(tmp_path), dialect="postgres"),
+        lambda: SimpleNamespace(
+            migrations_dir=str(tmp_path), dialect="postgres", extension_schema=None
+        ),
     )
     result = CliRunner().invoke(app, ["sqlmigrate", "0002_change"])
     assert result.exit_code == 0, result.output

@@ -738,7 +738,10 @@ pub fn compute_diff(old: &Snapshot, new: &Snapshot) -> Result<Vec<MigrationOp>> 
     let old_extensions = old.hypertable_extensions();
     let new_extensions = new.hypertable_extensions();
     for name in new_extensions.difference(&old_extensions) {
-        ops.push(MigrationOp::EnsureExtension { name: name.clone() });
+        ops.push(MigrationOp::EnsureExtension {
+            name: name.clone(),
+            schema: None,
+        });
     }
 
     // Generated migrations must create enum types before tables or columns can

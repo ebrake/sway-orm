@@ -30,7 +30,7 @@ pub fn infer_migration_name(ops: &[MigrationOp]) -> String {
     let Some(first) = structural.next() else {
         return match ops.first() {
             Some(
-                MigrationOp::EnsureExtension { name }
+                MigrationOp::EnsureExtension { name, .. }
                 | MigrationOp::RemoveExtensionRequirement { name }
                 | MigrationOp::DropExtension { name },
             ) => sanitize(&format!("extension_{name}")),

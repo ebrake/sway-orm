@@ -24,6 +24,7 @@ def init() -> None:
         typer.echo(f"  DIALECT = {existing.dialect}")
         typer.echo(f"  MIGRATIONS_DIR = {existing.migrations_dir}")
         typer.echo(f"  DATABASES = {existing.databases}")
+        typer.echo(f"  EXTENSION_SCHEMA = {existing.extension_schema}")
         typer.echo()
         if not typer.confirm("Overwrite existing configuration?"):
             typer.echo("Aborted.")
@@ -71,6 +72,8 @@ def init() -> None:
         dialect=dialect,
         migrations_dir=migrations_dir,
         databases=databases,
+        # Not prompted for: an overwrite keeps the existing value.
+        extension_schema=existing.extension_schema if existing else None,
     )
 
     typer.secho(

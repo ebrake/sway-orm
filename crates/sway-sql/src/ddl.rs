@@ -236,9 +236,17 @@ impl MigrationOpExt for MigrationOp {
     /// Returns `Err` for operations not supported by the dialect
     fn to_sql(&self, dialect: Dialect) -> Result<Vec<String>> {
         match self {
-            // ExtensionName validation excludes double quotes, so plain quoting is safe.
-            MigrationOp::EnsureExtension { name } => {
-                let mut commands = vec![format!("CREATE EXTENSION IF NOT EXISTS \"{name}\"")];
+            // Name and schema validation exclude double quotes, so plain quoting is safe.
+            MigrationOp::EnsureExtension { name, schema } => {
+                let sql = match schema {
+                    Some(schema) => {
+                        format!(
+                            "CREATE EXTENSION IF NOT EXISTS \"{name}\" WITH SCHEMA \"{schema}\""
+                        )
+                    }
+                    None => format!("CREATE EXTENSION IF NOT EXISTS \"{name}\""),
+                };
+                let mut commands = vec![sql];
                 if name.as_str() == "timescaledb" {
                     commands.push(hypertable::preflight());
                 }

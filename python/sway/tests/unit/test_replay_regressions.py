@@ -164,7 +164,9 @@ def test_sqlmigrate_without_alter_does_not_replay(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cli,
         "load_config_or_exit",
-        lambda: SimpleNamespace(migrations_dir=str(tmp_path), dialect="postgres"),
+        lambda: SimpleNamespace(
+            migrations_dir=str(tmp_path), dialect="postgres", extension_schema=None
+        ),
     )
     monkeypatch.setattr(
         executor,
@@ -184,7 +186,9 @@ def test_sqlmigrate_missing_column_matches_execute_fallback(tmp_path, monkeypatc
     monkeypatch.setattr(
         cli,
         "load_config_or_exit",
-        lambda: SimpleNamespace(migrations_dir=str(tmp_path), dialect="postgres"),
+        lambda: SimpleNamespace(
+            migrations_dir=str(tmp_path), dialect="postgres", extension_schema=None
+        ),
     )
     ctx = MigrationContext(mode="execute")
     ctx.alter_column("untracked", "x", nullable=False)

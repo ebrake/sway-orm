@@ -287,6 +287,7 @@ def migrate(
                     migrations_dir=config.migrations_dir,
                     db_alias=db_alias,
                     fake=fake,
+                    extension_schema=config.extension_schema,
                 )
                 return "rollback", rolled_back
 
@@ -318,6 +319,7 @@ def migrate(
                     migrations_dir=config.migrations_dir,
                     db_alias=db_alias,
                     fake=fake,
+                    extension_schema=config.extension_schema,
                 )
                 return "rollback", rolled_back
 
@@ -355,6 +357,7 @@ def migrate(
             db_alias=db_alias,
             target=target,
             fake=fake,
+            extension_schema=config.extension_schema,
         )
 
         return "apply", applied_migrations
@@ -489,7 +492,7 @@ def sqlmigrate(
             return
 
         from sway.migrations.replay import resolve_alter_column
-        from sway.migrations.utils import normalize_op_fields
+        from sway.migrations.utils import normalize_op_fields, with_extension_schema
 
         resolved = []
         if any(
@@ -531,6 +534,9 @@ def sqlmigrate(
             resolved = [normalize_op_fields(op) for op in operations]
 
         # Convert operations to SQL
+        resolved = [
+            with_extension_schema(op, config.extension_schema) for op in resolved
+        ]
         operations_json = json.dumps(resolved)
         sql_statements = migration_to_sql(operations_json, config.dialect)
 

@@ -1036,12 +1036,19 @@ fn alter_column_enum() {
 fn extensions() {
     let name = || "uuid-ossp".to_string().try_into().unwrap();
     let ops = vec![
-        MigrationOp::EnsureExtension { name: name() },
+        MigrationOp::EnsureExtension {
+            name: name(),
+            schema: None,
+        },
+        MigrationOp::EnsureExtension {
+            name: name(),
+            schema: Some("extensions".to_string().try_into().unwrap()),
+        },
         MigrationOp::RemoveExtensionRequirement { name: name() },
         MigrationOp::DropExtension { name: name() },
     ];
     assert_eq!(
-        sway_sql::MigrationOpExt::to_sql(&ops[1], Dialect::Postgres).unwrap(),
+        sway_sql::MigrationOpExt::to_sql(&ops[2], Dialect::Postgres).unwrap(),
         [] as [String; 0]
     );
     snap("extensions", &ops, ALL_DIALECTS);
@@ -1080,6 +1087,7 @@ fn hypertable() {
         &[
             MigrationOp::EnsureExtension {
                 name: "timescaledb".to_owned().try_into().unwrap(),
+                schema: None,
             },
             MigrationOp::CreateTable { table: def },
         ],

@@ -11,7 +11,10 @@ pub use keys::{
     primary_key_name, validate_key_columns, validate_model_key, KeyEffects, UniqueKeys,
 };
 
-use crate::{extension_for_opclass, extension_for_type, ColumnTypeSpec, ExtensionName, ScalarExpr};
+use crate::{
+    extension_for_opclass, extension_for_type, ColumnTypeSpec, ExtensionName, ExtensionSchema,
+    ScalarExpr,
+};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -1075,8 +1078,13 @@ pub enum MigrationOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new: Option<HypertableDef>,
     },
+    /// Installs the extension when absent. `schema` names where a missing
+    /// extension is installed; without it PostgreSQL uses the first schema in
+    /// the search path. An installed extension is never moved.
     EnsureExtension {
         name: ExtensionName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<ExtensionSchema>,
     },
     /// State only: removing a requirement never uninstalls a shared extension.
     RemoveExtensionRequirement {

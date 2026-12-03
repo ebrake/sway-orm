@@ -46,7 +46,11 @@ MIGRATIONS_DIR = "migrations"
 DATABASES = {
     "default": "postgresql://localhost/app",
 }
+EXTENSION_SCHEMA = None
 ```
+
+`EXTENSION_SCHEMA` optionally names the schema for extensions that migrations
+install; see [Extension schema](../guide/migrations.md#extension-schema).
 
 ## 4. Define Models
 

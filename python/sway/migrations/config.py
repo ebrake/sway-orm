@@ -19,6 +19,9 @@ class SwayConfig:
     dialect: str = "postgres"
     migrations_dir: str = "migrations"
     databases: dict[str, str] = field(default_factory=dict)
+    # Schema that ensure_extension installs missing extensions into; None uses
+    # the first schema in the search path.
+    extension_schema: str | None = None
 
     def __post_init__(self) -> None:
         from sway.migrations.utils import validate_dialect
@@ -55,12 +58,14 @@ def load_config() -> SwayConfig | None:
         dialect = getattr(config_module, "DIALECT", "postgres")
         migrations_dir = getattr(config_module, "MIGRATIONS_DIR", "migrations")
         databases = getattr(config_module, "DATABASES", {})
+        extension_schema = getattr(config_module, "EXTENSION_SCHEMA", None)
 
         return SwayConfig(
             models=models,
             dialect=dialect,
             migrations_dir=migrations_dir,
             databases=databases,
+            extension_schema=extension_schema,
         )
 
     except Exception:
@@ -120,6 +125,7 @@ def generate_config_file(
     dialect: str = "postgres",
     migrations_dir: str = "migrations",
     databases: dict[str, str] | None = None,
+    extension_schema: str | None = None,
 ) -> str:
     """Generate sway_config.py content.
 
@@ -128,6 +134,7 @@ def generate_config_file(
         dialect: Database dialect.
         migrations_dir: Migrations directory.
         databases: Database connection URLs.
+        extension_schema: Schema for missing extensions, or None.
 
     Returns:
         Generated Python file content.
@@ -147,6 +154,9 @@ def generate_config_file(
     for name, url in databases.items():
         db_lines.append(f'    "{name}": "{url}",')
     databases_str = "\n".join(db_lines)
+    extension_schema_str = (
+        "None" if extension_schema is None else f'"{extension_schema}"'
+    )
 
     return f'''"""Sway ORM configuration."""
 
@@ -164,6 +174,10 @@ MIGRATIONS_DIR = "{migrations_dir}"
 DATABASES = {{
 {databases_str}
 }}
+
+# Schema that ensure_extension installs missing extensions into, such as
+# "public". None installs into the first schema in the search path.
+EXTENSION_SCHEMA = {extension_schema_str}
 '''
 
 
@@ -173,6 +187,7 @@ def save_config(
     migrations_dir: str = "migrations",
     databases: dict[str, str] | None = None,
     path: Path | None = None,
+    extension_schema: str | None = None,
 ) -> Path:
     """Save configuration to sway_config.py.
 
@@ -182,6 +197,7 @@ def save_config(
         migrations_dir: Migrations directory.
         databases: Database connection URLs.
         path: Path to config file. If None, uses current directory.
+        extension_schema: Schema for missing extensions, or None.
 
     Returns:
         Path to the created config file.
@@ -194,6 +210,7 @@ def save_config(
         dialect=dialect,
         migrations_dir=migrations_dir,
         databases=databases,
+        extension_schema=extension_schema,
     )
 
     path.write_text(content, encoding="utf-8")
