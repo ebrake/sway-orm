@@ -59,6 +59,7 @@ from sway.queries.expressions import (
     _serialize_value_for_ir,
 )
 from sway.queries.insert import InsertQuery
+lazy from sway.models.base import _PRIVATE_ASSIGNMENTS
 
 if TYPE_CHECKING:
     from sway.models.base import Model
@@ -83,7 +84,6 @@ def _track_private_assignments() -> Iterator[
     tuple[list[tuple[Model, str]], dict[int, dict[str, Any]]]
 ]:
     """Record (model, private name) pairs assigned while validating."""
-    from sway.models.base import _PRIVATE_ASSIGNMENTS
 
     assigned: list[tuple[Model, str]] = []
     token = _PRIVATE_ASSIGNMENTS.set(assigned)

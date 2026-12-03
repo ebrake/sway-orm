@@ -34,6 +34,8 @@ async def create_tables(
     ops = [with_extension_schema(op, extension_schema) for op in ops]
     statements = migration_to_sql(json.dumps(ops), dialect)
     if any(table.get("hypertable") for table in current["tables"].values()):
+        # Imported at call time, not as a lazy module import: tests replace
+        # sway.db.transaction.AsyncTransaction and expect this call to see it.
         from sway.db.transaction import AsyncTransaction
 
         async with AsyncTransaction(database) as tx:

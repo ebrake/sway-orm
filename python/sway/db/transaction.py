@@ -92,6 +92,7 @@ lazy from sway.core import execute_rows_in_transaction as _execute_rows_in_trans
 lazy from sway.core import release_savepoint as _release_savepoint
 lazy from sway.core import rollback_to_savepoint as _rollback_to_savepoint
 lazy from sway.core import rollback_transaction as _rollback_transaction
+lazy from sway.queries._result_set import fetch_result
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase
@@ -318,7 +319,6 @@ class AtomicTransactionContext:
         return await self.transaction.execute(ir)
 
     async def execute_rows(self, ir: dict[str, Any]) -> ResultSet:
-        from sway.queries._result_set import fetch_result
 
         return await fetch_result(self.transaction, ir)
 

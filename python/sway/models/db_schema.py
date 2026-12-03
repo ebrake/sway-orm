@@ -19,6 +19,8 @@ from pydantic_core import (
     core_schema,
 )
 
+lazy from sway.models.base import _PK_VALIDATION, _pk_provenance_wrap
+
 if TYPE_CHECKING:
     from sway.models.base import Model
 
@@ -157,7 +159,6 @@ def _outer_nodes(model: type[Model], schema: Schema) -> list[Schema]:
 
 
 def _is_provenance_wrap(node: Schema) -> bool:
-    from sway.models.base import _pk_provenance_wrap
 
     return (
         node["type"] == "function-wrap"
@@ -454,7 +455,6 @@ class _DatabaseSchemas:
         )
 
     def _custom_init_schema(self, track_pk: bool) -> core_schema.CoreSchema:
-        from sway.models.base import _PK_VALIDATION, _pk_provenance_wrap
 
         split = self._split_custom_init()
         if split is None:

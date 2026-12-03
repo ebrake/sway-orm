@@ -53,7 +53,7 @@ Example:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
+from typing import Any, Generic, Self, TypeVar
 
 from sway.core import ir
 from sway.models.lookups import _resolve_related_field
@@ -76,10 +76,7 @@ from sway.queries.mixins import (
     PaginationMixin,
 )
 from sway.queries.mixins.joining import _POSTGRES_IDENTIFIER_BYTES
-
-if TYPE_CHECKING:
-    from sway.models.base import Model
-
+lazy from sway.models.base import _AGGREGATE_DESTINATION_KINDS, Model
 
 TModel = TypeVar("TModel", bound="Model")
 
@@ -329,8 +326,6 @@ class Query(
                 for name in self._selected_fields
                 if not _is_scalar_annotation(self._annotations.get(name))
             ]
-
-        from sway.models.base import Model
 
         fields = []
         for field_name, field_info in self.model_class.model_fields.items():
@@ -693,8 +688,6 @@ class Query(
         text_labels: list[str] = []
         destination_kinds: dict[str, str] = {}
         if for_models and result_kinds and aggregate_annotations:
-            from sway.models.base import _AGGREGATE_DESTINATION_KINDS
-
             metadata = self.model_class._db_meta
             for alias in aggregate_annotations:
                 destination = metadata.field_metadata.get(

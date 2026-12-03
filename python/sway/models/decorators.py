@@ -55,12 +55,11 @@ Example:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-if TYPE_CHECKING:
-    # Imported lazily at runtime: sway.queries.expressions imports
-    # sway.models.metadata, so a module-level import here would be circular.
-    from sway.queries.expressions import F, _Expression
+# Lazy: sway.queries.expressions imports sway.models.metadata, so an eager
+# import here would be circular.
+lazy from sway.queries.expressions import F, _Expression
 
 IndexMethod = Literal["btree", "hash", "gin", "gist", "spgist", "brin"]
 
@@ -113,7 +112,6 @@ class Index:
         nulls_distinct: bool | None = None,
         opclasses: tuple[str | None, ...] | list[str | None] | None = None,
     ):
-        from sway.queries.expressions import F, _Expression
 
         if not fields:
             raise ValueError("Index requires at least one field")

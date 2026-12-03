@@ -44,6 +44,7 @@ Usage:
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any
@@ -55,6 +56,7 @@ from sway.core.column_types import (
     compute_column_type,
 )
 from sway.models.decorators import Check, Index
+lazy from sway.migrations.extract import _extract_index_keys
 
 
 @dataclass(slots=True)
@@ -174,10 +176,9 @@ class ModelMeta:
     @property
     def key_descriptor(self) -> Any:
         if self._key_descriptor is None:
-            import json
-
+            # Imported at call time, not as a lazy module import: a replaced
+            # sway.core.ModelKeys (a stale core, or a test stub) must take effect.
             from sway.core import ModelKeys
-            from sway.migrations.extract import _extract_index_keys
 
             columns = [
                 (f.db_column, f.primary_key, f.unique)

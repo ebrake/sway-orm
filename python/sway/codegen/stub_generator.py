@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import importlib.util
 import inspect
 import re
 import sys
@@ -25,6 +26,7 @@ from sway.models.lookups import (
 )
 from sway.models.registry import registered_tables
 from sway.models.utils import _unpack_annotated, _unwrap_optional
+lazy from sway.models.field import SwayFieldInfo
 
 
 def _get_python_type_name(python_type: Any) -> str:
@@ -120,7 +122,6 @@ def _filter_field_specs(model_class: type[Model]) -> dict[str, _FilterFieldSpec]
     (``filter(author=5)``): the runtime compares against the pk value and
     cannot serialize a model instance.
     """
-    from sway.models.field import SwayFieldInfo
 
     specs: dict[str, _FilterFieldSpec] = {}
     for field_name, field_info in model_class.model_fields.items():
@@ -166,7 +167,6 @@ def _get_field_info(model_class: type[Model]) -> dict[str, tuple[Any, bool]]:
     Uses model_fields (Pydantic) as primary source, with _db_meta as fallback for PK info.
     Excludes virtual fields (reverse FK, m2m) that don't map to DB columns.
     """
-    from sway.models.field import SwayFieldInfo
 
     result = {}
 
@@ -1589,8 +1589,6 @@ def _build_stub(file_path: Path, models: list[type[Model]]) -> str:
 def generate_stub_for_file(file_path: Path) -> None:
     """Generate .pyi stub file for models in a Python file."""
     # Import the module to get model classes
-    import importlib.util
-
     spec = importlib.util.spec_from_file_location("temp_module", file_path)
     if spec is None or spec.loader is None:
         print(f"Could not load module from {file_path}")

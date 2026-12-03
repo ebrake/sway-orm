@@ -49,6 +49,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+lazy from sway.migrations.extract import _extract_models_schema
+lazy from sway.models.metadata import is_column_field
+
 if TYPE_CHECKING:
     from sway.models.base import Model
 
@@ -97,7 +100,6 @@ def _finalize_model(model: type[Model]) -> bool:
     meta = model._db_meta
     meta._model = model
     if meta.primary_key_fields is not None or meta.hypertable is not None:
-        from sway.models.metadata import is_column_field
 
         def column(name: str, option: str) -> str:
             field = meta.field_metadata.get(name)
@@ -113,8 +115,6 @@ def _finalize_model(model: type[Model]) -> bool:
             )
             _ = meta.key_descriptor
         if meta.hypertable is not None:
-            from sway.migrations.extract import _extract_models_schema
-
             declaration = meta.hypertable
             if declaration.primary_key is not None and meta.primary_key != tuple(
                 column(n, "hypertable") for n in declaration.primary_key

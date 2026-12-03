@@ -10,6 +10,8 @@ from types import LazyImportType, ModuleType
 
 import typer
 
+lazy from sway.migrations.utils import detect_dialect, validate_dialect
+
 
 @dataclass
 class SwayConfig:
@@ -24,7 +26,6 @@ class SwayConfig:
     extension_schema: str | None = None
 
     def __post_init__(self) -> None:
-        from sway.migrations.utils import validate_dialect
 
         validate_dialect(self.dialect)
 
@@ -139,7 +140,6 @@ def generate_config_file(
     Returns:
         Generated Python file content.
     """
-    from sway.migrations.utils import detect_dialect, validate_dialect
 
     validate_dialect(dialect)
     for url in (databases or {}).values():
