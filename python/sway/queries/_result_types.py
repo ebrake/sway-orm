@@ -10,7 +10,7 @@ from pydantic import ConfigDict, StrictFloat, StrictInt, TypeAdapter, Validation
 _DECIMAL_CONFIG = ConfigDict(allow_inf_nan=True)
 
 _ADAPTERS: frozendict[str, TypeAdapter[list[Any]]] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         # Overflow or non-finite NUMERIC results tag the entire column as decimal.
         # Keep native integer/float results and decode ISO durations in mixed columns.
         "decimal": TypeAdapter(

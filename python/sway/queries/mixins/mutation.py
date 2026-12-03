@@ -508,7 +508,7 @@ class MutationMixin(Generic[TModel]):
         with _track_private_assignments() as (assigned, snapshots):
             row_dict = None
             if rows:
-                columns = list(result.get("columns", []))
+                columns: list[str] = list(result.get("columns", []))
                 row = list(rows[0])
                 if columns and columns[-1] == inserted_alias:
                     # The SQL builder appends the outcome flag after RETURNING *,

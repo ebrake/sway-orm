@@ -33,7 +33,7 @@ ColumnSpec = dict[str, Any]
 
 # Scalar Python type → spec kind (exact type() lookup, no issubclass).
 _PY_SCALAR_KINDS: frozendict[type, str] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         bool: "boolean",
         int: "big_integer",
         float: "double",
@@ -54,7 +54,7 @@ _PY_SCALAR_KINDS: frozendict[type, str] = frozendict(
 # Mirrors the legacy Rust `classify_type` table: only names whose binding
 # semantics are known. Anything else → None (native conversion).
 _KNOWN_DB_TYPES: frozendict[str, str] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         "INT": "big_integer",
         "INTEGER": "big_integer",
         "BIGINT": "big_integer",
@@ -349,7 +349,7 @@ def _split_type_params(upper: str) -> tuple[str, list[int]]:
 # "int[]") → spec kind. Used only by the legacy reader in migrations
 # (to_snapshot normalization).
 _LEGACY_NAME_KINDS: frozendict[str, str] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         "int": "big_integer",
         "str": "string",
         "float": "double",

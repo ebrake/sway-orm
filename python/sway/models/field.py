@@ -53,7 +53,8 @@ Example:
 
 from typing import Any, Literal
 
-from pydantic.fields import FieldInfo, PydanticUndefined
+from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined
 
 
 class SwayFieldInfo(FieldInfo):  # type: ignore[misc]

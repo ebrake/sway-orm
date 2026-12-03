@@ -918,7 +918,7 @@ def _generate_model_class_stub(
     # Add Meta class if present
     if hasattr(model_class, "Meta"):
         lines.append("    class Meta:")
-        meta = model_class.Meta
+        meta = getattr(model_class, "Meta")
         if hasattr(meta, "is_table"):
             lines.append("        is_table: bool")
         if hasattr(meta, "table_name"):

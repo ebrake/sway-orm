@@ -64,7 +64,7 @@ from annotationlib import (
     call_annotate_function,
     get_annotate_from_class_namespace,
 )
-from collections.abc import Collection, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Coroutine, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -103,8 +103,8 @@ from pydantic._internal._model_construction import (
     init_private_attributes,
 )
 from pydantic.errors import PydanticUndefinedAnnotation
-from pydantic.fields import FieldInfo, PydanticUndefined
-from pydantic_core import core_schema
+from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined, core_schema
 
 from sway.core import migration_validate_extension_name, register_validator
 
@@ -145,7 +145,7 @@ from sway.models.utils import (
 
 # Only these annotations opt in to each tagged result type on model reads.
 _NATIVE_MODEL_TYPES: frozendict[str, tuple[type, ...]] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         "uuid": (UUID,),
         "decimal": (Decimal, int, float),
         "date_time": (datetime,),
@@ -157,14 +157,14 @@ _NATIVE_MODEL_TYPES: frozendict[str, tuple[type, ...]] = frozendict(
 )
 
 _RETURNING_KEY_ADAPTERS = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         key_type: TypeAdapter(key_type)
         for key_type in (UUID, Decimal, datetime, date, time, timedelta)
     }
 )
 
 _AGGREGATE_DESTINATION_KINDS: frozendict[type, str] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         int: "int",
         float: "float",
         Decimal: "decimal",
@@ -350,7 +350,7 @@ class SwayModelMeta(ModelMetaclass):
         def all(cls, /, *args: Any, **kwargs: Any) -> Any: ...
 
         async def first(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             using: str | None = ...,
@@ -358,7 +358,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> TModel | None: ...
 
         async def last(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             using: str | None = ...,
@@ -366,7 +366,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> TModel | None: ...
 
         async def get(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             using: str | None = ...,
@@ -375,7 +375,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> TModel: ...
 
         async def get_or_none(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             using: str | None = ...,
@@ -384,7 +384,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> TModel | None: ...
 
         async def get_or_create(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             defaults: dict[str, Any] | None = ...,
@@ -394,7 +394,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> tuple[TModel, bool]: ...
 
         async def get_or_create_atomic(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             conflict: str | Sequence[str],
@@ -449,7 +449,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> Any: ...
 
         async def create(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             instance: TModel | None = ...,
@@ -460,7 +460,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> TModel: ...
 
         async def bulk_create(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             objects: Iterable[TModel | dict[str, Any]],
             *,
@@ -480,7 +480,7 @@ class SwayModelMeta(ModelMetaclass):
         ) -> int: ...
 
         async def update_or_create(  # type: ignore[misc]
-            cls: type[TModel],
+            cls: type[TModel],  # pyright: ignore[reportGeneralTypeIssues]
             /,
             *,
             defaults: dict[str, Any] | None = ...,
@@ -716,7 +716,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
     def _reconcile_fk_columns(
         self, supplied: Collection[str], *, copy_update: bool = False
     ) -> None:
-        values = self.__dict__
+        values: dict[str, Any] = self.__dict__  # pyright: ignore[reportAssignmentType] (https://github.com/microsoft/pyright/issues/11548)
         for name, (relation, column, target_field) in type(
             self
         )._db_meta.fk_links.items():
@@ -845,16 +845,16 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         if isinstance(related, Model):
             key = _related_key(related, target_field)
             if name == relation:
-                self.__dict__[column] = key
+                self.__dict__[column] = key  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
                 self.__pydantic_fields_set__.add(column)
             elif key is None or key != self.__dict__.get(column):
-                self.__dict__[relation] = None
+                self.__dict__[relation] = None  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
 
         if cls.__init__ is Model.__init__:
-            initializer = super().__init__
+            initializer: Callable[..., None] = super().__init__
             if not getattr(initializer, "__pydantic_base_init__", False):
                 # Pydantic inspects the initializer after this hook. Preserve a
                 # custom initializer that follows Model in the MRO.
@@ -945,8 +945,8 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                 raise TypeError(
                     "Meta.hypertable requires a Hypertable declaration on a table model"
                 )
-            if primary_key is None:
-                primary_key = hypertable.primary_key
+            if primary_key is None and hypertable.primary_key is not None:
+                primary_key = tuple(hypertable.primary_key)
         raw_extensions = meta_dict.get("extensions", ())
         if not isinstance(raw_extensions, (tuple, list)):
             raise TypeError("Meta.extensions must be a tuple or list of strings")
@@ -1500,7 +1500,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
 
     def _refresh_db_fields(self, hydrated: Model) -> None:
         """Apply returned fields and reconcile locally loaded relations."""
-        values = self.__dict__
+        values: dict[str, Any] = self.__dict__  # pyright: ignore[reportAssignmentType] (https://github.com/microsoft/pyright/issues/11548)
         loaded = hydrated.model_fields_set
         virtual_fields = type(self)._db_meta.virtual_fields
         if virtual_fields <= loaded:
@@ -1549,7 +1549,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                     )
                 ):
                     continue
-            self.__dict__[name] = value
+            self.__dict__[name] = value  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
             loaded.add(name)
 
     @classmethod

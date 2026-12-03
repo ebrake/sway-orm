@@ -16,12 +16,22 @@ repos:
         files: ^python/sway/
         exclude: ^python/sway/tests/
 
-  # mypy type checking
+  # Type checking
   - repo: local
     hooks:
       - id: mypy
         name: mypy
         entry: mypy python/sway --config-file pyproject.toml
+        language: system
+        files: ^python/sway/
+        exclude: ^python/sway/tests/
+        types: [python]
+        pass_filenames: false
+
+      # pyright type checking (scope and environment in [tool.pyright])
+      - id: pyright
+        name: pyright
+        entry: pyright
         language: system
         files: ^python/sway/
         exclude: ^python/sway/tests/

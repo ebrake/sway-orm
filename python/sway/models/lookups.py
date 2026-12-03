@@ -107,7 +107,7 @@ ARRAY_LOOKUPS = ["contains", "contained_by", "overlap"]
 
 # Lookup → IR operator for array/JSON-array filters (evaluated in Rust/SQL)
 ARRAY_OPERATORS = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         "contains": "ARRAY_CONTAINS",
         "contained_by": "ARRAY_CONTAINED_BY",
         "overlap": "ARRAY_OVERLAP",

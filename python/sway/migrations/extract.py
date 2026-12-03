@@ -8,7 +8,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID
 
-from pydantic.fields import PydanticUndefined
+from pydantic_core import PydanticUndefined
 
 from sway.core import migration_validate_schema
 from sway.core.column_types import compute_column_type
