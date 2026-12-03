@@ -1,7 +1,5 @@
 """Replay migrations in memory to build schema state."""
 
-from __future__ import annotations
-
 import json
 import warnings
 from copy import deepcopy

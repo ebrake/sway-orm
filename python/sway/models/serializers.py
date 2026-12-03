@@ -36,8 +36,6 @@ Functions:
         Used by bulk_create() to accept mixed input.
 """
 
-from __future__ import annotations
-
 from collections.abc import Collection, Iterable
 from typing import Any, TypeVar
 

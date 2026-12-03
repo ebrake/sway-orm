@@ -46,8 +46,6 @@ IR Format:
     }
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 from sway.core import ir

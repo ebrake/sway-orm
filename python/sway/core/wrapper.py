@@ -48,8 +48,6 @@ Functions Exported:
         register_validator (no-op, not implemented in Rust)
 """
 
-from __future__ import annotations
-
 import importlib
 import sys
 from collections.abc import Callable

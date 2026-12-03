@@ -5,8 +5,6 @@ PoolSettings configures connection limits, timeouts, TLS, and the
 per-connection prepared statement cache.
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any

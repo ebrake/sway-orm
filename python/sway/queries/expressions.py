@@ -62,8 +62,6 @@ Internal Structure:
     optional value_type ColumnTypeSpec dict ({"kind": "decimal"}).
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from enum import Enum
 from typing import TYPE_CHECKING, Any

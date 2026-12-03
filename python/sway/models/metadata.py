@@ -42,8 +42,6 @@ Usage:
     User._db_meta.field_metadata["author"].foreign_key.target  # "myapp.Author"
 """
 
-from __future__ import annotations
-
 import json
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field

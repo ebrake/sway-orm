@@ -1,7 +1,5 @@
 """Migration history tracking."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from sway.core.ir import build_raw_sql_ir

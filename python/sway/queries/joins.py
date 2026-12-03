@@ -36,8 +36,6 @@ Usage:
         print(desc.path, desc.alias)  # "author" "t1", "category" "t2"
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 

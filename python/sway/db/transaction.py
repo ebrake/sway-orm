@@ -73,8 +73,6 @@ Rust Integration:
     _release_savepoint(tx_id, name)
 """
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import timedelta

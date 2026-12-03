@@ -56,8 +56,6 @@ Example:
     await user.delete()  # DELETE (pre_delete → DELETE → post_delete)
 """
 
-from __future__ import annotations
-
 import sys
 import typing as typing_module
 import warnings
@@ -675,7 +673,10 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         validate_by_name=True,
     )
     _db_meta: ClassVar[ModelMeta] = ModelMeta()
-    _query_manager: ClassVar[QueryManager[Self]]
+    # Quoted because QueryManager is imported only for type checking:
+    # get_type_hints() on every model evaluates this annotation, and a string
+    # resolves through _build_globalns() instead of raising NameError.
+    _query_manager: ClassVar["QueryManager[Self]"]  # noqa: UP037
     _is_table: ClassVar[bool] = False
     __pending_fk_fields__: ClassVar[list[tuple[str, Any, Any]]] = []
     __fk_fields_resolved__: ClassVar[bool] = False

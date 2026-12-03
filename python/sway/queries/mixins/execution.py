@@ -5,8 +5,6 @@ JOIN fields (author__id, author__name) are handled via extra="ignore" in
 Model.model_config - no sanitization needed.
 """
 
-from __future__ import annotations
-
 from collections.abc import Coroutine, Mapping, Sequence
 from functools import cache
 from typing import Any, Generic, Self, TypeVar

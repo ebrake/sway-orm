@@ -18,8 +18,6 @@ without executing: ``sway migrate --fake``. Orphaned tracker records of
 the old migration names are harmless (pending = files − applied).
 """
 
-from __future__ import annotations
-
 import json
 import tempfile
 from dataclasses import dataclass, field

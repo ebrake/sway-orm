@@ -24,8 +24,6 @@ Example:
     stats = await execute_raw("SELECT ...", using="analytics")
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, Any
 
 from sway.queries._result_set import fetch_msgpack_result

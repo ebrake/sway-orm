@@ -45,8 +45,6 @@ Caching:
     Used for efficient list[Model] validation in fetch_models().
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from typing import (
     TYPE_CHECKING,

@@ -1,7 +1,5 @@
 """Compiled Pydantic schemas for the field-name boundary at the database."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass

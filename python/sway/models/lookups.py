@@ -70,8 +70,6 @@ Example:
     )
 """
 
-from __future__ import annotations
-
 import collections.abc
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta

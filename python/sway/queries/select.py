@@ -51,8 +51,6 @@ Example:
     # {"table": "user", "columns": [...], "col_types": {"id": "int", ...}, ...}
 """
 
-from __future__ import annotations
-
 from typing import Any, Generic, Self, TypeVar
 
 from sway.core import ir

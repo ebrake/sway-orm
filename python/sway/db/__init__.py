@@ -52,8 +52,6 @@ Connection Resolution:
     otherwise they use the connection from the registry.
 """
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any

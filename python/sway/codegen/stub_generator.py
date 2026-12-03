@@ -1,7 +1,5 @@
 """Generator for .pyi stub files with type hints for model Queries."""
 
-from __future__ import annotations
-
 import ast
 import copy
 import importlib.util

@@ -1,7 +1,5 @@
 """Schema management. create/drop tables from registered models."""
 
-from __future__ import annotations
-
 import json
 from typing import TYPE_CHECKING, Any
 

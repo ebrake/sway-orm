@@ -8,8 +8,6 @@ This module provides database migration functionality:
 - Migration tracking and execution
 """
 
-from __future__ import annotations
-
 lazy from sway.migrations.context import MigrationContext
 lazy from sway.migrations.executor import (
     apply_migrations,

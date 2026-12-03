@@ -1,7 +1,5 @@
 """Extract database schema from registered models."""
 
-from __future__ import annotations
-
 import json
 import warnings
 from datetime import date, datetime, time
