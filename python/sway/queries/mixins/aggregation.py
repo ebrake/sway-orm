@@ -21,13 +21,15 @@ if TYPE_CHECKING:
     from sway.models.base import Model
 
 # Lookup → SQL operator mapping for annotation fields in HAVING
-_HAVING_LOOKUP_OPS: dict[str, str] = {
-    "exact": "=",
-    "gt": ">",
-    "gte": ">=",
-    "lt": "<",
-    "lte": "<=",
-}
+_HAVING_LOOKUP_OPS: frozendict[str, str] = frozendict(
+    {
+        "exact": "=",
+        "gt": ">",
+        "gte": ">=",
+        "lt": "<",
+        "lte": "<=",
+    }
+)
 
 
 TModel = TypeVar("TModel", bound="Model")

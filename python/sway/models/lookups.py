@@ -108,11 +108,13 @@ DATE_PART_LOOKUPS = ["year", "month", "day"]
 ARRAY_LOOKUPS = ["contains", "contained_by", "overlap"]
 
 # Lookup → IR operator for array/JSON-array filters (evaluated in Rust/SQL)
-ARRAY_OPERATORS = {
-    "contains": "ARRAY_CONTAINS",
-    "contained_by": "ARRAY_CONTAINED_BY",
-    "overlap": "ARRAY_OVERLAP",
-}
+ARRAY_OPERATORS = frozendict(
+    {
+        "contains": "ARRAY_CONTAINS",
+        "contained_by": "ARRAY_CONTAINED_BY",
+        "overlap": "ARRAY_OVERLAP",
+    }
+)
 
 # Array lookup names that were plain field names before array lookups:
 # "window__overlap" still filters a related model's ``overlap`` field.

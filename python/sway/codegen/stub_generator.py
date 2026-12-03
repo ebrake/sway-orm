@@ -412,7 +412,7 @@ def _stub_class_def(class_def: ast.ClassDef) -> str:
     return ast.unparse(node_copy)
 
 
-_TYPING_MODULES = {"typing", "typing_extensions"}
+_TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 _MISSING = object()
 _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 
@@ -521,6 +521,23 @@ def _assignment_type(value: ast.expr | None) -> str:
         key_type = _union({_assignment_type(key) for key in value.keys})
         value_type = _union({_assignment_type(item) for item in value.values})
         return f"dict[{key_type}, {value_type}]"
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id in ("frozendict", "frozenset")
+        and len(value.args) == 1
+        and not value.keywords
+    ):
+        literal = value.args[0]
+        if value.func.id == "frozendict" and isinstance(literal, ast.Dict):
+            key_type = _union({_assignment_type(key) for key in literal.keys})
+            value_type = _union({_assignment_type(item) for item in literal.values})
+            return f"frozendict[{key_type}, {value_type}]"
+        if value.func.id == "frozenset" and isinstance(
+            literal, (ast.List, ast.Set, ast.Tuple)
+        ):
+            element = _union({_assignment_type(item) for item in literal.elts})
+            return f"frozenset[{element}]"
     return "Any"
 
 
@@ -547,40 +564,44 @@ class _ModuleExports(NamedTuple):
     local: set[str]
 
 
-_TYPE_FACTORIES = {
-    *(
-        f"{module}.{name}"
-        for module in _TYPING_MODULES
-        for name in (
-            "TypeVar",
-            "ParamSpec",
-            "TypeVarTuple",
-            "NewType",
-            "TypeAliasType",
-            "NamedTuple",
-            "TypedDict",
-        )
-    ),
-    *(f"enum.{name}" for name in ("Enum", "IntEnum", "StrEnum", "Flag", "IntFlag")),
-}
-_BUILTIN_TYPES = {
-    "bool",
-    "bytes",
-    "complex",
-    "dict",
-    "float",
-    "frozenset",
-    "int",
-    "list",
-    "object",
-    "set",
-    "str",
-    "tuple",
-    "type",
-}
+_TYPE_FACTORIES = frozenset(
+    {
+        *(
+            f"{module}.{name}"
+            for module in _TYPING_MODULES
+            for name in (
+                "TypeVar",
+                "ParamSpec",
+                "TypeVarTuple",
+                "NewType",
+                "TypeAliasType",
+                "NamedTuple",
+                "TypedDict",
+            )
+        ),
+        *(f"enum.{name}" for name in ("Enum", "IntEnum", "StrEnum", "Flag", "IntFlag")),
+    }
+)
+_BUILTIN_TYPES = frozenset(
+    {
+        "bool",
+        "bytes",
+        "complex",
+        "dict",
+        "float",
+        "frozenset",
+        "int",
+        "list",
+        "object",
+        "set",
+        "str",
+        "tuple",
+        "type",
+    }
+)
 
 
-def _is_type_expression(value: ast.expr, type_names: set[str]) -> bool:
+def _is_type_expression(value: ast.expr, type_names: frozenset[str]) -> bool:
     if isinstance(value, ast.Name):
         return value.id in type_names
     if isinstance(value, ast.Attribute):

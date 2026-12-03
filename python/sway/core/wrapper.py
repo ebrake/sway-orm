@@ -99,7 +99,7 @@ _FUNCTIONS = (
     "migration_infer_name",
     "register_validator",
 )
-_NOOP_FUNCTIONS = {"migration_validate_extension_name", "register_validator"}
+_NOOP_FUNCTIONS = frozenset({"migration_validate_extension_name", "register_validator"})
 
 
 def _make_stub(name: str) -> Callable[..., Any]:

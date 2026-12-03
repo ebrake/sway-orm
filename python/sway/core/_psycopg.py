@@ -53,25 +53,27 @@ if TYPE_CHECKING:
     from sway.queries._result_set import ResultSet
 
 _MIN_POSTGRES = 180_000
-_BINDERS: dict[str, Callable[[Any], Any]] = {
-    "TinyInt": Int2,
-    "SmallInt": Int2,
-    "Int": Int4,
-    "BigInt": Int8,
-    "TinyUnsigned": Int2,
-    "SmallUnsigned": Int4,
-    "Unsigned": Int8,
-    "BigUnsigned": Int8,
-    "Float": Float4,
-    "Double": Float8,
-    "Decimal": Decimal,
-    "Uuid": UUID,
-    "ChronoDate": date.fromisoformat,
-    "ChronoDateTime": datetime.fromisoformat,
-    "ChronoDateTimeUtc": datetime.fromisoformat,
-    "ChronoTime": time.fromisoformat,
-    "Json": lambda value: Jsonb(value, dumps=str),
-}
+_BINDERS: frozendict[str, Callable[[Any], Any]] = frozendict(
+    {
+        "TinyInt": Int2,
+        "SmallInt": Int2,
+        "Int": Int4,
+        "BigInt": Int8,
+        "TinyUnsigned": Int2,
+        "SmallUnsigned": Int4,
+        "Unsigned": Int8,
+        "BigUnsigned": Int8,
+        "Float": Float4,
+        "Double": Float8,
+        "Decimal": Decimal,
+        "Uuid": UUID,
+        "ChronoDate": date.fromisoformat,
+        "ChronoDateTime": datetime.fromisoformat,
+        "ChronoDateTimeUtc": datetime.fromisoformat,
+        "ChronoTime": time.fromisoformat,
+        "Json": lambda value: Jsonb(value, dumps=str),
+    }
+)
 _ERROR_TYPES = (
     (psycopg.errors.UniqueViolation, wrapper.UniqueViolationError),
     (psycopg.errors.ForeignKeyViolation, wrapper.ForeignKeyViolationError),
@@ -79,29 +81,31 @@ _ERROR_TYPES = (
     (psycopg.errors.CheckViolation, wrapper.CheckViolationError),
     (psycopg.IntegrityError, wrapper.IntegrityError),
 )
-_PG_TYPES = {
-    "Bool": "bool",
-    "TinyInt": "int2",
-    "SmallInt": "int2",
-    "Int": "int4",
-    "BigInt": "int8",
-    "TinyUnsigned": "int2",
-    "SmallUnsigned": "int4",
-    "Unsigned": "int8",
-    "BigUnsigned": "int8",
-    "Float": "float4",
-    "Double": "float8",
-    "String": "text",
-    "Char": "text",
-    "Bytes": "bytea",
-    "Decimal": "numeric",
-    "Uuid": "uuid",
-    "Json": "jsonb",
-    "ChronoDate": "date",
-    "ChronoDateTime": "timestamp",
-    "ChronoDateTimeUtc": "timestamptz",
-    "ChronoTime": "time",
-}
+_PG_TYPES = frozendict(
+    {
+        "Bool": "bool",
+        "TinyInt": "int2",
+        "SmallInt": "int2",
+        "Int": "int4",
+        "BigInt": "int8",
+        "TinyUnsigned": "int2",
+        "SmallUnsigned": "int4",
+        "Unsigned": "int8",
+        "BigUnsigned": "int8",
+        "Float": "float4",
+        "Double": "float8",
+        "String": "text",
+        "Char": "text",
+        "Bytes": "bytea",
+        "Decimal": "numeric",
+        "Uuid": "uuid",
+        "Json": "jsonb",
+        "ChronoDate": "date",
+        "ChronoDateTime": "timestamp",
+        "ChronoDateTimeUtc": "timestamptz",
+        "ChronoTime": "time",
+    }
+)
 
 
 class _TypedNull:
@@ -147,16 +151,18 @@ def _temporal_loader(implementation: type[Loader]) -> type[Loader]:
     return PreservingLoader
 
 
-_TEMPORAL_LOADERS = {
-    name: _temporal_loader(loader)
-    for name, loader in (
-        ("date", DateLoader),
-        ("time", TimeLoader),
-        ("timetz", TimetzLoader),
-        ("timestamp", TimestampLoader),
-        ("timestamptz", TimestamptzLoader),
-    )
-}
+_TEMPORAL_LOADERS = frozendict(
+    {
+        name: _temporal_loader(loader)
+        for name, loader in (
+            ("date", DateLoader),
+            ("time", TimeLoader),
+            ("timetz", TimetzLoader),
+            ("timestamp", TimestampLoader),
+            ("timestamptz", TimestamptzLoader),
+        )
+    }
+)
 
 
 class _TextArrayLoader(ArrayLoader):
@@ -398,24 +404,26 @@ def _wire(value: Any) -> Any:
     return value
 
 
-_COLUMN_KINDS = {
-    1082: "date",
-    1083: "time",
-    1114: "datetime",
-    1184: "datetime",
-    1186: "timedelta",
-    1266: "time",
-    1700: "decimal",
-    2950: "uuid",
-    1182: "date[]",
-    1183: "time[]",
-    1115: "datetime[]",
-    1185: "datetime[]",
-    1187: "timedelta[]",
-    1270: "time[]",
-    1231: "decimal[]",
-    2951: "uuid[]",
-}
+_COLUMN_KINDS = frozendict(
+    {
+        1082: "date",
+        1083: "time",
+        1114: "datetime",
+        1184: "datetime",
+        1186: "timedelta",
+        1266: "time",
+        1700: "decimal",
+        2950: "uuid",
+        1182: "date[]",
+        1183: "time[]",
+        1115: "datetime[]",
+        1185: "datetime[]",
+        1187: "timedelta[]",
+        1270: "time[]",
+        1231: "decimal[]",
+        2951: "uuid[]",
+    }
+)
 _PLAIN_OIDS = frozenset({16, 17, 20, 21, 23, 25, 1042, 1043})
 
 

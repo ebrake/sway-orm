@@ -8,6 +8,8 @@
 - `import sway` no longer makes internal submodules such as `sway.core.types` available as attributes. Import them explicitly, for example `import sway.core.types`.
 - Set `EXTENSION_SCHEMA` in `sway_config.py` to install missing extensions into a named schema with `CREATE EXTENSION IF NOT EXISTS ... WITH SCHEMA`. Existing migrations follow the setting, and installed extensions are never moved. `apply_migrations()`, `rollback_migrations()`, `MigrationContext`, and `create_tables()` accept `extension_schema=`. [Extension schema](guide/migrations.md#extension-schema)
 - The Rust core ABI version is 7. Rebuild a source checkout with `make build-core-dev`.
+- `sway generate-stubs` types module constants written as `frozendict({...})` or `frozenset({...})`, for example `frozendict[str, int]`, instead of `Any`.
+- `sway.models.lookups.ARRAY_OPERATORS` is a read-only `frozendict`.
 
 ## 1.1.1
 

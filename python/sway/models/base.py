@@ -146,31 +146,37 @@ from sway.models.utils import (
 )
 
 # Only these annotations opt in to each tagged result type on model reads.
-_NATIVE_MODEL_TYPES: dict[str, tuple[type, ...]] = {
-    "uuid": (UUID,),
-    "decimal": (Decimal, int, float),
-    "date_time": (datetime,),
-    "date_time_utc": (datetime,),
-    "date": (date,),
-    "time": (time,),
-    "timedelta": (timedelta,),
-}
+_NATIVE_MODEL_TYPES: frozendict[str, tuple[type, ...]] = frozendict(
+    {
+        "uuid": (UUID,),
+        "decimal": (Decimal, int, float),
+        "date_time": (datetime,),
+        "date_time_utc": (datetime,),
+        "date": (date,),
+        "time": (time,),
+        "timedelta": (timedelta,),
+    }
+)
 
-_RETURNING_KEY_ADAPTERS = {
-    key_type: TypeAdapter(key_type)
-    for key_type in (UUID, Decimal, datetime, date, time, timedelta)
-}
+_RETURNING_KEY_ADAPTERS = frozendict(
+    {
+        key_type: TypeAdapter(key_type)
+        for key_type in (UUID, Decimal, datetime, date, time, timedelta)
+    }
+)
 
-_AGGREGATE_DESTINATION_KINDS: dict[type, str] = {
-    int: "int",
-    float: "float",
-    Decimal: "decimal",
-    timedelta: "timedelta",
-    datetime: "date_time",
-    date: "date",
-    time: "time",
-    UUID: "uuid",
-}
+_AGGREGATE_DESTINATION_KINDS: frozendict[type, str] = frozendict(
+    {
+        int: "int",
+        float: "float",
+        Decimal: "decimal",
+        timedelta: "timedelta",
+        datetime: "date_time",
+        date: "date",
+        time: "time",
+        UUID: "uuid",
+    }
+)
 
 
 def _pk_is_set(value: Any) -> bool:
