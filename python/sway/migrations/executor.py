@@ -198,6 +198,7 @@ async def apply_migrations(
     db_alias: str = "default",
     target: str | None = None,
     fake: bool = False,
+    extension_schema: str | None = None,
 ) -> list[str]:
     """Apply pending migrations to database.
 
@@ -206,6 +207,7 @@ async def apply_migrations(
         db_alias: Database connection alias
         target: Target migration name (if None, apply all pending)
         fake: If True, mark as applied without executing SQL
+        extension_schema: Schema for extensions ensure_extension installs
 
     Returns:
         List of applied migration names
@@ -281,6 +283,7 @@ async def apply_migrations(
                     dialect=dialect,
                     db_conn=db_conn,
                     schema_state=schema_state,
+                    extension_schema=extension_schema,
                 )
 
                 # Execute upgrade (collects SQL statements)
@@ -343,6 +346,7 @@ async def rollback_migration(
     migrations_dir: str = "migrations",
     db_alias: str = "default",
     fake: bool = False,
+    extension_schema: str | None = None,
 ) -> None:
     """Roll back a single migration.
 
@@ -351,6 +355,7 @@ async def rollback_migration(
         migrations_dir: Path to migrations directory
         db_alias: Database connection alias
         fake: If True, remove from history without executing SQL
+        extension_schema: Schema for extensions a downgrade's ensure_extension installs
     """
     migration_path = Path(migrations_dir) / f"{migration_name}.py"
     if not migration_path.exists():
@@ -393,6 +398,7 @@ async def rollback_migration(
                 dialect=dialect,
                 db_conn=db_conn,
                 schema_state=schema_state,
+                extension_schema=extension_schema,
             )
 
             # Execute downgrade (collects SQL statements)
@@ -413,6 +419,7 @@ async def rollback_migrations(
     migrations_dir: str = "migrations",
     db_alias: str = "default",
     fake: bool = False,
+    extension_schema: str | None = None,
 ) -> list[str]:
     """Roll back last N migrations.
 
@@ -421,6 +428,7 @@ async def rollback_migrations(
         migrations_dir: Path to migrations directory
         db_alias: Database connection alias
         fake: If True, remove from history without executing SQL
+        extension_schema: Schema for extensions a downgrade's ensure_extension installs
 
     Returns:
         List of rolled back migration names
@@ -437,7 +445,13 @@ async def rollback_migrations(
 
     rolled_back = []
     for migration_name in to_rollback:
-        await rollback_migration(migration_name, migrations_dir, db_alias, fake)
+        await rollback_migration(
+            migration_name,
+            migrations_dir,
+            db_alias,
+            fake,
+            extension_schema=extension_schema,
+        )
         rolled_back.append(migration_name)
 
     return rolled_back

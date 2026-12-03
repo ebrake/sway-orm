@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -252,30 +253,91 @@ def test_squash_preserves_extension_requirements(tmp_path):
     assert "ctx.ensure_extension('pg_trgm')" in result.new_file.read_text()
 
 
-def test_extension_execute_context_updates_replay_without_sql_for_removal():
+INSTALL_SQL = {
+    None: 'CREATE EXTENSION IF NOT EXISTS "pg_trgm"',
+    "extensions": 'CREATE EXTENSION IF NOT EXISTS "pg_trgm" WITH SCHEMA "extensions"',
+}
+
+
+@pytest.mark.parametrize("extension_schema", list(INSTALL_SQL))
+def test_extension_execute_context_updates_replay_without_sql_for_removal(
+    extension_schema,
+):
     state = SchemaState()
-    ctx = MigrationContext(schema_state=state)
+    ctx = MigrationContext(schema_state=state, extension_schema=extension_schema)
     ctx.ensure_extension("pg_trgm")
+    assert ctx._sql_statements == [INSTALL_SQL[extension_schema]]
     assert state.to_snapshot()["extensions"] == ["pg_trgm"]
     ctx.remove_extension_requirement("pg_trgm")
     assert "extensions" not in state.to_snapshot()
     ctx.ensure_extension("pg_trgm")
     ctx.drop_extension("pg_trgm")
+    assert ctx._sql_statements[1:] == [
+        INSTALL_SQL[extension_schema],
+        'DROP EXTENSION "pg_trgm" RESTRICT',
+    ]
     assert "extensions" not in state.to_snapshot()
+
+    # Migration files and replay only ever see the bare requirement.
+    collect = MigrationContext(mode="collect", extension_schema=extension_schema)
+    collect.ensure_extension("pg_trgm")
+    assert collect.get_collected_operations() == [
+        {"type": "ensure_extension", "name": "pg_trgm"}
+    ]
+
+
+def test_invalid_extension_schema_fails_before_any_sql():
+    ctx = MigrationContext(schema_state=SchemaState(), extension_schema="My Schema")
+    with pytest.raises(ValueError, match="invalid extension schema"):
+        ctx.ensure_extension("pg_trgm")
+    assert ctx._sql_statements == []
+
+
+def test_configured_extension_schema_reaches_sqlmigrate(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    import sway.cli.migrations as cli
+    from sway.migrations.config import generate_config_file, load_config
+
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    (migrations / "0001_extensions.py").write_text(
+        "def upgrade(ctx):\n    ctx.ensure_extension('pg_trgm')\n"
+    )
+    (tmp_path / "sway_config.py").write_text(
+        generate_config_file(
+            [], migrations_dir=str(migrations), extension_schema="extensions"
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.delitem(sys.modules, "sway_config", raising=False)
+    try:
+        config = load_config()
+    finally:
+        sys.modules.pop("sway_config", None)
+    assert config is not None
+    assert config.extension_schema == "extensions"
+
+    monkeypatch.setattr(cli, "load_config_or_exit", lambda: config)
+    result = CliRunner().invoke(cli.app, ["sqlmigrate", "0001_extensions"])
+    assert result.exit_code == 0, result.output
+    assert INSTALL_SQL["extensions"] in result.output
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("extension_schema", list(INSTALL_SQL))
 async def test_create_tables_installs_extensions_first_and_drop_preserves_them(
-    monkeypatch,
+    monkeypatch, extension_schema
 ):
     extension_model(trigram=True)
     execute = AsyncMock()
     monkeypatch.setattr("sway.db.schema.execute_raw", execute)
     database = Mock(spec=AsyncDatabase)
     database.url = "postgresql://localhost/test"
-    await create_tables(database)
+    await create_tables(database, extension_schema=extension_schema)
     statements = [call.args[0] for call in execute.await_args_list]
-    assert statements[0] == 'CREATE EXTENSION IF NOT EXISTS "pg_trgm"'
+    assert statements[0] == INSTALL_SQL[extension_schema]
     assert statements[1].startswith('CREATE TABLE "extension_docs"')
     assert any("gin_trgm_ops" in sql for sql in statements[2:])
     execute.reset_mock()

@@ -1195,7 +1195,9 @@ def test_sqlmigrate_resolves_manual_drop_and_matches_execution(tmp_path, monkeyp
     monkeypatch.setattr(
         cli,
         "load_config_or_exit",
-        lambda: SimpleNamespace(migrations_dir=tmp_path, dialect="postgres"),
+        lambda: SimpleNamespace(
+            migrations_dir=tmp_path, dialect="postgres", extension_schema=None
+        ),
     )
     result = CliRunner().invoke(
         cli.app, ["sqlmigrate", "0002_drop"], terminal_width=180

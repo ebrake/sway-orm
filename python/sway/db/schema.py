@@ -7,14 +7,16 @@ from typing import TYPE_CHECKING, Any
 
 lazy from sway.core import migration_compute_diff, migration_to_sql
 lazy from sway.migrations.extract import extract_current_schema
-lazy from sway.migrations.utils import detect_dialect
+lazy from sway.migrations.utils import detect_dialect, with_extension_schema
 lazy from sway.queries.raw import execute_raw
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase
 
 
-async def create_tables(database: AsyncDatabase) -> None:
+async def create_tables(
+    database: AsyncDatabase, *, extension_schema: str | None = None
+) -> None:
     """Create all tables for registered models.
 
     Generates dialect-aware DDL via sea-query and executes it.
@@ -22,12 +24,15 @@ async def create_tables(database: AsyncDatabase) -> None:
 
     Args:
         database: Connected AsyncDatabase instance.
+        extension_schema: Schema for required extensions that are missing.
+            None uses the first schema in the search path.
     """
     dialect = detect_dialect(database.url)
     current = extract_current_schema(dialect=dialect)
     empty: dict[str, Any] = {"version": 1, "tables": {}}
-    ops_json = migration_compute_diff(json.dumps(empty), json.dumps(current))
-    statements = migration_to_sql(ops_json, dialect)
+    ops = json.loads(migration_compute_diff(json.dumps(empty), json.dumps(current)))
+    ops = [with_extension_schema(op, extension_schema) for op in ops]
+    statements = migration_to_sql(json.dumps(ops), dialect)
     if any(table.get("hypertable") for table in current["tables"].values()):
         from sway.db.transaction import AsyncTransaction
 

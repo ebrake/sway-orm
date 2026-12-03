@@ -6,6 +6,8 @@
 - A missing Psycopg or libpq now raises `ImportError` at the first database call instead of at `import sway`. A stale Rust core prints its warning when models or queries are first used.
 - Sway runs under `-X lazy_imports=all` (or `PYTHON_LAZY_IMPORTS=all`). The `sway` CLI keeps its commands, and `makemigrations` finds models that a package re-exports from its submodules.
 - `import sway` no longer makes internal submodules such as `sway.core.types` available as attributes. Import them explicitly, for example `import sway.core.types`.
+- Set `EXTENSION_SCHEMA` in `sway_config.py` to install missing extensions into a named schema with `CREATE EXTENSION IF NOT EXISTS ... WITH SCHEMA`. Existing migrations follow the setting, and installed extensions are never moved. `apply_migrations()`, `rollback_migrations()`, `MigrationContext`, and `create_tables()` accept `extension_schema=`. [Extension schema](guide/migrations.md#extension-schema)
+- The Rust core ABI version is 7. Rebuild a source checkout with `make build-core-dev`.
 
 ## 1.1.1
 

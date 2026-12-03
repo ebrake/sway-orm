@@ -43,6 +43,7 @@ class MigrationContext:
         dialect: str | None = None,
         db_conn: DatabaseConnection | None = None,
         schema_state: SchemaState | None = None,
+        extension_schema: str | None = None,
     ) -> None:
         """Initialize migration context.
 
@@ -52,6 +53,8 @@ class MigrationContext:
             dialect: Database dialect (postgres)
             db_conn: Database connection (for execute mode)
             schema_state: Schema state, updated after each operation for SQL resolution
+            extension_schema: Schema that ``ensure_extension`` installs a missing
+                extension into. None uses the first schema in the search path.
         """
         self._mode = mode
         self._db_alias = db_alias
@@ -61,6 +64,7 @@ class MigrationContext:
         validate_dialect(self._dialect)
         self._db_conn = db_conn
         self._schema_state = schema_state
+        self._extension_schema = extension_schema
         self._operations: list[dict[str, Any]] = []
         self._raw_sql_seen = False
         self._sql_statements: list[str] = []
@@ -77,15 +81,24 @@ class MigrationContext:
         return self._dialect
 
     def _extension_op(self, kind: str, name: str) -> None:
+        from sway.migrations.utils import with_extension_schema
+
         migration_validate_extension_name(name)
         op = {"type": kind, "name": name}
         if self._mode == "collect":
             self._operations.append(op)
         else:
-            self._execute_operation(op)
+            self._execute_operation(
+                with_extension_schema(op, self._extension_schema), replay_op=op
+            )
 
     def ensure_extension(self, name: str) -> None:
-        """Declare a requirement and install the extension if it is absent."""
+        """Declare a requirement and install the extension if it is absent.
+
+        A missing extension is installed into the configured extension schema,
+        or the first schema in the search path when none is configured. An
+        installed extension is never moved.
+        """
         self._extension_op("ensure_extension", name)
 
     def remove_extension_requirement(self, name: str) -> None:

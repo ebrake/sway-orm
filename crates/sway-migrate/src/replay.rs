@@ -266,7 +266,9 @@ fn apply(
     retained: Option<&mut BTreeSet<(String, String)>>,
 ) -> Result<()> {
     match op {
-        MigrationOp::EnsureExtension { name } => {
+        // A requirement is the name alone: where the extension is installed
+        // is a property of the database, not of the schema state.
+        MigrationOp::EnsureExtension { name, .. } => {
             state.extensions.insert(name.clone());
         }
         MigrationOp::RemoveExtensionRequirement { name } | MigrationOp::DropExtension { name } => {
@@ -912,9 +914,16 @@ mod extension_tests {
     fn ensure_remove_and_drop_extension_requirements() {
         let mut state = Snapshot::new();
         let name = || "pg_trgm".to_string().try_into().unwrap();
-        let ensure = MigrationOp::EnsureExtension { name: name() };
+        let ensure = MigrationOp::EnsureExtension {
+            name: name(),
+            schema: None,
+        };
+        let ensure_in_schema = MigrationOp::EnsureExtension {
+            name: name(),
+            schema: Some("extensions".to_string().try_into().unwrap()),
+        };
         apply_operation(&mut state, &ensure).unwrap();
-        apply_operation(&mut state, &ensure).unwrap();
+        apply_operation(&mut state, &ensure_in_schema).unwrap();
         assert_eq!(state.extensions.len(), 1);
         let remove = MigrationOp::RemoveExtensionRequirement { name: name() };
         apply_operation(&mut state, &remove).unwrap();

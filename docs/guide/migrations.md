@@ -320,6 +320,29 @@ operator classes or types remain while those objects are used, even after an
 explicit declaration is removed. To uninstall deliberately, first remove
 dependent objects and then write `ctx.drop_extension("pg_trgm")` in a migration.
 
+### Extension schema
+
+PostgreSQL installs an extension into one schema of the database, and an
+unqualified `CREATE EXTENSION` uses the first schema in the search path. Set
+`EXTENSION_SCHEMA` in `sway_config.py` to install every missing extension into
+a named schema instead, so fresh databases match the ones you already run:
+
+```python
+EXTENSION_SCHEMA = "public"
+```
+
+`ensure_extension` then runs `CREATE EXTENSION IF NOT EXISTS "pg_trgm" WITH
+SCHEMA "public"`. The schema must already exist, and the migration role needs
+`CREATE` on it. `migrate`, rollbacks, and `sqlmigrate` use the setting; pass
+`extension_schema=` to `apply_migrations()`, `rollback_migrations()`,
+`MigrationContext`, or `create_tables()` when you call them directly.
+
+The setting applies when SQL runs, not to migration files, so existing
+migrations follow it without changes. An installed extension is never moved:
+`IF NOT EXISTS` matches the name alone. Relocate one deliberately with
+`ALTER EXTENSION ... SET SCHEMA` if the extension supports it. The setting
+accepts a lowercase unquoted name (`[a-z_][a-z0-9_]*`).
+
 ## Supported Operations
 
 All operations are called on the `ctx` (MigrationContext) object passed to `upgrade()` and `downgrade()`.
@@ -416,8 +439,10 @@ ctx.ensure_extension("pg_trgm")
 ```
 
 Records an extension requirement and runs `CREATE EXTENSION IF NOT EXISTS
-"pg_trgm"`. Generated downgrades use `ctx.remove_extension_requirement(...)`,
-preserving an extension that may have been installed before the migration.
+"pg_trgm"`, adding `WITH SCHEMA` when an
+[extension schema](#extension-schema) is configured. Generated downgrades use
+`ctx.remove_extension_requirement(...)`, preserving an extension that may have
+been installed before the migration.
 
 ### Remove Extension Requirement
 

@@ -12,12 +12,16 @@ PostgreSQL server do not collide.
 from __future__ import annotations
 
 import uuid
+from contextlib import closing
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
+import psycopg2
 import pytest
 import pytest_asyncio
+from psycopg2 import sql
 
 from sway import AsyncDatabase, Coalesce, Field, Hypertable, Index, Lower, Model, disconnect_all
 from sway.core.wrapper import ForeignKeyViolationError
@@ -1047,7 +1051,73 @@ class TestIndexNamesAndRenamesE2E:
         TestExpressionIndexE2E._assert_no_pending_diff(tmp_path, After, dialect)
 
 
+@pytest_asyncio.fixture
+async def isolated_db(postgres_url):
+    """A database of its own from template0.
+
+    Extensions belong to a database, not a schema, so a placement check must
+    not share a database with tests that install the same extension.
+    """
+    name = "extension_schema_" + uuid.uuid4().hex[:12]
+    identifier = sql.Identifier(name)
+
+    def admin(statement):
+        with closing(psycopg2.connect(postgres_url)) as conn:
+            conn.autocommit = True
+            with conn.cursor() as cursor:
+                cursor.execute(statement)
+
+    try:
+        admin(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(identifier))
+    except psycopg2.errors.InsufficientPrivilege:
+        pytest.skip("requires CREATEDB")
+    database = AsyncDatabase(
+        urlunsplit(urlsplit(postgres_url)._replace(path="/" + name)),
+        name=name,
+        overwrite=True,
+    )
+    await database.connect()
+    clear_registry()
+    try:
+        yield database
+    finally:
+        await disconnect_all()
+        admin(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(identifier))
+
+
 class TestDeclaredExtensions:
+    @pytest.mark.asyncio
+    async def test_extension_schema_places_missing_extensions_only(
+        self, isolated_db, tmp_path
+    ):
+        database = isolated_db
+        for statement in [
+            "CREATE SCHEMA extensions",
+            "CREATE SCHEMA app",
+            "CREATE EXTENSION pgcrypto WITH SCHEMA app",
+        ]:
+            await execute_raw(statement, using=database.name)
+        (tmp_path / "0001_extensions.py").write_text(
+            "depends_on = None\n\ndef upgrade(ctx):\n"
+            "    ctx.ensure_extension('pg_trgm')\n"
+            "    ctx.ensure_extension('pgcrypto')\n"
+        )
+
+        await apply_migrations(
+            str(tmp_path), database.name, extension_schema="extensions"
+        )
+
+        rows = await execute_raw(
+            "SELECT e.extname, n.nspname FROM pg_extension e "
+            "JOIN pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname IN ('pg_trgm', 'pgcrypto') ORDER BY e.extname",
+            using=database.name,
+        )
+        assert [(row["extname"], row["nspname"]) for row in rows] == [
+            ("pg_trgm", "extensions"),
+            ("pgcrypto", "app"),
+        ]
+
     @pytest.mark.asyncio
     async def test_extension_migrates_survives_rollback_and_can_be_explicitly_dropped(
         self, empty_db, tmp_path

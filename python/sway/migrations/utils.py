@@ -125,6 +125,17 @@ def normalize_field_dict(field: dict) -> dict:
     return normalized
 
 
+def with_extension_schema(op: dict[str, Any], schema: str | None) -> dict[str, Any]:
+    """Return ``op`` naming ``schema`` for a missing extension, when both apply.
+
+    The schema shapes the rendered SQL only. Migration files, collected
+    operations, and replay state keep the bare requirement.
+    """
+    if schema is None or op.get("type") != "ensure_extension":
+        return op
+    return {**op, "schema": schema}
+
+
 def op_uses_legacy_fields(op: dict) -> bool:
     """True if the operation carries any field dict in the legacy form."""
     return any("column_type" not in f for f in _iter_field_dicts(op))

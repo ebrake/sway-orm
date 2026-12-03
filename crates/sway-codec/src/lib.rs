@@ -62,7 +62,7 @@ use thiserror::Error;
 pub mod extensions;
 pub mod migration;
 
-pub use extensions::{extension_for_opclass, extension_for_type, ExtensionName};
+pub use extensions::{extension_for_opclass, extension_for_type, ExtensionName, ExtensionSchema};
 pub use migration::{
     primary_key_name, unique_constraint_name, validate_key_columns, validate_model_key, CheckDef,
     EnumFieldRef, FieldDef, ForeignKeyDef, HypertableDef, IndexDef, IndexKey, KeyEffects,

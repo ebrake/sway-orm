@@ -8,17 +8,25 @@ use std::fmt;
 #[serde(try_from = "String", into = "String")]
 pub struct ExtensionName(String);
 
+/// Whether `value` is at most 63 bytes, starts with `[a-z_]` and continues with
+/// `[a-z0-9_]` or one of `extra`. Such a name contains no double quote, so
+/// rendering it inside double quotes needs no escaping.
+fn is_lowercase_identifier(value: &str, extra: &[u8]) -> bool {
+    let mut bytes = value.bytes();
+    value.len() <= 63
+        && bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
+        && bytes.all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || extra.contains(&b)
+        })
+}
+
 impl TryFrom<String> for ExtensionName {
     type Error = String;
 
     fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
-        let mut bytes = value.bytes();
-        if value.len() <= 63
-            && bytes
-                .next()
-                .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
-            && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-        {
+        if is_lowercase_identifier(&value, b"-") {
             Ok(Self(value))
         } else {
             Err(format!(
@@ -42,6 +50,46 @@ impl ExtensionName {
 }
 
 impl fmt::Display for ExtensionName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The schema `ensure_extension` installs a missing extension into, when one
+/// is configured. A lowercase unquoted PostgreSQL identifier, validated at
+/// every JSON boundary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+pub struct ExtensionSchema(String);
+
+impl TryFrom<String> for ExtensionSchema {
+    type Error = String;
+
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        if is_lowercase_identifier(&value, b"") {
+            Ok(Self(value))
+        } else {
+            Err(format!(
+                "invalid extension schema {value:?}: expected [a-z_][a-z0-9_]*, at most 63 bytes"
+            ))
+        }
+    }
+}
+
+impl From<ExtensionSchema> for String {
+    fn from(value: ExtensionSchema) -> Self {
+        value.0
+    }
+}
+
+impl ExtensionSchema {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ExtensionSchema {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -162,6 +210,31 @@ fn type_name(db_type: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::{MigrationOp, Snapshot};
+
+    #[test]
+    fn extension_schemas_are_optional_and_validated_at_json_boundaries() {
+        let legacy = serde_json::json!({"type": "ensure_extension", "name": "pg_trgm"});
+        let parsed: MigrationOp = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), legacy);
+        for schema in ["public", "extensions", "_ext", &"a".repeat(63)] {
+            let op = serde_json::json!({"type": "ensure_extension", "name": "pg_trgm", "schema": schema});
+            let parsed: MigrationOp = serde_json::from_value(op.clone()).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), op);
+        }
+        for schema in [
+            "",
+            "Public",
+            "a\"b",
+            "my schema",
+            "uuid-ossp",
+            "1abc",
+            &"a".repeat(64),
+        ] {
+            assert!(ExtensionSchema::try_from(schema.to_string()).is_err());
+            let op = serde_json::json!({"type": "ensure_extension", "name": "pg_trgm", "schema": schema});
+            assert!(serde_json::from_value::<MigrationOp>(op).is_err());
+        }
+    }
 
     #[test]
     fn extension_names_are_validated_at_json_boundaries() {
