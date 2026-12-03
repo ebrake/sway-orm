@@ -1,7 +1,7 @@
 """Migration context for upgrade/downgrade operations."""
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from sway._msgpack import msgpack
 from sway.core.ir import build_raw_sql_ir
@@ -659,7 +659,9 @@ class MigrationContext:
             for sql in self._sql_statements:
                 sql_ir = build_raw_sql_ir(sql=sql)
                 if tx_id is not None:
-                    ir_bytes = msgpack.packb(sql_ir, default=_msgpack_encoder)
+                    ir_bytes = cast(
+                        bytes, msgpack.packb(sql_ir, default=_msgpack_encoder)
+                    )
                     await execute_in_transaction(self._db_conn.name, tx_id, ir_bytes)
                 else:
                     await self._db_conn.execute(sql_ir)

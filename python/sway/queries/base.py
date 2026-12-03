@@ -254,12 +254,12 @@ def _resolve_pool_name(
         else:
             # Unknown client type, try to get name attribute
             if hasattr(client, "name"):
-                return str(client.name)
-            elif hasattr(client, "_database") and hasattr(client._database, "name"):
-                return str(client._database.name)
-            else:
-                ctype = type(client).__name__
-                raise ManagerError(f"Cannot determine pool name from client: {ctype}")
+                return str(getattr(client, "name"))
+            database = getattr(client, "_database", None)
+            if hasattr(database, "name"):
+                return str(getattr(database, "name"))
+            ctype = type(client).__name__
+            raise ManagerError(f"Cannot determine pool name from client: {ctype}")
 
     # Use alias
     return using or "default"

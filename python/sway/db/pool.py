@@ -7,7 +7,7 @@ per-connection prepared statement cache.
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 lazy import asyncio
 
 from sway._msgpack import msgpack
@@ -224,7 +224,7 @@ class AsyncDatabase:
             raise RuntimeError(
                 f"Database '{self.name}' not connected. Call connect() first."
             )
-        packed: bytes = msgpack.packb(ir, default=_msgpack_encoder)
+        packed = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
         return packed
 
     async def __aenter__(self) -> AsyncDatabase:

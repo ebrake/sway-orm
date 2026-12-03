@@ -11,9 +11,7 @@ from sway.core import wrapper
 from .registry import get_connection
 
 try:
-    _ListenerFailed: type[RuntimeError] = import_module(
-        "sway._sway_core"
-    )._ListenerFailed
+    _ListenerFailed = import_module("sway._sway_core")._ListenerFailed
 except ImportError, AttributeError:
 
     class _ListenerFailed(RuntimeError):  # type: ignore[no-redef]

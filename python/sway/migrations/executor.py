@@ -1,7 +1,7 @@
 """Migration executor - applies migrations to database."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from sway._msgpack import msgpack
 from sway.core.ir import build_raw_sql_ir
@@ -91,7 +91,7 @@ async def _acquire_migration_lock(
     try:
         sql = f"SELECT pg_try_advisory_lock({MIGRATION_LOCK_KEY})"
         ir = build_raw_sql_ir(sql=sql)
-        ir_bytes = msgpack.packb(ir, default=_msgpack_encoder)
+        ir_bytes = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
         result_bytes = await execute_in_transaction(db_conn.name, tx_id, ir_bytes)
         result = parse_query_result(result_bytes)
         if result and result[0].get("pg_try_advisory_lock", False):
@@ -123,7 +123,7 @@ async def _release_migration_lock(
     try:
         sql = f"SELECT pg_advisory_unlock({MIGRATION_LOCK_KEY})"
         ir = build_raw_sql_ir(sql=sql)
-        ir_bytes = msgpack.packb(ir, default=_msgpack_encoder)
+        ir_bytes = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
         await execute_in_transaction(db_conn.name, lock_tx_id, ir_bytes)
 
         await commit_transaction(lock_tx_id)

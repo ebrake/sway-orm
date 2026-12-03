@@ -517,13 +517,13 @@ class _DatabaseSchemas:
             )
             # BaseModel.__init__ reads the validator from self, so nested
             # constructors keep the class validator and their application aliases.
-            instance.__dict__["__pydantic_validator__"] = initializer
+            instance.__dict__["__pydantic_validator__"] = initializer  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
             slot = _InitResult(instance, instance, row)
             token = _INIT_RESULT.set(slot)
             try:
                 type(instance).__init__(instance, **row)
             finally:
-                instance.__dict__.pop("__pydantic_validator__", None)
+                instance.__dict__.pop("__pydantic_validator__", None)  # pyright: ignore[reportAttributeAccessIssue] (https://github.com/microsoft/pyright/issues/11548)
                 _INIT_RESULT.reset(token)
             if built is None and pk_field is None:
                 return slot.result

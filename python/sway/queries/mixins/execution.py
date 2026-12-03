@@ -7,7 +7,7 @@ Model.model_config - no sanitization needed.
 
 from collections.abc import Coroutine, Mapping, Sequence
 from functools import cache
-from typing import Any, Generic, Self, TypeVar
+from typing import Any, Generic, Self, TypeVar, cast
 from uuid import UUID
 
 from pydantic import AliasChoices, AliasPath, TypeAdapter
@@ -82,7 +82,7 @@ def _prefetch_key(
 
 @cache
 def _link_adapter(source: Any, target: Any) -> TypeAdapter:
-    return TypeAdapter(list[tuple[source, target]])
+    return TypeAdapter(list[tuple[source, target]])  # pyright: ignore[reportInvalidTypeForm]
 
 
 def _plain_link_adapter(
@@ -241,7 +241,7 @@ def _filter_prefetch_key(
 @cache
 def _match_adapter(model: type[Model], field: str) -> TypeAdapter[list[Any]]:
     annotation: Any = model.model_fields[field].annotation
-    return TypeAdapter(list[annotation | None])
+    return TypeAdapter(list[annotation | None])  # pyright: ignore[reportInvalidTypeForm]
 
 
 def _matched_values(
@@ -251,7 +251,7 @@ def _matched_values(
     # sidecar. The native grouping then uses the original FK values.
     if label is None or label not in result.columns:
         return None
-    return _match_adapter(model, key.name).validate_python(
+    return _match_adapter(model, key.name).validate_python(  # pyright: ignore[reportArgumentType] (a class is hashable even if its instances are not)
         result.column(result.columns.index(label))
     )
 
@@ -276,7 +276,7 @@ def _attach_prefetch(
         if setter is not None:
             setter(parent, list(values))
         else:
-            parent.__dict__[relation] = list(values)
+            parent.__dict__[relation] = list(values)  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
 
 
 def _merge_relation_columns(
@@ -473,7 +473,7 @@ class ExecutionMixin(Generic[TModel]):
         joined_dicts = getattr(result, "joined_dicts", None) if prefixes else None
         rows: list[dict[str, Any]]
         if callable(joined_dicts):
-            rows = joined_dicts(columns)
+            rows = cast("list[dict[str, Any]]", joined_dicts(columns))
         else:
             rows = result.dicts(columns)
             _merge_relation_columns(rows, result, prefixes)
@@ -808,7 +808,7 @@ class ExecutionMixin(Generic[TModel]):
                 parents = instances_by_path.get(spec.parent_path or "")
                 if compact and parents is not None:
                     for joined_parent, ref in zip(parents, refs, strict=True):
-                        joined_parent.__dict__[spec.attr_name] = (
+                        joined_parent.__dict__[spec.attr_name] = (  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
                             instances[ref] if ref is not None else None
                         )
                         joined_parent.__pydantic_fields_set__.add(spec.attr_name)
@@ -826,7 +826,7 @@ class ExecutionMixin(Generic[TModel]):
                 if parent is None:
                     continue
                 # JOINs populate the relation without assigning its FK column.
-                parent.__dict__[spec.attr_name] = (
+                parent.__dict__[spec.attr_name] = (  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
                     instances[ref] if ref is not None else None
                 )
                 parent.__pydantic_fields_set__.add(spec.attr_name)

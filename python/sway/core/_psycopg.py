@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 _MIN_POSTGRES = 180_000
 _BINDERS: frozendict[str, Callable[[Any], Any]] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         "TinyInt": Int2,
         "SmallInt": Int2,
         "Int": Int4,
@@ -80,7 +80,7 @@ _ERROR_TYPES = (
     (psycopg.IntegrityError, wrapper.IntegrityError),
 )
 _PG_TYPES = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         "Bool": "bool",
         "TinyInt": "int2",
         "SmallInt": "int2",
@@ -150,7 +150,7 @@ def _temporal_loader(implementation: type[Loader]) -> type[Loader]:
 
 
 _TEMPORAL_LOADERS = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         name: _temporal_loader(loader)
         for name, loader in (
             ("date", DateLoader),
@@ -403,7 +403,7 @@ def _wire(value: Any) -> Any:
 
 
 _COLUMN_KINDS = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         1082: "date",
         1083: "time",
         1114: "datetime",

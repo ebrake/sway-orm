@@ -3,7 +3,7 @@
 from collections.abc import Container
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast
 
 from sway._msgpack import msgpack
 from sway.core import ir
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 # Lookup → SQL operator mapping for annotation fields in HAVING
 _HAVING_LOOKUP_OPS: frozendict[str, str] = frozendict(
-    {
+    {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
         "exact": "=",
         "gt": ">",
         "gte": ">=",
@@ -264,7 +264,8 @@ class AggregationMixin(Generic[TModel]):
 
         python_type = meta.python_type
         if legacy_duration:
-            return timedelta(seconds=value) if python_type is timedelta else value
+            seconds = cast(float, value)
+            return timedelta(seconds=seconds) if python_type is timedelta else value
         if python_type is timedelta:
             if agg_class is Sum:
                 return timedelta(microseconds=int(value))

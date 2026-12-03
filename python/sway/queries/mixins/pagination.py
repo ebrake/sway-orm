@@ -129,7 +129,7 @@ class PaginationMixin(Generic[TModel]):
             stop = key.stop
             if stop is None:
                 raise ValueError("Slicing a Query requires an end index")
-            if start < 0 or (stop is not None and stop < 0):
+            if start < 0 or stop < 0:
                 raise ValueError("Negative slicing is not supported")
             clone = self.offset(start)
             length = max(0, stop - start)

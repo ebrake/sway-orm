@@ -39,7 +39,7 @@ Functions:
 from collections.abc import Collection, Iterable
 from typing import Any, TypeVar
 
-from pydantic.fields import PydanticUndefined
+from pydantic_core import PydanticUndefined
 
 from sway.exceptions import ManagerError
 from sway.models.db_schema import _dump_db_fields
@@ -54,7 +54,7 @@ def _prepare_fk_columns(instance: Model, columns: Collection[str] | None) -> Non
     if not links:
         return
 
-    values = instance.__dict__
+    values: dict[str, Any] = instance.__dict__  # pyright: ignore[reportAssignmentType] (https://github.com/microsoft/pyright/issues/11548)
     for name, (relation, column, target_field) in links.items():
         if (
             name != relation

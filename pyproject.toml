@@ -144,3 +144,13 @@ warn_return_any = true
 warn_unused_ignores = true
 disallow_untyped_defs = true
 exclude = ["^python/sway/tests/", "^build/"]
+
+# pyright configuration (library only; the typecheck tests write their own)
+[tool.pyright]
+include = ["python/sway"]
+exclude = ["python/sway/tests", "**/__pycache__"]
+# Resolve sway from source when the package is not installed (CI lint job).
+extraPaths = ["python"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.15"

@@ -1,7 +1,7 @@
 """Debug mixin for query building."""
 
 from collections.abc import Coroutine
-from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast
 
 from sway._msgpack import msgpack
 from sway.db.pool import _msgpack_encoder
@@ -59,7 +59,7 @@ class DebugMixin(Generic[TModel]):
             # params = [("BigInt", 18)]
         """
         query_ir = self.to_ir()
-        ir_bytes = msgpack.packb(query_ir, default=_msgpack_encoder)
+        ir_bytes = cast(bytes, msgpack.packb(query_ir, default=_msgpack_encoder))
         result: tuple[str, list[Any]] = render_sql_debug(ir_bytes, dialect, with_types)
         return result
 
@@ -108,7 +108,7 @@ class DebugMixin(Generic[TModel]):
             pool_name = _resolve_pool_name(using, client)
 
             query_ir = self.to_ir()
-            ir_bytes = msgpack.packb(query_ir, default=_msgpack_encoder)
+            ir_bytes = cast(bytes, msgpack.packb(query_ir, default=_msgpack_encoder))
 
             # Call Rust explain function
             plan: str = await explain_query(

@@ -1,6 +1,7 @@
 """Native rows and the adapter for MessagePack-only clients."""
 
-from typing import TYPE_CHECKING, Any, Protocol
+from collections.abc import Awaitable
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from sway._msgpack import msgpack
 from sway.queries._result_types import _RESULT_KINDS, convert_column, convert_rows
@@ -26,7 +27,9 @@ def fetch_join_relation(
 ) -> JoinRelationResult | None:
     nested_relation = getattr(result, "nested_relation", None)
     if parent_prefix is not None and callable(nested_relation):
-        compact: JoinRelationResult | None = nested_relation(prefix, parent_prefix)
+        compact = cast(
+            "JoinRelationResult | None", nested_relation(prefix, parent_prefix)
+        )
         if compact is not None:
             return compact
     return result.relation(prefix)
@@ -235,9 +238,10 @@ def project_rows(
     project = getattr(result, "project_dicts", None)
     if callable(project):
         if not skip:
-            return project(mapped), set(mapped)
+            return cast("list[dict[str, Any]]", project(mapped)), set(mapped)
         keys = [None if i in skip else key for i, key in enumerate(mapped)]
-        return project(keys), {key for key in keys if key is not None}
+        rows = cast("list[dict[str, Any]]", project(keys))
+        return rows, {key for key in keys if key is not None}
     if isinstance(result, MsgpackResultSet) and result.legacy_rows is not None:
         rows = result.legacy_rows
         if legacy_labels:
@@ -260,7 +264,7 @@ async def fetch_result(client: SupportsExecute, ir: dict[str, Any]) -> ResultSet
         else None
     )
     if callable(execute_rows):
-        result: ResultSet = await execute_rows(ir)
+        result = await cast("Awaitable[ResultSet]", execute_rows(ir))
         return result
     return await fetch_msgpack_result(client, ir)
 
