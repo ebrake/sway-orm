@@ -45,7 +45,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sway.core import close_all_pools
+lazy from sway.core import close_all_pools
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase

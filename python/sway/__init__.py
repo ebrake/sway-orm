@@ -52,8 +52,8 @@ Example:
 
 import warnings
 
-from sway import db
-from sway.db import (
+lazy from sway import db
+lazy from sway.db import (
     AsyncDatabase,
     PoolSettings,
     TransactionTimeoutError,
@@ -64,7 +64,7 @@ from sway.db import (
     get_connection,
     register_connection,
 )
-from sway.exceptions import (
+lazy from sway.exceptions import (
     CheckViolationError,
     FieldError,
     FieldLookupError,
@@ -78,8 +78,8 @@ from sway.exceptions import (
     SwayError,
     UniqueViolationError,
 )
-from sway.models import Check, Field, Hypertable, Index, Model
-from sway.queries import (
+lazy from sway.models import Check, Field, Hypertable, Index, Model
+lazy from sway.queries import (
     Avg,
     Coalesce,
     Concat,

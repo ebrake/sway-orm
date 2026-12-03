@@ -4,7 +4,7 @@ from pathlib import Path
 
 import typer
 
-from sway.migrations.config import SwayConfig, load_config
+lazy from sway.migrations.config import SwayConfig, load_config
 
 # Main application
 app = typer.Typer(

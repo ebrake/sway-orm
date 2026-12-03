@@ -7,20 +7,20 @@ per-connection prepared statement cache.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
+lazy import asyncio
 
 from sway._msgpack import msgpack
-from sway.core import close_all_pools, close_pool
-from sway.core import execute as _execute
-from sway.core import execute_rows as _execute_rows
-from sway.core import init_pool as _init_pool
-from sway.core import init_pool_overwrite as _init_pool_overwrite
-from sway.core import pool_backend as _pool_backend
 from sway.core.types import serialize_value
 from sway.db.registry import register_connection
+lazy from sway.core import close_all_pools, close_pool
+lazy from sway.core import execute as _execute
+lazy from sway.core import execute_rows as _execute_rows
+lazy from sway.core import init_pool as _init_pool
+lazy from sway.core import init_pool_overwrite as _init_pool_overwrite
+lazy from sway.core import pool_backend as _pool_backend
 
 if TYPE_CHECKING:
     from sway.queries._result_set import ResultSet

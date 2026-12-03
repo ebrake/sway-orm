@@ -58,17 +58,22 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
-from . import transaction
-from .listener import ListenerClosedError, Notification, NotificationListener, listen
-from .pool import AsyncDatabase, PoolSettings
-from .registry import (
+lazy from . import transaction
+lazy from .listener import (
+    ListenerClosedError,
+    Notification,
+    NotificationListener,
+    listen,
+)
+lazy from .pool import AsyncDatabase, PoolSettings
+lazy from .registry import (
     disconnect_all,
     get_connection,
     register_connection,
     unregister_connection,
 )
-from .schema import create_tables, drop_tables
-from .transaction import (
+lazy from .schema import create_tables, drop_tables
+lazy from .transaction import (
     AsyncTransaction,
     TransactionTimeoutError,
     atomic,

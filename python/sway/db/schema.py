@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from sway.core import migration_compute_diff, migration_to_sql
-from sway.migrations.extract import extract_current_schema
-from sway.migrations.utils import detect_dialect
-from sway.queries.raw import execute_raw
+lazy from sway.core import migration_compute_diff, migration_to_sql
+lazy from sway.migrations.extract import extract_current_schema
+lazy from sway.migrations.utils import detect_dialect
+lazy from sway.queries.raw import execute_raw
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase

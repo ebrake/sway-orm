@@ -6,7 +6,9 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from sway._msgpack import msgpack
-from sway.core import (
+from sway.core.ir import build_raw_sql_ir
+from sway.db.pool import _msgpack_encoder
+lazy from sway.core import (
     begin_transaction,
     commit_transaction,
     execute_in_transaction,
@@ -14,8 +16,6 @@ from sway.core import (
     migration_validate_extension_name,
     rollback_transaction,
 )
-from sway.core.ir import build_raw_sql_ir
-from sway.db.pool import _msgpack_encoder
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase as DatabaseConnection

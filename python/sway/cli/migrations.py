@@ -1,9 +1,9 @@
 """Migration commands (makemigrations, migrate, showmigrations, sqlmigrate)."""
 
-import asyncio
 import json
 from contextlib import ExitStack
 from pathlib import Path
+lazy import asyncio
 
 import typer
 
@@ -14,9 +14,9 @@ from sway.cli.app import (
     load_config_or_exit,
     require_databases,
 )
-from sway.migrations.config import import_models
-from sway.migrations.replay import MigrationReplayError
-from sway.migrations.utils import list_migration_files
+lazy from sway.migrations.config import import_models
+lazy from sway.migrations.replay import MigrationReplayError
+lazy from sway.migrations.utils import list_migration_files
 
 
 @app.command()

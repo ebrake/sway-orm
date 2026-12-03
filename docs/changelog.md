@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `import sway` loads Psycopg, the connection pool, asyncio, and the migrations system only when code first needs them. Importing Sway, defining models, rendering query SQL, and starting the `sway` CLI no longer import Psycopg.
+- A missing Psycopg or libpq now raises `ImportError` at the first database call instead of at `import sway`. A stale Rust core prints its warning when models or queries are first used.
+- `import sway` no longer makes internal submodules such as `sway.core.types` available as attributes. Import them explicitly, for example `import sway.core.types`.
+
 ## 1.1.1
 
 - Restore SQLx parity for pool acquisition by bounding Psycopg connection attempts by default. A stalled handshake releases the pool worker so it can retry and grow the pool.
