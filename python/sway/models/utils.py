@@ -3,6 +3,10 @@
 This module provides helper functions for extracting type information
 from Python type hints. Used during model metadata parsing.
 
+Hints are type forms (``TypeForm``). The helpers also accept None,
+because pydantic's ``FieldInfo.annotation`` is None when a field has no
+annotation.
+
 Functions:
     _unpack_annotated(hint) -> (base_type, metadata_tuple):
         Extract base type from Annotated[T, ...].
@@ -36,6 +40,9 @@ from typing import Annotated, Any, Union, cast, get_args, get_origin
 from pydantic import Json
 from pydantic.fields import FieldInfo
 
+# pydantic's TypeForm: pyright treats typing.TypeForm as a different type.
+from typing_extensions import TypeForm  # noqa: UP035
+
 
 class _LoadedFieldsSet(set[str]):
     """Mark the fields set on a model loaded from a partial projection."""
@@ -45,7 +52,7 @@ class _AggregateFieldsSet(_LoadedFieldsSet):
     """Mark fields loaded from aggregate output, which cannot be saved."""
 
 
-def _unpack_annotated(hint: Any) -> tuple[Any, tuple[Any, ...]]:
+def _unpack_annotated(hint: TypeForm[Any] | None) -> tuple[Any, tuple[Any, ...]]:
     """Extract base type and metadata from Annotated type hint."""
     if get_origin(hint) is Annotated:
         args = get_args(hint)
@@ -73,7 +80,7 @@ def _requires_json_text(field_info: FieldInfo) -> bool:
     )
 
 
-def _unwrap_optional(hint: Any) -> tuple[Any, bool]:
+def _unwrap_optional(hint: TypeForm[Any] | None) -> tuple[Any, bool]:
     """Check if type is Optional/Union with None and extract base type."""
     origin = get_origin(hint)
     if origin in (Union, UnionType):
@@ -89,7 +96,7 @@ def _unwrap_optional(hint: Any) -> tuple[Any, bool]:
     return hint, False
 
 
-def _unwrap_annotated_optional(hint: Any) -> tuple[Any, bool]:
+def _unwrap_annotated_optional(hint: TypeForm[Any] | None) -> tuple[Any, bool]:
     """Unwrap interleaved Annotated and Optional layers."""
     nullable = False
     while True:

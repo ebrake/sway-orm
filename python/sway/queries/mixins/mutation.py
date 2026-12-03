@@ -20,6 +20,9 @@ from typing import (
 
 from pydantic import TypeAdapter
 
+# pydantic's TypeForm: pyright treats typing.TypeForm as a different type.
+from typing_extensions import TypeForm  # noqa: UP035
+
 from sway._msgpack import msgpack
 from sway.core import ir
 from sway.core.types import serialize_value
@@ -137,7 +140,7 @@ def _decode_columnar_models(
     return _hydrate_models(model_class, result[0], result[1])
 
 
-def _is_enum_annotation(annotation: Any) -> bool:
+def _is_enum_annotation(annotation: TypeForm[Any]) -> bool:
     annotation, _ = _unpack_annotated(annotation)
     annotation, _ = _unwrap_optional(annotation)
     origin = get_origin(annotation)
@@ -153,7 +156,7 @@ def _is_enum_annotation(annotation: Any) -> bool:
 
 
 @cache
-def _enum_type_adapter(python_type: Any) -> TypeAdapter:
+def _enum_type_adapter(python_type: TypeForm[Any]) -> TypeAdapter:
     return TypeAdapter(python_type)
 
 
@@ -175,7 +178,10 @@ def _validate_enum_update_values(
             if raw is None and meta.nullable:
                 checked = None
             else:
-                checked = _enum_type_adapter(meta.python_type).validate_python(raw)
+                # mypy does not count TypeForm as Hashable; the cache has always
+                # been keyed by the field's annotation.
+                adapter = _enum_type_adapter(meta.python_type)  # type: ignore[arg-type]
+                checked = adapter.validate_python(raw)
             validated[field] = Value(checked) if is_literal else checked
     return validated
 

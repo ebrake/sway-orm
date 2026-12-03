@@ -49,6 +49,9 @@ from typing import Any
 
 from pydantic.fields import PydanticUndefined
 
+# pydantic's TypeForm: pyright treats typing.TypeForm as a different type.
+from typing_extensions import TypeForm  # noqa: UP035
+
 from sway.core.column_types import (
     bind_spec_for_db_type_override,
     compute_column_type,
@@ -77,7 +80,7 @@ class ColumnMeta:
 
     name: str
     db_column: str
-    python_type: Any
+    python_type: TypeForm[Any]
     nullable: bool
     db_type: str | None = None
     index: bool = False

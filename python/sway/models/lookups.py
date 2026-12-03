@@ -137,7 +137,8 @@ def _lookup_category(meta: ColumnMeta) -> str:
     """
     if meta.foreign_key is not None:
         return "numeric"
-    desc = TYPE_REGISTRY.get(meta.python_type)
+    python_type = meta.python_type
+    desc = TYPE_REGISTRY.get(python_type) if isinstance(python_type, type) else None
     return desc.category if desc is not None else "generic"
 
 
