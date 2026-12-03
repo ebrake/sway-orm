@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from sway._msgpack import msgpack
+lazy from sway.core.column_types import compute_column_type, spec_from_legacy_name
+lazy from sway.db.pool import _validate_url_scheme
 
 
 def migration_file_sort_key(path: Path) -> tuple[int, str]:
@@ -30,7 +32,6 @@ def validate_dialect(dialect: str) -> None:
 
 def detect_dialect(url: str) -> str:
     """Validate a PostgreSQL URL and return the PostgreSQL dialect."""
-    from sway.db.pool import _validate_url_scheme
 
     _validate_url_scheme(url)
     return "postgres"
@@ -95,8 +96,6 @@ def normalize_field_dict(field: dict) -> dict:
     """
     if "column_type" in field:
         return field
-
-    from sway.core.column_types import compute_column_type, spec_from_legacy_name
 
     db_type = field.get("db_type")
     if not field.get("python_type") and not db_type:

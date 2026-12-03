@@ -511,6 +511,9 @@ class SwayModelMeta(ModelMetaclass):
             _declared_fields.reset(token)
 
         if any(isinstance(base, SwayModelMeta) for base in bases):
+            # Imported at call time, not as a lazy module import: Pydantic evaluates
+            # Model._query_manager's annotation while this module defines Model,
+            # and a module-level name would import the query stack mid-module.
             from sway.queries.manager import QueryManager
 
             cls._query_manager = QueryManager(cls)
@@ -573,6 +576,7 @@ class SwayModelMeta(ModelMetaclass):
 
 def _build_globalns(cls: type) -> dict[str, Any]:
     """Build globalns dict for get_type_hints() with common ORM types."""
+    # Imported at call time for the same reason as in SwayModelMeta.__new__.
     from sway.queries.manager import QueryManager
     from sway.queries.select import Query
 

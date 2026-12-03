@@ -39,16 +39,13 @@ Functions:
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from pydantic.fields import PydanticUndefined
 
 from sway.exceptions import ManagerError
 from sway.models.db_schema import _dump_db_fields
-
-if TYPE_CHECKING:
-    from sway.models.base import Model
-
+lazy from sway.models.base import Model, _related_key
 
 TModel = TypeVar("TModel", bound="Model")
 
@@ -58,8 +55,6 @@ def _prepare_fk_columns(instance: Model, columns: Collection[str] | None) -> Non
     links = type(instance)._db_meta.fk_links
     if not links:
         return
-
-    from sway.models.base import Model, _related_key
 
     values = instance.__dict__
     for name, (relation, column, target_field) in links.items():

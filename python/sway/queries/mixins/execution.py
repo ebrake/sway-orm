@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Coroutine, Mapping, Sequence
 from functools import cache
-from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
+from typing import Any, Generic, Self, TypeVar
 from uuid import UUID
 
 from pydantic import AliasChoices, AliasPath, TypeAdapter
@@ -45,10 +45,7 @@ from sway.queries.base import (
 )
 from sway.queries.expressions import _is_scalar_annotation
 from sway.queries.joins import _JoinDescriptor
-
-if TYPE_CHECKING:
-    from sway.models.base import Model
-
+lazy from sway.models.base import Model
 
 TModel = TypeVar("TModel", bound="Model")
 
@@ -98,7 +95,6 @@ def _plain_link_adapter(
     Application-defined hydration stays on the model path. For older clients
     the adapter also converts wire values (e.g. UUID strings) before grouping.
     """
-    from sway.models.base import Model
 
     meta = through._db_meta
     relations = {meta.fk_links[col][0] for col in (source, target)}

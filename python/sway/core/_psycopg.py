@@ -44,11 +44,13 @@ from psycopg.types.string import StrDumper
 from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
 from sway._msgpack import msgpack
+lazy from sway.db.listener import _ListenerFailed
+lazy from sway.queries._result_set import PostgresResultSet
 
 from . import wrapper
 
 if TYPE_CHECKING:
-    from sway.queries._result_set import PostgresResultSet, ResultSet
+    from sway.queries._result_set import ResultSet
 
 _MIN_POSTGRES = 180_000
 _BINDERS: dict[str, Callable[[Any], Any]] = {
@@ -567,7 +569,6 @@ async def _query(
 async def _query(
     connection: AsyncConnection[Any], ir_bytes: bytes, *, native: bool
 ) -> PostgresResultSet | bytes:
-    from sway.queries._result_set import PostgresResultSet
 
     ir = msgpack.unpackb(ir_bytes, raw=False)
     operation = ir["op"]
@@ -794,8 +795,6 @@ class _Listener:
 
     async def recv(self) -> _Notification | None:
         if self._terminal is not None:
-            from sway.db.listener import _ListenerFailed
-
             raise _ListenerFailed(self._terminal)
         if self._closed:
             return None

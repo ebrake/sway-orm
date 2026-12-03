@@ -16,10 +16,15 @@ lazy from sway.core import (
     migration_validate_extension_name,
     rollback_transaction,
 )
+lazy from sway.migrations.replay import SchemaState, resolve_alter_column
+lazy from sway.migrations.utils import (
+    normalize_op_fields,
+    validate_dialect,
+    with_extension_schema,
+)
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase as DatabaseConnection
-    from sway.migrations.replay import SchemaState
 
 
 def _is_postgres_enum_add_value_sql(sql: str) -> bool:
@@ -59,7 +64,6 @@ class MigrationContext:
         self._mode = mode
         self._db_alias = db_alias
         self._dialect = dialect or "postgres"
-        from sway.migrations.utils import validate_dialect
 
         validate_dialect(self._dialect)
         self._db_conn = db_conn
@@ -81,8 +85,6 @@ class MigrationContext:
         return self._dialect
 
     def _extension_op(self, kind: str, name: str) -> None:
-        from sway.migrations.utils import with_extension_schema
-
         migration_validate_extension_name(name)
         op = {"type": kind, "name": name}
         if self._mode == "collect":
@@ -218,7 +220,6 @@ class MigrationContext:
         if primary_key is not None or hypertable is not None:
             if primary_key is not None and not isinstance(primary_key, (tuple, list)):
                 raise TypeError("primary_key must be a tuple or list of columns")
-            from sway.migrations.replay import SchemaState
 
             SchemaState().apply_operation(op)
 
@@ -406,8 +407,6 @@ class MigrationContext:
             self._operations.append(op)
             return
 
-        from sway.migrations.replay import resolve_alter_column
-
         state = self._get_schema_state()
         op = {
             "type": "alter_column",
@@ -590,8 +589,6 @@ class MigrationContext:
 
     def _get_schema_state(self) -> SchemaState:
         if self._schema_state is None:
-            from sway.migrations.replay import SchemaState
-
             self._schema_state = SchemaState()
         return self._schema_state
 
@@ -605,7 +602,6 @@ class MigrationContext:
         """
         # Normalize legacy field dicts (python_type form) — Rust requires
         # column_type. Single legacy funnel for the execute path.
-        from sway.migrations.utils import normalize_op_fields
 
         if op["type"] == "convert_to_hypertable" or (
             op["type"] == "create_table" and op["table"].get("hypertable") is not None

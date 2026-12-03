@@ -23,6 +23,7 @@ from sway.queries.expressions import (
     _map_expression_columns,
     _resolve_column_name,
 )
+lazy from sway.migrations.utils import validate_dialect
 
 
 def _resolve_fk_target(
@@ -271,7 +272,6 @@ def extract_current_schema(dialect: str = "postgres") -> dict[str, Any]:
 def _extract_models_schema(
     models: tuple[type[Model], ...], dialect: str, *, emit_warnings: bool = True
 ) -> dict[str, Any]:
-    from sway.migrations.utils import validate_dialect
 
     validate_dialect(dialect)
     tables = {}

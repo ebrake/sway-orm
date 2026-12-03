@@ -31,6 +31,8 @@ class SchemaState:
     """
 
     def __init__(self, *, track_retained_sequences: bool = False) -> None:
+        # Imported at call time, not as a lazy module import: a replaced
+        # sway.core.SchemaReplay (a stale core, or a test stub) must take effect.
         from sway.core import SchemaReplay
 
         if not isinstance(SchemaReplay, type):
