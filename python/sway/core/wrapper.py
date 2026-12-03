@@ -211,10 +211,10 @@ except ImportError:  # pragma: no cover - extension missing
 
 
 try:
-    from sway._sway_core import (  # type: ignore[import-untyped, import-not-found, unused-ignore]
-        UnsupportedServerVersionError,
-    )
-except ImportError:  # pragma: no cover - extension missing or older
+    UnsupportedServerVersionError = importlib.import_module(
+        "sway._sway_core"
+    ).UnsupportedServerVersionError
+except ImportError, AttributeError:  # pragma: no cover - extension missing or older
 
     class UnsupportedServerVersionError(DatabaseError):  # type: ignore[no-redef]
         """Stub: Rust core does not expose feature version checks."""

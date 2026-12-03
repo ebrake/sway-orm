@@ -1,15 +1,27 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
-- `import sway` loads Psycopg, the connection pool, asyncio, and the migrations system only when code first needs them. Importing Sway, defining models, rendering query SQL, and starting the `sway` CLI no longer import Psycopg.
-- A missing Psycopg or libpq now raises `ImportError` at the first database call instead of at `import sway`. A stale Rust core prints its warning when models or queries are first used.
-- Sway runs under `-X lazy_imports=all` (or `PYTHON_LAZY_IMPORTS=all`). The `sway` CLI keeps its commands, and `makemigrations` finds models that a package re-exports from its submodules.
-- `import sway` no longer makes internal submodules such as `sway.core.types` available as attributes. Import them explicitly, for example `import sway.core.types`.
-- Set `EXTENSION_SCHEMA` in `sway_config.py` to install missing extensions into a named schema with `CREATE EXTENSION IF NOT EXISTS ... WITH SCHEMA`. Existing migrations follow the setting, and installed extensions are never moved. `apply_migrations()`, `rollback_migrations()`, `MigrationContext`, and `create_tables()` accept `extension_schema=`. [Extension schema](guide/migrations.md#extension-schema)
-- The Rust core ABI version is 7. Rebuild a source checkout with `make build-core-dev`.
-- `sway generate-stubs` types module constants written as `frozendict({...})` or `frozenset({...})`, for example `frozendict[str, int]`, instead of `Any`.
-- `sway.models.lookups.ARRAY_OPERATORS` is a read-only `frozendict`.
+### Faster startup and lazy imports
+
+- Sway defers loading Psycopg, the connection pool, `asyncio`, and the migration system until first use. You can import Sway, define models, render query SQL, and start the `sway` CLI without loading Psycopg or libpq.
+- Sway supports Python 3.15’s `-X lazy_imports=all` and `PYTHON_LAZY_IMPORTS=all`. CLI commands remain available, and `makemigrations` discovers models re-exported by a package’s submodules.
+
+### PostgreSQL migrations
+
+- Set `EXTENSION_SCHEMA` in `sway_config.py` to install missing PostgreSQL extensions into a named schema. Existing migrations honor the setting and leave installed extensions in place. `apply_migrations()`, `rollback_migrations()`, `MigrationContext`, and `create_tables()` also accept `extension_schema=`. [Extension schema](guide/migrations.md#extension-schema)
+
+### Typing
+
+- Sway uses Python 3.15’s native deferred annotations and annotates parameters that accept type expressions with `TypeForm`. CI checks the library with Pyright and mypy, and generated stubs remain covered by mypy, Pyright, and ty.
+- `sway generate-stubs` infers generic types for constants defined with `frozendict({...})` or `frozenset({...})`, such as `frozendict[str, int]`.
+
+### Upgrade notes
+
+- Import internal submodules explicitly if you use them, for example `import sway.core.types`. `import sway` alone no longer exposes them as package attributes.
+- Missing Psycopg or libpq raises `ImportError` when you first use the database. A stale Rust core prints its warning when models or queries first need it.
+- `sway.models.lookups.ARRAY_OPERATORS` is now read-only.
+- The Rust core ABI is now version 7. If you run Sway from a source checkout, rebuild it with `make build-core-dev`.
 
 ## 1.1.1
 
