@@ -23,8 +23,11 @@ native conversion / runtime DB type info — exactly the legacy behavior.
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
-from typing import Any, get_args, get_origin
+from typing import Any, TypeIs, get_args, get_origin
 from uuid import UUID
+
+# pydantic's TypeForm: pyright treats typing.TypeForm as a different type.
+from typing_extensions import TypeForm  # noqa: UP035
 
 ColumnSpec = dict[str, Any]
 
@@ -96,7 +99,7 @@ _KNOWN_DB_TYPES: frozendict[str, str] = frozendict(
 
 
 def compute_column_type(
-    python_type: Any,
+    python_type: TypeForm[Any],
     db_type: str | None = None,
     *,
     max_length: int | None = None,
@@ -124,7 +127,7 @@ def compute_column_type(
 
 
 def bind_spec_for_db_type_override(
-    python_type: Any,
+    python_type: TypeForm[Any],
     db_type: str | None,
     *,
     max_length: int | None = None,
@@ -195,7 +198,7 @@ def _spec_from_db_type(db_type: str) -> ColumnSpec | None:
 
 
 def _spec_from_annotation(
-    python_type: Any,
+    python_type: TypeForm[Any],
     *,
     max_length: int | None = None,
     max_digits: int | None = None,
@@ -236,7 +239,8 @@ def _spec_from_annotation(
                     return result
         return None
 
-    kind = _PY_SCALAR_KINDS.get(python_type)
+    # The table is keyed by class; other type forms (TypeVar, NewType) miss.
+    kind = _PY_SCALAR_KINDS.get(python_type) if isinstance(python_type, type) else None
     if kind is None:
         if _is_enum_type(python_type):
             return _enum_spec(python_type)
@@ -254,7 +258,7 @@ def _spec_from_annotation(
 
 
 def _spec_from_enum_annotation(
-    python_type: Any,
+    python_type: TypeForm[Any],
     db_type: str | None,
 ) -> ColumnSpec | None:
     if db_type:
@@ -268,7 +272,7 @@ def _spec_from_enum_annotation(
     return {"kind": "array", "item": spec} if is_array else spec
 
 
-def _enum_annotation_info(python_type: Any) -> tuple[type[Enum], bool] | None:
+def _enum_annotation_info(python_type: TypeForm[Any]) -> tuple[type[Enum], bool] | None:
     origin = get_origin(python_type)
     if origin is list:
         args = get_args(python_type)
@@ -287,7 +291,7 @@ def _enum_annotation_info(python_type: Any) -> tuple[type[Enum], bool] | None:
     return (python_type, False) if _is_enum_type(python_type) else None
 
 
-def _is_enum_type(value: Any) -> bool:
+def _is_enum_type(value: object) -> TypeIs[type[Enum]]:
     return isinstance(value, type) and issubclass(value, Enum)
 
 

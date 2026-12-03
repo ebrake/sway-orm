@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any, ForwardRef, Literal, NamedTuple, Union, get_args, get_origin
 from uuid import UUID
 
+# pydantic's TypeForm: pyright treats typing.TypeForm as a different type.
+from typing_extensions import TypeForm  # noqa: UP035
+
 from sway.models.base import Model
 from sway.models.lookups import (
     ARRAY_LOOKUPS,
@@ -27,7 +30,7 @@ from sway.models.utils import _unpack_annotated, _unwrap_optional
 lazy from sway.models.field import SwayFieldInfo
 
 
-def _get_python_type_name(python_type: Any) -> str:
+def _get_python_type_name(python_type: TypeForm[Any] | ForwardRef | str) -> str:
     """Get string representation of Python type for stub file."""
     if python_type is str:
         return "str"
@@ -94,7 +97,7 @@ class _FilterFieldSpec(NamedTuple):
     string_contains: bool = False
 
 
-def _array_value_type(python_type: Any) -> str:
+def _array_value_type(python_type: TypeForm[Any]) -> str:
     """Operand type of an array lookup; ``Any`` elements unless a list[T] field.
 
     ``None`` matches a null element, so elements may be ``None``. ``list`` is
