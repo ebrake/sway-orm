@@ -39,9 +39,18 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      source_sha: ${{ steps.source.outputs.sha }}
       recovery_artifact_pattern: ${{ steps.reusable.outputs.artifact-pattern }}
     steps:
       - uses: actions/checkout@v6.0.2
+        with:
+          # A full rebuild can use the current workflow to build an existing tag.
+          ref: ${{ inputs.version != '' && inputs.artifacts_run_id == '' && format('refs/tags/v{0}', inputs.version) || github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.15'
 
       - name: Validate release version
         id: version
@@ -68,6 +77,7 @@ jobs:
           PYTHON
 
       - name: Verify the source release tag
+        id: source
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           ARTIFACTS_RUN_ID: ${{ inputs.artifacts_run_id }}
@@ -77,6 +87,7 @@ jobs:
             echo "Build from the exact release tag before publishing"
             exit 1
           fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Verify reusable builds belong to the release tag
         id: reusable
@@ -168,6 +179,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ needs.build-sdist.outputs.source_sha }}
 
       - name: Set up Python (macOS/Windows)
         if: runner.os != 'Linux'
@@ -220,6 +233,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ needs.build-sdist.outputs.source_sha }}
       - uses: actions/download-artifact@v8.0.1
         with:
           path: dist
@@ -274,6 +289,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ needs.build-sdist.outputs.source_sha }}
 
       - name: Download all artifacts
         uses: actions/download-artifact@v8.0.1

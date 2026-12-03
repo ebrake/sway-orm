@@ -269,6 +269,8 @@ IR payload should stay under 10KB for best performance. Large bulk operations ma
 
 Set the same version in `pyproject.toml`, the Cargo workspace and lockfile, and `python/sway/__init__.py`. Configure the PyPI trusted publisher for `sway-orm` to use `release.yml` and the `pypi` environment. Push a `v<version>` tag at the release commit or dispatch `release.yml` from the existing tag with its matching version. The workflow publishes the source distribution and native wheels to PyPI and attaches them to the GitHub release. Update `docs/changelog.md` with the release notes.
 
+If a release needs fresh builds with a corrected workflow, dispatch `release.yml` from `main` with the release version and leave `artifacts_run_id` empty. The workflow checks out the existing tag and builds from that exact commit.
+
 If publishing is blocked after all required builds succeed, dispatch `release.yml` from `main` with the same version and `artifacts_run_id` set to the earlier run. The workflow requires the source distribution and all six wheel build jobs to have succeeded at the exact release tag. It selects artifacts for those targets and repeats validation before publishing. This permits fixes to release validation without rebuilding or moving the tag.
 
 With explicit release-owner authorization, set `allow_missing_macos=true` on a recovery dispatch to publish the completed Linux and Windows builds while macOS wheels are unavailable. The source distribution and every Linux and Windows build must still pass at the exact release tag, and all downloaded artifacts must pass validation. The default remains the complete platform matrix.
