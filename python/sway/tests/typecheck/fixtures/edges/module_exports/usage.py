@@ -2,6 +2,7 @@ from decimal import Decimal
 from typing import Any, assert_type
 
 from module import (
+    CODES,
     DEFAULT_API_FEED_SCHEDULE_INTERVAL_MINUTES,
     DYNAMIC,
     EMPTY,
@@ -13,6 +14,7 @@ from module import (
     PAIR,
     PRICE,
     RATIO,
+    TAGS,
     UNSPECIFIED_ENUM_VALUE,
     ExportedHelper,
     Feed,
@@ -26,6 +28,8 @@ assert_type(ENABLED, bool)
 assert_type(EMPTY, None)
 assert_type(INTERVALS, list[int])
 assert_type(PAIR, tuple[int, str])
+assert_type(CODES, frozendict[str, int])
+assert_type(TAGS, frozenset[str])
 assert_type(PRICE, Decimal)
 assert_type(DYNAMIC, Any)
 interval: int = DEFAULT_API_FEED_SCHEDULE_INTERVAL_MINUTES

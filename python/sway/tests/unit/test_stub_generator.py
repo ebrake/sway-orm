@@ -533,6 +533,12 @@ class TestModuleExports:
             ("(1, 'a')", "tuple[int, str]"),
             ("()", "tuple[()]"),
             ("factory()", "Any"),
+            ("frozendict({'a': 1})", "frozendict[str, int]"),
+            ("frozendict({})", "frozendict[Any, Any]"),
+            ("frozenset({1, 2})", "frozenset[int]"),
+            ("frozenset(('a', 'b'))", "frozenset[str]"),
+            ("frozendict(a=1)", "Any"),
+            ("frozenset(values)", "Any"),
         ],
     )
     def test_literal_types(self, tmp_path, value, annotation):

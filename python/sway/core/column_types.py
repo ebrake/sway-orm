@@ -31,66 +31,70 @@ from uuid import UUID
 ColumnSpec = dict[str, Any]
 
 # Scalar Python type → spec kind (exact type() lookup, no issubclass).
-_PY_SCALAR_KINDS: dict[type, str] = {
-    bool: "boolean",
-    int: "big_integer",
-    float: "double",
-    str: "string",
-    bytes: "blob",
-    bytearray: "blob",
-    datetime: "date_time",
-    date: "date",
-    time: "time",
-    timedelta: "timedelta",
-    UUID: "uuid",
-    Decimal: "decimal",
-    dict: "json",
-}
+_PY_SCALAR_KINDS: frozendict[type, str] = frozendict(
+    {
+        bool: "boolean",
+        int: "big_integer",
+        float: "double",
+        str: "string",
+        bytes: "blob",
+        bytearray: "blob",
+        datetime: "date_time",
+        date: "date",
+        time: "time",
+        timedelta: "timedelta",
+        UUID: "uuid",
+        Decimal: "decimal",
+        dict: "json",
+    }
+)
 
 # Uppercased SQL type name (precision stripped) → spec kind.
 # Mirrors the legacy Rust `classify_type` table: only names whose binding
 # semantics are known. Anything else → None (native conversion).
-_KNOWN_DB_TYPES: dict[str, str] = {
-    "INT": "big_integer",
-    "INTEGER": "big_integer",
-    "BIGINT": "big_integer",
-    "SMALLINT": "big_integer",
-    "TINYINT": "big_integer",
-    "SERIAL": "big_integer",
-    "BIGSERIAL": "big_integer",
-    "SMALLSERIAL": "big_integer",
-    "INT2": "big_integer",
-    "INT4": "big_integer",
-    "INT8": "big_integer",
-    "TIMEDELTA": "timedelta",
-    "INTERVAL": "timedelta",
-    "FLOAT": "double",
-    "DOUBLE": "double",
-    "REAL": "double",
-    "FLOAT4": "double",
-    "FLOAT8": "double",
-    "DOUBLE PRECISION": "double",
-    "BOOL": "boolean",
-    "BOOLEAN": "boolean",
-    "TEXT": "text",
-    "STR": "text",
-    "VARCHAR": "string",
-    "CHAR": "string",
-    "UUID": "uuid",
-    "JSON": "json",
-    "JSONB": "json_binary",
-    "DATETIME": "date_time",
-    "TIMESTAMP": "date_time",
-    "TIMESTAMPTZ": "date_time_utc",
-    "DATE": "date",
-    "TIME": "time",
-    "TIMETZ": "time",
-    "BYTES": "blob",
-    "BYTEA": "blob",
-    "BLOB": "blob",
-    "DECIMAL": "decimal",
-    "NUMERIC": "decimal",
-}
+_KNOWN_DB_TYPES: frozendict[str, str] = frozendict(
+    {
+        "INT": "big_integer",
+        "INTEGER": "big_integer",
+        "BIGINT": "big_integer",
+        "SMALLINT": "big_integer",
+        "TINYINT": "big_integer",
+        "SERIAL": "big_integer",
+        "BIGSERIAL": "big_integer",
+        "SMALLSERIAL": "big_integer",
+        "INT2": "big_integer",
+        "INT4": "big_integer",
+        "INT8": "big_integer",
+        "TIMEDELTA": "timedelta",
+        "INTERVAL": "timedelta",
+        "FLOAT": "double",
+        "DOUBLE": "double",
+        "REAL": "double",
+        "FLOAT4": "double",
+        "FLOAT8": "double",
+        "DOUBLE PRECISION": "double",
+        "BOOL": "boolean",
+        "BOOLEAN": "boolean",
+        "TEXT": "text",
+        "STR": "text",
+        "VARCHAR": "string",
+        "CHAR": "string",
+        "UUID": "uuid",
+        "JSON": "json",
+        "JSONB": "json_binary",
+        "DATETIME": "date_time",
+        "TIMESTAMP": "date_time",
+        "TIMESTAMPTZ": "date_time_utc",
+        "DATE": "date",
+        "TIME": "time",
+        "TIMETZ": "time",
+        "BYTES": "blob",
+        "BYTEA": "blob",
+        "BLOB": "blob",
+        "DECIMAL": "decimal",
+        "NUMERIC": "decimal",
+    }
+)
 
 
 def compute_column_type(
@@ -342,20 +346,22 @@ def _split_type_params(upper: str) -> tuple[str, list[int]]:
 # Legacy migration-file type names ("int", "str", "decimal", "custom_thing",
 # "int[]") → spec kind. Used only by the legacy reader in migrations
 # (to_snapshot normalization).
-_LEGACY_NAME_KINDS: dict[str, str] = {
-    "int": "big_integer",
-    "str": "string",
-    "float": "double",
-    "bool": "boolean",
-    "bytes": "blob",
-    "datetime": "date_time",
-    "date": "date",
-    "time": "time",
-    "timedelta": "timedelta",
-    "uuid": "uuid",
-    "decimal": "decimal",
-    "json": "json",
-}
+_LEGACY_NAME_KINDS: frozendict[str, str] = frozendict(
+    {
+        "int": "big_integer",
+        "str": "string",
+        "float": "double",
+        "bool": "boolean",
+        "bytes": "blob",
+        "datetime": "date_time",
+        "date": "date",
+        "time": "time",
+        "timedelta": "timedelta",
+        "uuid": "uuid",
+        "decimal": "decimal",
+        "json": "json",
+    }
+)
 
 
 def spec_from_legacy_name(

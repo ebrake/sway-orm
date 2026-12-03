@@ -9,25 +9,29 @@ from pydantic import ConfigDict, StrictFloat, StrictInt, TypeAdapter, Validation
 
 _DECIMAL_CONFIG = ConfigDict(allow_inf_nan=True)
 
-_ADAPTERS: dict[str, TypeAdapter[list[Any]]] = {
-    # Overflow or non-finite NUMERIC results tag the entire column as decimal.
-    # Keep native integer/float results and decode ISO durations in mixed columns.
-    "decimal": TypeAdapter(
-        list[StrictInt | StrictFloat | Decimal | timedelta | None],
-        config=_DECIMAL_CONFIG,
-    ),
-    "decimal[]": TypeAdapter(list[list[Decimal | None] | None], config=_DECIMAL_CONFIG),
-    "uuid": TypeAdapter(list[UUID | None]),
-    "uuid[]": TypeAdapter(list[list[UUID | None] | None]),
-    "datetime": TypeAdapter(list[datetime | None]),
-    "datetime[]": TypeAdapter(list[list[datetime | None] | None]),
-    "date": TypeAdapter(list[date | None]),
-    "date[]": TypeAdapter(list[list[date | None] | None]),
-    "time": TypeAdapter(list[time | None]),
-    "time[]": TypeAdapter(list[list[time | None] | None]),
-    "timedelta": TypeAdapter(list[timedelta | None]),
-    "timedelta[]": TypeAdapter(list[list[timedelta | None] | None]),
-}
+_ADAPTERS: frozendict[str, TypeAdapter[list[Any]]] = frozendict(
+    {
+        # Overflow or non-finite NUMERIC results tag the entire column as decimal.
+        # Keep native integer/float results and decode ISO durations in mixed columns.
+        "decimal": TypeAdapter(
+            list[StrictInt | StrictFloat | Decimal | timedelta | None],
+            config=_DECIMAL_CONFIG,
+        ),
+        "decimal[]": TypeAdapter(
+            list[list[Decimal | None] | None], config=_DECIMAL_CONFIG
+        ),
+        "uuid": TypeAdapter(list[UUID | None]),
+        "uuid[]": TypeAdapter(list[list[UUID | None] | None]),
+        "datetime": TypeAdapter(list[datetime | None]),
+        "datetime[]": TypeAdapter(list[list[datetime | None] | None]),
+        "date": TypeAdapter(list[date | None]),
+        "date[]": TypeAdapter(list[list[date | None] | None]),
+        "time": TypeAdapter(list[time | None]),
+        "time[]": TypeAdapter(list[list[time | None] | None]),
+        "timedelta": TypeAdapter(list[timedelta | None]),
+        "timedelta[]": TypeAdapter(list[list[timedelta | None] | None]),
+    }
+)
 
 _RESULT_KINDS = frozenset(_ADAPTERS)
 
