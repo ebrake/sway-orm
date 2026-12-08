@@ -55,6 +55,7 @@ class TestPoolSettings:
         assert settings.max_connections is None
         assert settings.min_connections is None
         assert settings.connect_timeout is None
+        assert settings.transaction_timeout is None
 
     def test_custom_settings(self):
         """Test PoolSettings with custom values."""
@@ -118,6 +119,18 @@ class TestPoolSettings:
 
         assert payload["transaction_timeout"] == 600.0
         assert payload["transaction_cleanup_interval"] == 120.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("version_probe")
+@pytest.mark.parametrize(
+    ("settings", "expected"), [(None, None), (PoolSettings(transaction_timeout=60), 60.0)]
+)
+async def test_pool_transaction_timeout(settings, expected):
+    url = "postgresql://localhost/test"
+    async with AsyncDatabase(url, name="transaction_timeout", settings=settings):
+        pool = _psycopg._pool("transaction_timeout")
+        assert pool.transaction_timeout == expected
 
 
 @pytest.mark.asyncio

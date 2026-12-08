@@ -97,7 +97,6 @@ async def test_register_and_retrieve_connection(
             {
                 "max_connections": 1,
                 "min_connections": 1,
-                "transaction_timeout": 300.0,
                 "transaction_cleanup_interval": 60.0,
             },
         )

@@ -126,7 +126,6 @@ Configure connection pool behavior:
 
 ```python
 from sway import PoolSettings
-from datetime import timedelta
 
 settings = PoolSettings(
     # Pool size
@@ -142,11 +141,13 @@ settings = PoolSettings(
     # Health check
     test_before_acquire=True,     # Ping before using connection
 
-    # Transaction cleanup (background task)
-    transaction_timeout=300,      # Max transaction age (seconds)
-    transaction_cleanup_interval=60,  # Cleanup check interval (seconds)
+    # Transaction cleanup
+    transaction_timeout=None,     # No pool-level transaction age limit
 )
 ```
+
+Set `transaction_timeout` to a duration in seconds or a `timedelta` to enable
+[automatic rollback of long-running transactions](transactions.md#pool-level-transaction-cleanup).
 
 ### Connection timeouts and TCP keepalives
 

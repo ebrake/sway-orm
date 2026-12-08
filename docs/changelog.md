@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Pool-level transaction timeouts are opt-in. `PoolSettings.transaction_timeout` now defaults to `None`. Set it to 300 seconds to retain the previous five-minute limit. [Pool-level transaction cleanup](guide/transactions.md#pool-level-transaction-cleanup)
+
 ## 1.2.0
 
 ### Faster startup and lazy imports

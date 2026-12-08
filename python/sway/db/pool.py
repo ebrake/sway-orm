@@ -66,9 +66,7 @@ class PoolSettings:
     test_before_acquire: bool | None = None
 
     # Transaction cleanup settings
-    transaction_timeout: float | int | timedelta | None = (
-        300  # 5 minutes (max age before cleanup)
-    )
+    transaction_timeout: float | int | timedelta | None = None
     transaction_cleanup_interval: float | int | timedelta | None = (
         60  # 1 minute (cleanup interval)
     )

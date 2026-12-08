@@ -207,30 +207,31 @@ async def increment_with_retry(user_id: int, max_retries: int = 3):
 
 ## Pool-Level Transaction Cleanup
 
-Configure automatic cleanup of leaked transactions:
+`PoolSettings.transaction_timeout` defaults to `None`, so Sway leaves
+transactions open until they commit or roll back. Set a duration in seconds
+or a `timedelta` to have Sway automatically roll back transactions that
+exceed that age.
 
 ```python
 from sway import AsyncDatabase, PoolSettings
 
 db = AsyncDatabase(
     "postgresql://localhost/mydb",
-    settings=PoolSettings(
-        transaction_timeout=300,           # 5 minutes max
-        transaction_cleanup_interval=60,   # Check every minute
-    )
+    settings=PoolSettings(transaction_timeout=60),
 )
 ```
 
-Transactions exceeding the timeout are automatically rolled back.
+Use `transaction.atomic(timeout=...)` to set a deadline for an individual
+transaction block.
 
 ### Recommended Timeouts
 
-| Workload | Timeout | Cleanup Interval |
-|----------|---------|------------------|
-| Web API | 5 min | 1 min |
-| Background Jobs | 30 min | 5 min |
-| Data Analytics | 60 min | 10 min |
-| Migrations | 2 hours | 10 min |
+| Workload | Timeout |
+|----------|---------|
+| Web API | 5 min |
+| Background Jobs | 30 min |
+| Data Analytics | 60 min |
+| Migrations | 2 hours |
 
 ## Exceptions
 

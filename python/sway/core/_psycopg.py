@@ -328,7 +328,7 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
             if previous is not None and not overwrite:
                 raise wrapper.DatabaseError(f"Pool '{name}' is already registered")
             _pools[name] = _Pool(
-                pool, url, options, timeout, settings.get("transaction_timeout", 300.0)
+                pool, url, options, timeout, settings.get("transaction_timeout")
             )
         except BaseException:
             await pool.close()
