@@ -12,6 +12,13 @@ on:
       artifacts_run_id:
         description: 'Optional prior run with successful builds for this release tag'
         required: false
+      macos_runner:
+        description: 'Hosted macOS ARM64 image for wheel builds'
+        type: choice
+        options:
+          - macos-15
+          - macos-26
+        default: macos-15
       allow_missing_macos:
         description: 'Explicitly allow recovery publication with Linux and Windows builds only'
         type: boolean
@@ -169,7 +176,7 @@ jobs:
             target: aarch64-unknown-linux-musl
             manylinux: musllinux_1_2
           # macOS ARM64 (Apple Silicon)
-          - os: macos-15
+          - os: ${{ inputs.macos_runner || 'macos-15' }}
             target: aarch64-apple-darwin
             manylinux: auto
           # Windows x86_64
