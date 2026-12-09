@@ -376,13 +376,10 @@ fn unnest_column(
     db_type: Option<&str>,
     name: &str,
 ) -> bool {
-    let Some((operand, cast)) = pg_value_array(values, spec, db_type) else {
+    let Some(unnest) = unnest_expr(values, spec, db_type) else {
         return false;
     };
-    select.expr_as(
-        Expr::cust_with_values(format!("unnest($1::{cast})"), [operand]),
-        Alias::new(name),
-    );
+    select.expr_as(unnest, Alias::new(name));
     true
 }
 
@@ -418,6 +415,20 @@ fn unnest_value_column(
         Alias::new(name),
     );
     Some(assigned)
+}
+
+/// `unnest($n::T[])` of one column's values, bound as one array parameter.
+/// `None` when the values do not form one array (see `pg_value_array`).
+pub(super) fn unnest_expr(
+    values: &[Value],
+    spec: &ColumnTypeSpec,
+    db_type: Option<&str>,
+) -> Option<SimpleExpr> {
+    let (operand, cast) = pg_value_array(values, spec, db_type)?;
+    Some(Expr::cust_with_values(
+        format!("unnest($1::{cast})"),
+        [operand],
+    ))
 }
 
 /// Build bulk UPDATE query using CASE WHEN statements.

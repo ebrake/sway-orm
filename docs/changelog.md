@@ -4,7 +4,18 @@
 
 ### Large `__in` lists and bulk updates
 
-- `bulk_create()` splits its rows into as many INSERT statements as PostgreSQL's limit of 65,535 bind parameters needs, instead of failing past it, and an explicit `batch_size` splits further only to stay under that limit. When a call runs several statements, they run in one transaction, or in a savepoint inside `atomic()`, so it inserts every object or none, even when the caller catches the error. That includes an explicit `batch_size`, which used to commit each batch on its own. An object may still refer to one of an earlier batch whose key the database generates; its foreign key is filled as the batches run, and no object is marked saved until all of them have.
+- `bulk_create()` binds one array parameter per column and inserts the rows with `unnest`, so it inserts any number of objects in one statement. Objects with list fields, fields of unknown type, or different fields left unset keep the VALUES form, and split into as many INSERT statements as PostgreSQL's limit of 65,535 bind parameters needs, instead of failing past it; an explicit `batch_size` splits further only to stay under that limit. When a call runs several statements, they run in one transaction, or in a savepoint inside `atomic()`, so it inserts every object or none, even when the caller catches the error. That includes an explicit `batch_size`, which used to commit each batch on its own. An object may still refer to one of an earlier batch whose key the database generates; its foreign key is filled as the batches run, and no object is marked saved until all of them have.
+- `bulk_create()` is as fast as before below 100 rows and faster from there. Median of 30 prepared INSERTs into a three-column table on PostgreSQL 19:
+
+    | Rows | VALUES | `unnest` | `unnest` / VALUES |
+    |---:|---:|---:|---:|
+    | 1 | 0.62 ms | 0.65 ms | 1.05× |
+    | 10 | 0.47 ms | 0.48 ms | 1.00× |
+    | 100 | 0.98 ms | 0.71 ms | 0.72× |
+    | 1,000 | 5.6 ms | 3.0 ms | 0.54× |
+    | 10,000 | 54 ms | 22 ms | 0.40× |
+    | 20,000 | 109 ms | 43 ms | 0.40× |
+
 - `bulk_update()` binds one array parameter per column and joins the rows with `unnest`, so it updates any number of objects in one statement. Of objects whose primary keys PostgreSQL finds equal, such as `0.0` and `-0.0`, `Decimal("1.0")` and `Decimal("1.00")`, strings that the column's collation finds equal, or naive datetimes that a `TIMESTAMPTZ` column finds equal in the session's time zone, the first one's values apply. Primary keys of JSON fields or with a `COLLATE` in `db_type` keep the CASE WHEN form. String values cast to the column's type only for the rows they update, so a value of an object whose row no longer exists is not checked against a domain. Fields whose values do not form one array, such as list fields, keep the CASE WHEN form. That form matches the objects' keys with one array parameter, `key = ANY($1::T[])`, instead of an `OR` per object, which crashed the process past tens of thousands of objects; it compares as each `WHEN` does, so a `CHAR` key with trailing spaces selects no row that no `WHEN` updates.
 - An `__in` list binds as one array parameter, `col = ANY($1::T[])`, so filters, `exclude()`, QuerySet `update()` and `delete()`, and `prefetch()` accept lists past PostgreSQL's limit of 65,535 bind parameters. The SQL text no longer depends on the list's length, so one prepared statement serves every length. Lists on JSON or array columns, and lists whose values bind as different types, still bind one parameter per value. A list of strings binds as `text[]`, as one string binds as `text`, so it compares as `=` does on columns whose `db_type` is CITEXT, a domain, or CHAR; an enum column's list binds as the enum's array type.
 

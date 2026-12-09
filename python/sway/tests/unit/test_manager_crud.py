@@ -856,25 +856,44 @@ class TestBulkBatching:
 
     @pytest.mark.asyncio
     async def test_bulk_create_explicit_batch_size_fits_the_limit(self):
-        objects = [SwayTestModel(name=f"n{i}") for i in range(40_000)]
+        # A list field takes VALUES, one parameter per value.
+        objects = [ScoredModel(scores=[i]) for i in range(70_000)]
         stub = StubExecuteClient([{"affected": 0}] * 10)
-        await SwayTestModel.bulk_create(objects, client=stub, batch_size=40_000)
+        await ScoredModel.bulk_create(objects, client=stub, batch_size=70_000)
         columns = len(stub.calls[0]["bulk_values"][0])
         sizes = [len(call["bulk_values"]) for call in stub.calls]
         assert len(sizes) > 1
         assert max(sizes) == 65_535 // columns
 
     @pytest.mark.asyncio
-    async def test_bulk_create_default_fits_the_parameter_limit(self):
-        objects = [SwayTestModel(name=f"n{i}") for i in range(40_000)]
-        stub = StubExecuteClient([{"affected": 0}] * 10)
+    async def test_bulk_create_with_arrays_is_one_statement(self):
+        objects = [SwayTestModel(name=f"n{i}") for i in range(70_000)]
+        stub = StubExecuteClient([{"affected": 70_000}])
         await SwayTestModel.bulk_create(objects, client=stub)
-        columns = len(stub.calls[0]["bulk_values"][0])
+        assert len(stub.calls) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["list", "unset"])
+    async def test_bulk_create_values_split_past_the_limit(self, kind):
+        # A list field, or fields some objects leave unset, take VALUES: one
+        # parameter per value.
+        if kind == "list":
+            model = ScoredModel
+            objects = [ScoredModel(scores=[i]) for i in range(70_000)]
+        else:
+            model = SwayTestModel
+            objects = [
+                SwayTestModel(id=i, name="n") if i % 2 else SwayTestModel(name="n")
+                for i in range(1, 70_001)
+            ]
+        stub = StubExecuteClient([{"affected": 0}] * 10)
+        await model.bulk_create(objects, client=stub)
+        columns = len({c for call in stub.calls for row in call["bulk_values"] for c in row})
         per_statement = 65_535 // columns
         sizes = [len(call["bulk_values"]) for call in stub.calls]
         assert len(stub.calls) > 1
         assert sizes[:-1] == [per_statement] * (len(sizes) - 1)
-        assert sum(sizes) == 40_000
+        assert sum(sizes) == 70_000
 
     @pytest.mark.asyncio
     async def test_bulk_create_below_the_limit_is_one_statement(self):

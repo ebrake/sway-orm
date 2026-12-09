@@ -282,10 +282,14 @@ users = [
 created = await User.bulk_create(users)
 ```
 
-PostgreSQL accepts at most 65,535 bind parameters in one statement, and each
-row binds one per column. By default, `bulk_create()` splits the rows into as
-many INSERT statements as that limit needs. Set `batch_size` to choose the
-number of rows per statement:
+`bulk_create()` binds each column's values as one array parameter and inserts
+the rows with `unnest`, so one statement inserts any number of objects without
+reaching PostgreSQL's limit of 65,535 bind parameters. Objects with a list
+field, a field of unknown type, or different fields left unset (which take
+their database default) bind one parameter per value instead, and by default
+split into as many INSERT statements as the limit needs. Values of mixed types
+in one field also bind one parameter per value, but do not split. Set
+`batch_size` to choose the number of rows per statement:
 
 ```python
 # Insert in batches of 100

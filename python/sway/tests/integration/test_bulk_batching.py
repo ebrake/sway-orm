@@ -3,13 +3,17 @@ statements in one transaction; bulk_update fits any size in one statement."""
 
 from __future__ import annotations
 
+from datetime import date, datetime, time
+from decimal import Decimal
+from uuid import uuid4
+
 import pytest
 
 from sway import Field, Model, atomic
 from sway.exceptions import ForeignKeyViolationError, IntegrityError, ManagerError
 from sway.queries.raw import execute_raw
 
-from .conftest import AllTypes, Author, Tag
+from .conftest import AllTypes, Author, NullableTypes, Tag
 
 PAST_LIMIT = 70_000
 
@@ -54,6 +58,54 @@ async def test_bulk_create_past_the_limit_by_default(db):
         await Author.filter(name__startswith="bulk ").count(using=db.name)
         == PAST_LIMIT
     )
+
+
+@pytest.mark.asyncio
+async def test_bulk_create_matches_generated_keys_in_order(db):
+    authors = [
+        Author(name=f"bulk {i}", email=f"bulk{i}@test.com") for i in range(PAST_LIMIT)
+    ]
+    await Author.bulk_create(authors, using=db.name)
+    stored = dict(
+        await Author.filter(name__startswith="bulk ")
+        .values_list("id", "name")
+        .all(using=db.name)
+    )
+    assert all(stored[author.id] == author.name for author in authors)
+
+
+@pytest.mark.asyncio
+async def test_bulk_create_round_trips_each_type(db):
+    rows = [
+        NullableTypes(
+            int_val=2**40,
+            str_val="text",
+            float_val=1.5,
+            bool_val=True,
+            datetime_val=datetime(2026, 1, 2, 3, 4, 5),
+            date_val=date(2026, 1, 2),
+            time_val=time(3, 4, 5),
+            uuid_val=uuid4(),
+            decimal_val=Decimal("12.3456789012"),
+            json_val={"a": [1, 2]},
+        ),
+        NullableTypes(
+            int_val=None,
+            str_val=None,
+            float_val=None,
+            bool_val=None,
+            datetime_val=None,
+            date_val=None,
+            time_val=None,
+            uuid_val=None,
+            decimal_val=None,
+            json_val=None,
+        ),
+    ]
+    await NullableTypes.bulk_create(rows, using=db.name)
+    for row in rows:
+        stored = await NullableTypes.get(id=row.id, using=db.name)
+        assert stored.model_dump() == row.model_dump()
 
 
 @pytest.mark.asyncio

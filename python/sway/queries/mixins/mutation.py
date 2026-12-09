@@ -718,14 +718,21 @@ class MutationMixin(Generic[TModel]):
         """
         Insert multiple objects efficiently.
 
+        Each column's values bind as one array parameter, inserted with
+        ``unnest``, so any number of objects fits PostgreSQL's limit of
+        65,535 bind parameters. Lists, fields of unknown type, values of
+        mixed types in one field, and objects that leave out different
+        fields (which take their DEFAULT) bind one parameter per value.
+
         Args:
             objects: Iterable of model instances or dicts
             using: Database alias
             client: Optional database client
             batch_size: At most this many objects per INSERT statement. By
-                default, and below any batch_size given, as many as fit
-                PostgreSQL's limit of 65,535 bind parameters (one per column
-                of each object). Several statements run in one transaction,
+                default, all of them, except that objects with list fields,
+                fields of unknown type, or different fields left unset split
+                to fit PostgreSQL's limit of 65,535 bind parameters, as does a
+                batch_size given. Several statements run in one transaction,
                 or in a savepoint of the caller's, so the call inserts all
                 objects or none. An object may refer to one of an earlier
                 statement whose key the database generates.
@@ -759,10 +766,19 @@ class MutationMixin(Generic[TModel]):
                 raise ManagerError("bulk_create() encountered an empty payload")
             all_payloads.append(payload)
             all_deferred.append(deferred)
-        # Each row binds at most one parameter per column; a column a row
-        # leaves out is DEFAULT.
-        columns = len({column for payload in all_payloads for column in payload})
-        limit = max(1, PG_MAX_PARAMS // columns)
+        limit = len(all_payloads)
+        # Each column's values bind as one array, except that VALUES, with
+        # one parameter per value, inserts rows that leave out different
+        # columns (DEFAULT), lists and values of unknown type.
+        fields = {field for payload in all_payloads for field in payload}
+        specs = self.model_class._db_meta.column_types or {}
+        renames = _field_columns(self.model_class)
+        if any(len(payload) != len(fields) for payload in all_payloads) or any(
+            specs.get(renames.get(field, field), {}).get("kind", "unknown")
+            in ("array", "unknown")
+            for field in fields
+        ):
+            limit = max(1, PG_MAX_PARAMS // len(fields))
         batch_size = limit if batch_size is None else min(batch_size, limit)
         for index, deferred in enumerate(all_deferred):
             for relation, _, related, _ in deferred:

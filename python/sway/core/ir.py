@@ -255,6 +255,7 @@ def build_insert_ir(
     bulk_values: Sequence[dict[str, Any]] | None = None,
     column_types: dict[str, dict] | None = None,
     bind_types: dict[str, dict] | None = None,
+    column_db_types: dict[str, str] | None = None,
     model: str | None = None,
     returning: bool | None = None,
     pk_column: str | None = None,
@@ -267,6 +268,8 @@ def build_insert_ir(
         values: Single row values dict
         bulk_values: Multiple rows for bulk insert
         column_types: ColumnTypeSpec dicts for typed parameter binding.
+        column_db_types: db_type overrides, keyed like column_types. A bulk
+            insert casts each column's array of values to its type.
         model: Model name for validation
         returning: Whether to return inserted rows
         pk_column: Primary key column to return when full rows are not requested
@@ -287,6 +290,8 @@ def build_insert_ir(
         payload["column_types"] = dict(column_types)
     if bind_types:
         payload["bind_types"] = dict(bind_types)
+    if column_db_types:
+        payload["column_db_types"] = dict(column_db_types)
     if model:
         payload["model"] = model
     if returning is not None:
