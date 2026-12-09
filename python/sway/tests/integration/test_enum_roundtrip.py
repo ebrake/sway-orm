@@ -75,6 +75,12 @@ class TestEnumRoundTrip:
         ).get(using=enum_db.name)
         assert matched.id == created.id
 
+        # An IN list binds as one array cast to the enum's array type.
+        matched = await EnumRoundTrip.filter(
+            status__in=[LiveStatus.DRAFT, "archived"]
+        ).get(using=enum_db.name)
+        assert matched.id == created.id
+
         affected = await EnumRoundTrip.filter(id=created.id).update(
             status="published",
             labels=["published", LiveStatus.ARCHIVED],

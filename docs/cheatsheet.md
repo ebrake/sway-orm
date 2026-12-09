@@ -406,7 +406,7 @@ posts = await Post.join("author").all()
 # prefetch() - for reverse FK / M2M (separate query)
 users = await User.prefetch("posts").all()
 # SQL: SELECT * FROM users;
-#      SELECT * FROM posts WHERE author_id IN (...);
+#      SELECT * FROM posts WHERE author_id = ANY($1::BIGINT[]);
 ```
 
 ## Next Steps

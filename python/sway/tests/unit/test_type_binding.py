@@ -171,15 +171,16 @@ OPERATOR_CASES = [
     ("contains", {"name__contains": "ali"}, [("String", "%ali%")]),
     ("startswith", {"name__startswith": "Al"}, [("String", "Al%")]),
     ("endswith", {"name__endswith": "ce"}, [("String", "%ce")]),
+    # An IN list binds as one array parameter, whatever its length.
     (
         "in_int",
         {"age__in": [20, 30, 40]},
-        [("BigInt", 20), ("BigInt", 30), ("BigInt", 40)],
+        [("Array", ("BigInt", [20, 30, 40]))],
     ),
     (
         "in_str",
         {"name__in": ["Alice", "Bob"]},
-        [("String", "Alice"), ("String", "Bob")],
+        [("Array", ("String", ["Alice", "Bob"]))],
     ),
     ("uuid_gt", {"uuid_val__gt": U}, [("Uuid", str(U))]),
     ("uuid_gte", {"uuid_val__gte": U}, [("Uuid", str(U))]),

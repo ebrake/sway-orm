@@ -7,9 +7,9 @@ Add `--compare LABEL=PATH` for each baseline. PATH contains the baseline's
 `sway` package and its built extension. Use `--trials 6` for a balanced
 comparison of the current build and two baselines.
 
-For a 50,000-author prefetch, use `--authors 50000 --requests 1` and
-`--authors-per-batch 8191`. Eight posts per author produce 65,528 bind
-parameters in the comment query, just below the driver limit of 65,535.
+For a 50,000-author prefetch, use `--authors 50000 --requests 1`. Prefetch
+binds its keys as one array parameter, so no batch size is needed; add
+`--authors-per-batch N` to bound the rows held per query.
 """
 
 from __future__ import annotations

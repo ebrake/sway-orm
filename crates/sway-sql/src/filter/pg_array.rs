@@ -2,11 +2,12 @@
 //! type a filter value is cast to (`INTEGER[]` where the spec alone would say
 //! `BIGINT[]`), and which values it can hold.
 
-use sea_query::Value;
+use sea_query::{ArrayType, Value};
 use sway_codec::ColumnTypeSpec;
 
 use crate::error::{QueryError, Result};
 use crate::spec_sql::canonical_type;
+use crate::utils::bind::{mismatched_array_element, postgres_enum_cast_type};
 use crate::Dialect;
 
 /// PostgreSQL array type of a column whose `db_type` is an array override,
@@ -222,6 +223,81 @@ pub(super) fn fits_pg_array_type(element: &Value, array_type: &str) -> bool {
         }
         _ => true,
     }
+}
+
+/// Values bound for one scalar column, as one PostgreSQL array parameter,
+/// and the array type to cast it to, for values written to the column.
+/// Comparisons use [`pg_compare_array`].
+///
+/// A string or JSON value takes the column's type (`db_type` override, enum,
+/// `UUID`, ...); every other kind keeps its own type, so an integer beyond
+/// an `INTEGER` column's range compares unequal rather than failing the
+/// cast.
+///
+/// `None` when the values cannot form one array: none at all, an unknown or
+/// array column (arrays of arrays are not one-dimensional), values that
+/// bound as different kinds, or a column type the cast cannot name.
+pub(crate) fn pg_value_array(
+    values: &[Value],
+    spec: &ColumnTypeSpec,
+    db_type: Option<&str>,
+) -> Option<(Value, String)> {
+    if matches!(spec, ColumnTypeSpec::Unknown | ColumnTypeSpec::Array { .. }) {
+        return None;
+    }
+    let column_array = || {
+        let column_type = match db_type.map(str::trim) {
+            Some(db_type) => db_type.to_string(),
+            None => canonical_type(spec, Dialect::Postgres, false),
+        };
+        pg_array_type(&format!("{column_type}[]")).ok()
+    };
+    let (array_type, cast) = match values.first()? {
+        Value::Bool(_) => (ArrayType::Bool, "BOOLEAN[]".to_string()),
+        Value::BigInt(_) => (ArrayType::BigInt, "BIGINT[]".to_string()),
+        Value::Double(_) => (ArrayType::Double, "DOUBLE PRECISION[]".to_string()),
+        Value::Decimal(_) => (ArrayType::Decimal, "NUMERIC[]".to_string()),
+        Value::Bytes(_) => (ArrayType::Bytes, "BYTEA[]".to_string()),
+        Value::Uuid(_) => (ArrayType::Uuid, "UUID[]".to_string()),
+        Value::ChronoDate(_) => (ArrayType::ChronoDate, "DATE[]".to_string()),
+        Value::ChronoTime(_) => (ArrayType::ChronoTime, "TIME[]".to_string()),
+        Value::ChronoDateTime(_) => (ArrayType::ChronoDateTime, "TIMESTAMP[]".to_string()),
+        Value::ChronoDateTimeUtc(_) => (ArrayType::ChronoDateTimeUtc, "TIMESTAMPTZ[]".to_string()),
+        Value::String(_) => (ArrayType::String, column_array()?),
+        Value::Json(_) => (ArrayType::Json, column_array()?),
+        _ => return None,
+    };
+    let operand = Value::Array(array_type, Some(Box::new(values.to_vec())));
+    mismatched_array_element(&operand)
+        .is_none()
+        .then_some((operand, cast))
+}
+
+/// Values compared with one scalar column, as one PostgreSQL array
+/// parameter, and the array type to cast it to: the operand of
+/// `col = ANY($n::T[])`.
+///
+/// Like [`pg_value_array`], except that strings compare as one string bound
+/// on its own does. Psycopg sends a `str` as `text`, so `col = $1` compares
+/// as text, and `col = ANY($1::TEXT[])` resolves the same operator. Cast to
+/// the column's type instead, a CITEXT column would compare
+/// case-insensitively, a domain would check its constraint on every value,
+/// and a CHAR column would ignore trailing spaces. An enum column's strings
+/// are cast to the enum, as a single value is.
+pub(crate) fn pg_compare_array(
+    values: &[Value],
+    spec: &ColumnTypeSpec,
+    db_type: Option<&str>,
+) -> Option<(Value, String)> {
+    let (operand, cast) = pg_value_array(values, spec, db_type)?;
+    if !matches!(operand, Value::Array(ArrayType::String, _)) {
+        return Some((operand, cast));
+    }
+    let cast = match postgres_enum_cast_type(spec) {
+        Some(enum_type) => format!("{enum_type}[]"),
+        None => "TEXT[]".to_string(),
+    };
+    Some((operand, cast))
 }
 
 #[cfg(test)]
