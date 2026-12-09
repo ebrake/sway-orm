@@ -258,9 +258,11 @@ mod tests {
             ..Default::default()
         };
         let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
-        assert!(sql.contains("$1::\"post_status_enum\""), "{sql}");
-        assert!(sql.contains("$2::\"post_status_enum\""), "{sql}");
-        assert_eq!(params.len(), 2);
+        assert!(
+            sql.contains("(\"status\" = ANY($1::\"post_status_enum\"[]))"),
+            "{sql}"
+        );
+        assert_eq!(params.len(), 1);
     }
 
     #[test]

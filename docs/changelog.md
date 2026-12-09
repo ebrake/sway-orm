@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Large `__in` lists
+
+- An `__in` list binds as one array parameter, `col = ANY($1::T[])`, so filters, `exclude()`, QuerySet `update()` and `delete()`, and `prefetch()` accept lists past PostgreSQL's limit of 65,535 bind parameters. The SQL text no longer depends on the list's length, so one prepared statement serves every length. Lists on JSON or array columns, and lists whose values bind as different types, still bind one parameter per value. A list of strings binds as `text[]`, as one string binds as `text`, so it compares as `=` does on columns whose `db_type` is CITEXT, a domain, or CHAR; an enum column's list binds as the enum's array type.
+
 ## 1.2.1
 
 - Pool-level transaction timeouts are opt-in. `PoolSettings.transaction_timeout` now defaults to `None`. Set it to 300 seconds to retain the previous five-minute limit. [Pool-level transaction cleanup](guide/transactions.md#pool-level-transaction-cleanup)

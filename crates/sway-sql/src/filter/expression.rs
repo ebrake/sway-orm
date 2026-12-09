@@ -7,8 +7,8 @@ use sea_query::{Expr, Func, LikeExpr, SimpleExpr, Value};
 use sway_codec::{Aggregate, AggregateOp, ColumnTypeSpec, Filter, FilterNode, JoinSpec};
 
 use super::array::{build_array_filter, ArrayOp};
-use super::pg_array::{out_of_range_element, pg_array_type};
-use super::render::render_col;
+use super::pg_array::{out_of_range_element, pg_array_type, pg_compare_array};
+use super::render::{render, render_col};
 use crate::aggregate::build_aggregate_for_table;
 use crate::error::{QueryError, Result};
 use crate::utils::bind::ensure_array_elements;
@@ -108,6 +108,21 @@ fn filter_value_expr(
         (Some(Err(err)), Value::Array(..)) => Err(err.clone()),
         _ => Ok(typed_value_expr(value, spec, dialect)),
     }
+}
+
+/// One array operand for an `IN` list, and the PostgreSQL array type it is
+/// cast to, for `col = ANY($n::T[])` (see [`pg_compare_array`]). JSON columns
+/// keep the list expanded, one parameter per value, like the other columns
+/// whose values do not form one array.
+fn in_array_operand(
+    values: &[Value],
+    spec: &ColumnTypeSpec,
+    db_type: Option<&str>,
+) -> Option<(Value, String)> {
+    if matches!(spec, ColumnTypeSpec::Json | ColumnTypeSpec::JsonBinary) {
+        return None;
+    }
+    pg_compare_array(values, spec, db_type)
 }
 
 /// Whether an array value has an element the column's array type cannot
@@ -404,6 +419,15 @@ fn apply_filter(
                     .collect();
                 if values.is_empty() && !arr.is_empty() {
                     never_equal(&col, true, dialect)
+                } else if let Some((operand, cast)) = in_array_operand(&values, spec, db_type) {
+                    // One parameter for the whole list, so no list length
+                    // reaches PostgreSQL's 65,535 bind parameter limit.
+                    render(
+                        &format!("({{col}} = ANY({{arg}}::{cast}))"),
+                        &col,
+                        &operand,
+                        dialect,
+                    )
                 } else {
                     let values = values.into_iter().map(typed).collect::<Result<Vec<_>>>()?;
                     col.is_in(values)

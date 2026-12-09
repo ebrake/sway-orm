@@ -359,7 +359,7 @@ pub(crate) fn mismatched_array_element(value: &Value) -> Option<&Value> {
     })
 }
 
-fn postgres_enum_cast_type(spec: &ColumnTypeSpec) -> Option<String> {
+pub(crate) fn postgres_enum_cast_type(spec: &ColumnTypeSpec) -> Option<String> {
     match spec {
         ColumnTypeSpec::Enum { name, .. } => Some(quote_pg_type_path(name)),
         ColumnTypeSpec::Array { item } => match item.as_ref() {
