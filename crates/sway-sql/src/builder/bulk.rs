@@ -430,7 +430,7 @@ fn unnest_value_column(
 /// UPDATE users SET name = CASE WHEN id = 1 THEN 'Alice'
 ///                               WHEN id = 2 THEN 'Bob'
 ///                               ELSE name END
-///              WHERE id = 1 OR id = 2
+///              WHERE id = ANY($5::BIGINT[])
 /// ```
 fn build_bulk_update_case(
     ir: &QueryIR,
@@ -484,12 +484,20 @@ fn build_bulk_update_case(
         query.value(ColumnIdent(column), case_stmt);
     }
 
-    // WHERE clause: OR of all row conditions to limit update scope
-    let mut filter_cond = Cond::any();
-    for cond in &row_conditions {
-        filter_cond = filter_cond.add(cond.clone());
+    // WHERE clause: limit the update to the rows' keys. sea-query renders an
+    // OR one nesting level per row, which overflows the stack on tens of
+    // thousands of rows, so a single key column matches without nesting.
+    if let Some(matches) =
+        single_key_match(&bulk.rows, col_types, ir.column_db_types.as_ref(), dialect)
+    {
+        query.and_where(matches);
+    } else {
+        let mut filter_cond = Cond::any();
+        for cond in &row_conditions {
+            filter_cond = filter_cond.add(cond.clone());
+        }
+        query.cond_where(filter_cond);
     }
-    query.cond_where(filter_cond);
 
     if let Some(filter_tree) = &ir.filter_tree {
         let db_types = ir.column_db_types.as_ref();
@@ -513,6 +521,70 @@ fn build_bulk_update_case(
     };
 
     Ok((built.0, built.1 .0))
+}
+
+/// The rows' keys matched with the operator the CASE branches use, when
+/// every row filters on the same single column and no key is NULL.
+///
+/// `IN` would not do: PostgreSQL resolves `key IN ($1, $2)` with one type
+/// common to the column and the list, so on a CHAR column two text keys
+/// compare as CHAR, ignoring trailing spaces, while each WHEN's `key = $n`
+/// compares as text. A row the WHERE selects that no WHEN matches would
+/// still be updated, counted and fire its triggers.
+///
+/// `key = ANY($1::T[])` resolves the same operator as `key = $n` (see
+/// `pg_compare_array`). Keys that do not form one array, and JSON keys,
+/// whose jsonb equality an array of them may not keep, match with a flat
+/// OR of the WHEN conditions themselves.
+fn single_key_match(
+    rows: &[BulkUpdateRow],
+    col_types: Option<&HashMap<String, ColumnTypeSpec>>,
+    db_types: Option<&HashMap<String, String>>,
+    dialect: Dialect,
+) -> Option<SimpleExpr> {
+    let first = rows.first()?;
+    if first.filters.len() != 1 {
+        return None;
+    }
+    let key = first.filters.keys().next()?;
+    let spec = col_types
+        .and_then(|ct| ct.get(key))
+        .unwrap_or(&ColumnTypeSpec::Unknown);
+    let values = rows
+        .iter()
+        .map(|row| match row.filters.get(key) {
+            Some(value) if row.filters.len() == 1 && !value.is_nil() => {
+                Some(bind_value(value, spec))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let column: SimpleExpr = Expr::col(ColumnIdent(key.clone()));
+    let db_type = db_types
+        .and_then(|types| types.get(key))
+        .map(String::as_str);
+    let array = match spec {
+        ColumnTypeSpec::Json | ColumnTypeSpec::JsonBinary => None,
+        _ => pg_compare_array(&values, spec, db_type),
+    };
+    if let Some((operand, cast)) = array {
+        return Some(Expr::cust_with_exprs(
+            format!("($1 = ANY($2::{cast}))"),
+            [column, SimpleExpr::Value(operand)],
+        ));
+    }
+    let placeholders = (2..values.len() + 2)
+        .map(|index| format!("$1 = ${index}"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    Some(Expr::cust_with_exprs(
+        format!("({placeholders})"),
+        std::iter::once(column).chain(
+            values
+                .into_iter()
+                .map(|value| typed_value_expr(value, spec, dialect)),
+        ),
+    ))
 }
 
 /// Build AND condition from a row's filters (e.g., `id = 1 AND tenant = 'a'`).
