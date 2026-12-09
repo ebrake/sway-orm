@@ -477,13 +477,36 @@ class ReviewReport(Model):
         table_name = "review_reports"
 
 
+class BulkKeyShadow(Model):
+    """A primary key named like the key column of bulk_update's derived table."""
+
+    id: int | None = Field(default=None, db_pk=True, db_column="__sway_k0")
+    name: str = Field(default="", max_length=50)
+
+    class Meta:
+        is_table = True
+        table_name = "bulk_key_shadows"
+
+
+class BulkRowsTable(Model):
+    """A table named like bulk_update's derived table."""
+
+    id: int | None = Field(default=None, db_pk=True)
+    name: str = Field(default="", max_length=50)
+
+    class Meta:
+        is_table = True
+        table_name = "__sway_rows"
+
+
 ALL_MODELS = [
     Event, AliasedEvent, Author, Category, Post, Comment, Tag, PostTag,
     AllTypes, NullableTypes, BytesModel, TdModel, Product, FactoryKeyed, Singleton,
     ExcludedNamed, RenamedParent, RenamedChild, ConvertedValues,
     AliasCollision, AliasCollisionChild,
     ArrayDoc, ArrayNote, TemporalArray, ArrayShadow, ArrayShadowJson, Supplier, SuppliedItem,
-    Tenant, TenantItem, ReviewLink, ReviewGroup, ReviewReport,
+    Tenant, TenantItem, ReviewLink, ReviewGroup, ReviewReport, BulkKeyShadow,
+    BulkRowsTable,
 ]
 
 

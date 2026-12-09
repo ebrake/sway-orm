@@ -685,7 +685,14 @@ class MutationMixin(Generic[TModel]):
         client: SupportsExecute | None = None,
     ) -> int:
         """
-        Bulk update multiple objects with CASE WHEN.
+        Bulk update multiple objects in one UPDATE statement.
+
+        Each column's values bind as one array parameter, joined to the table
+        with ``unnest``, so any number of objects fits PostgreSQL's limit of
+        65,535 bind parameters. Fields whose values cannot form one array,
+        such as list fields, bind one parameter per object with CASE WHEN.
+        Of objects whose primary keys PostgreSQL finds equal, the first one's
+        values apply.
 
         Args:
             objects: Instances to update
@@ -760,6 +767,7 @@ class MutationMixin(Generic[TModel]):
             table=self.model_class.get_table_name(),
             bulk_update=bulk_entries,
             column_types=column_types,
+            column_db_types=_build_column_db_types(self.model_class),
             bind_types=_build_bind_types(self.model_class),
             model=_model_key(self.model_class),
         )
