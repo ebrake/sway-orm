@@ -56,6 +56,11 @@ pub(crate) fn rmpv_to_json(value: &rmpv::Value) -> Option<serde_json::Value> {
     })
 }
 
+/// Whether `value` is a `{"__expr__": <node>}` wrapper rather than a value.
+pub(crate) fn is_expr_wrapper(value: &rmpv::Value) -> bool {
+    map_get(value, "__expr__").is_some()
+}
+
 /// Decode a `{"__expr__": <node>}` wrapper. `Ok(None)` when `value` is not one.
 fn decode_expr_wrapper(value: &rmpv::Value) -> Result<Option<ScalarExpr>> {
     let Some(expr) = map_get(value, "__expr__") else {
@@ -113,7 +118,7 @@ impl<'a> ExprTypes<'a> {
     }
 
     /// The column's real type: neither missing, `Unknown` nor binding-only.
-    fn known(self, name: &str) -> Option<&'a ColumnTypeSpec> {
+    pub(crate) fn known(self, name: &str) -> Option<&'a ColumnTypeSpec> {
         if self.bind_only.is_some_and(|hints| hints.contains_key(name)) {
             return None;
         }
