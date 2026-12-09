@@ -510,3 +510,89 @@ fn reads_of_the_updated_table_are_qualified() {
     );
     assert!(sql.contains(r#""users"."name" = "#), "{sql}");
 }
+
+#[test]
+fn case_form_matches_keys_with_one_array() {
+    // sea-query nests an OR one level per row; this many rows overflowed
+    // the stack before the keys became one array.
+    let rows = (0..100_000)
+        .map(|id| row(id.into(), &[("name", rmpv::Value::Array(vec![id.into()]))]))
+        .collect();
+    let spec = ColumnTypeSpec::Array {
+        item: Box::new(ColumnTypeSpec::BigInteger),
+    };
+    let (sql, params) = build_sql(&ir(rows, spec), Dialect::Postgres).unwrap();
+    assert!(
+        sql.contains(r#"WHERE ("id" = ANY($200001::BIGINT[]))"#),
+        "{}",
+        &sql[sql.len() - 200..]
+    );
+    assert!(!sql.contains(" IN "));
+    assert_eq!(params.len(), 200_001);
+}
+
+#[test]
+fn case_form_string_keys_match_as_each_when_does() {
+    // IN would compare two text keys with a CHAR column as CHAR, ignoring
+    // trailing spaces, while each WHEN compares as text.
+    let rows = vec![
+        row(
+            "ab ".into(),
+            &[("tags", rmpv::Value::Array(vec![1.into()]))],
+        ),
+        row("cd".into(), &[("tags", rmpv::Value::Array(vec![2.into()]))]),
+    ];
+    let mut query = with_key(ir(rows, varchar()), varchar(), Some("CHAR(3)"));
+    if let Some(types) = query.column_types.as_mut() {
+        types.insert(
+            "tags".into(),
+            ColumnTypeSpec::Array {
+                item: Box::new(ColumnTypeSpec::BigInteger),
+            },
+        );
+    }
+    let (sql, params) = build_sql(&query, Dialect::Postgres).unwrap();
+    assert!(sql.contains(r#"WHERE ("id" = ANY($5::TEXT[]))"#), "{sql}");
+    assert_eq!(params[4], strings(&["ab ", "cd"]));
+}
+
+#[test]
+fn case_form_keys_without_one_array_match_with_a_flat_or() {
+    // A COLLATE in db_type cannot name the array type, and jsonb equality is
+    // semantic: the WHERE repeats each WHEN's condition, without nesting.
+    let cases = [
+        (
+            ColumnTypeSpec::Text,
+            Some(r#"TEXT COLLATE "und-ci""#),
+            (0..100_000)
+                .map(|id: i64| rmpv::Value::String(id.to_string().into()))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            ColumnTypeSpec::JsonBinary,
+            None,
+            vec![
+                rmpv::Value::Map(vec![("a".into(), 1.into())]),
+                rmpv::Value::Map(vec![("b".into(), 2.into())]),
+            ],
+        ),
+    ];
+    for (spec, db_type, keys) in cases {
+        let count = keys.len();
+        let rows = keys.into_iter().map(|key| row(key, &[name("a")])).collect();
+        let query = with_key(ir(rows, varchar()), spec, db_type);
+        let (sql, params) = build_sql(&query, Dialect::Postgres).unwrap();
+        let where_clause = &sql[sql.find("WHERE").unwrap()..];
+        assert!(
+            where_clause.starts_with(r#"WHERE ("id" = $"#),
+            "{db_type:?}"
+        );
+        assert_eq!(
+            where_clause.matches(" OR ").count(),
+            count - 1,
+            "{db_type:?}"
+        );
+        assert!(!where_clause.contains(" IN "), "{db_type:?}");
+        assert_eq!(params.len(), 3 * count, "{db_type:?}");
+    }
+}

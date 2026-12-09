@@ -1,9 +1,11 @@
 """Mutation mixin for query building."""
 
+import dataclasses
+import itertools
 import warnings
 from collections import Counter
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
 from enum import Enum
 from functools import cache, partial
@@ -26,6 +28,8 @@ from typing_extensions import TypeForm  # noqa: UP035
 from sway._msgpack import msgpack
 from sway.core import ir
 from sway.core.types import serialize_value
+from sway.db.pool import AsyncDatabase
+from sway.db.transaction import AsyncTransaction, AtomicTransactionContext
 from sway.exceptions import ManagerError, UnsupportedServerVersionError
 from sway.models.db_schema import (
     _PRIVATE_DEFAULTS,
@@ -39,6 +43,7 @@ from sway.models.serializers import (
     _dump_update_data,
     _normalize_instance,
     _prepare_fk_columns,
+    _unsaved_related_error,
 )
 from sway.models.utils import _unpack_annotated, _unwrap_optional
 from sway.queries.base import (
@@ -60,7 +65,10 @@ from sway.queries.expressions import (
     _serialize_value_for_ir,
 )
 from sway.queries.insert import InsertQuery
-lazy from sway.models.base import _PRIVATE_ASSIGNMENTS
+lazy from sway.core import create_savepoint as _create_savepoint
+lazy from sway.core import release_savepoint as _release_savepoint
+lazy from sway.core import rollback_to_savepoint as _rollback_to_savepoint
+lazy from sway.models.base import _PRIVATE_ASSIGNMENTS, _pk_is_set
 
 if TYPE_CHECKING:
     from sway.models.base import Model
@@ -78,6 +86,137 @@ def _hydrate_models(
     return _validate_db_rows(
         model_class, [dict(zip(field_columns, row)) for row in rows]
     )
+
+
+PG_MAX_PARAMS = 65_535
+"""PostgreSQL's limit on the bind parameters of one statement."""
+
+
+def _batches[T](items: list[T], size: int) -> list[list[T]]:
+    return [items[start : start + size] for start in range(0, len(items), size)]
+
+
+_SAVEPOINTS = itertools.count(1)
+
+
+@asynccontextmanager
+async def _one_transaction(
+    client: SupportsExecute, statements: int
+) -> AsyncIterator[SupportsExecute]:
+    """Run the statements of one call all or nothing.
+
+    Several statements on a database run in a transaction of their own. In a
+    transaction, they run in a savepoint, rolled back when any of them
+    fails, so an error the caller catches, even one raised before a
+    statement reaches PostgreSQL, leaves none of the call's writes behind.
+    Other clients run the statements as they are given.
+    """
+    if statements <= 1:
+        yield client
+        return
+    if isinstance(client, AsyncDatabase):
+        async with AsyncTransaction(client) as transaction:
+            yield transaction
+        return
+    owner = (
+        client.transaction if isinstance(client, AtomicTransactionContext) else client
+    )
+    if not isinstance(owner, AsyncTransaction):
+        yield client
+        return
+    savepoint = f"sway_bulk_{next(_SAVEPOINTS)}"
+    await _create_savepoint(owner.id, savepoint)
+    try:
+        yield client
+    except BaseException:
+        await _rollback_to_savepoint(owner.id, savepoint)
+        await _release_savepoint(owner.id, savepoint)
+        raise
+    await _release_savepoint(owner.id, savepoint)
+
+
+def _mutation_error(exc: Exception) -> Exception:
+    """The error a mutation raises for a failure of its statement."""
+    if isinstance(exc, ManagerError | UnsupportedServerVersionError):
+        return exc
+    translated = _translate_core_error(exc)
+    if translated is not None:
+        return translated
+    return ManagerError(str(exc))
+
+
+_NO_KEY = object()
+
+
+@dataclasses.dataclass
+class _InsertOutcome:
+    """What one bulk_create row's result confirms, applied after commit."""
+
+    key: Any = _NO_KEY
+    fields: set[str] = dataclasses.field(default_factory=set)
+    persisted: Literal["row", "pk"] | None = None
+
+    def apply(self, instance: Model, pk_field: str | None) -> None:
+        if self.key is not _NO_KEY:
+            assert pk_field is not None
+            setattr(instance, pk_field, self.key)
+        instance.model_fields_set.update(self.fields)
+        if self.persisted == "row":
+            instance._mark_row_persisted()
+        elif self.persisted == "pk":
+            instance._mark_pk_persisted()
+
+
+def _insert_outcomes(
+    payloads: list[dict[str, Any]],
+    result: dict[str, Any],
+    pk_field: str | None,
+    pk_adapter: TypeAdapter[Any] | None,
+) -> tuple[list[_InsertOutcome], bool]:
+    """Each row's outcome of one INSERT, and whether some generated keys
+    could not be matched to their rows."""
+    ids = result.get("inserted_ids", [])
+    count = len(payloads)
+    # Confirmed inserts also make defaulted non-PK target values usable.
+    all_inserted = result.get("affected") == count
+    outcomes = [
+        _InsertOutcome(
+            fields=set(payload.keys() - {pk_field}) if all_inserted else set()
+        )
+        for payload in payloads
+    ]
+    if pk_field is None or pk_adapter is None:
+        if all_inserted:
+            for outcome in outcomes:
+                outcome.persisted = "row"
+        return outcomes, False
+
+    if len(ids) == count and all(key is not None for key in ids):
+        for outcome, key, payload in zip(outcomes, ids, payloads):
+            outcome.key = pk_adapter.validate_python(key)
+            outcome.fields.update(payload)
+            outcome.persisted = "row"
+        return outcomes, False
+
+    submitted = [
+        (outcome, payload, msgpack.packb(serialize_value(payload[pk_field])))
+        for outcome, payload in zip(outcomes, payloads)
+        if payload.get(pk_field) is not None
+    ]
+    if not ids and all_inserted:
+        # Some clients only report a row count.
+        for outcome in outcomes:
+            outcome.persisted = "pk"
+    else:
+        sent = Counter(key for _, _, key in submitted)
+        returned = Counter(
+            msgpack.packb(serialize_value(key)) for key in ids if key is not None
+        )
+        for outcome, payload, key in submitted:
+            if sent[key] == returned[key] == 1:
+                outcome.persisted = "pk"
+                outcome.fields.update(payload)
+    return outcomes, len(submitted) != count
 
 
 @contextmanager
@@ -358,13 +497,11 @@ class MutationMixin(Generic[TModel]):
         """Execute mutation query with error handling."""
         try:
             result = await query.execute(client)
-        except ManagerError, UnsupportedServerVersionError:
-            raise
         except Exception as exc:
-            translated = _translate_core_error(exc)
-            if translated is not None:
-                raise translated from exc
-            raise ManagerError(str(exc)) from exc
+            error = _mutation_error(exc)
+            if error is exc:
+                raise
+            raise error from exc
         if not isinstance(result, dict):
             raise ManagerError("Mutation response must be a dict")
         return result
@@ -585,8 +722,13 @@ class MutationMixin(Generic[TModel]):
             objects: Iterable of model instances or dicts
             using: Database alias
             client: Optional database client
-            batch_size: Optional batch size. If None, inserts all in one query.
-                Use if hitting PostgreSQL parameter limits (65535).
+            batch_size: At most this many objects per INSERT statement. By
+                default, and below any batch_size given, as many as fit
+                PostgreSQL's limit of 65,535 bind parameters (one per column
+                of each object). Several statements run in one transaction,
+                or in a savepoint of the caller's, so the call inserts all
+                objects or none. An object may refer to one of an earlier
+                statement whose key the database generates.
 
         Returns:
             List of created model instances
@@ -594,19 +736,46 @@ class MutationMixin(Generic[TModel]):
         instances = [_normalize_instance(self.model_class, obj) for obj in objects]
         if not instances:
             return []
+        if batch_size is not None and batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
 
         exec_client = await _resolve_execution_client(using, client)
 
-        # Determine batches: all at once or user-specified batch_size
-        if batch_size is not None and batch_size <= 0:
-            raise ValueError("batch_size must be a positive integer")
-        if batch_size is None:
-            batches = [instances]
-        else:
-            batches = [
-                instances[i : i + batch_size]
-                for i in range(0, len(instances), batch_size)
-            ]
+        # A reference to an object of this call whose key the database
+        # generates is filled once an earlier statement has inserted it.
+        positions: dict[int, int] = {}
+        for index, instance in enumerate(instances):
+            positions.setdefault(id(instance), index)
+        all_payloads: list[dict[str, Any]] = []
+        all_deferred = []
+        for instance in instances:
+            deferred = _prepare_fk_columns(
+                instance, None, defer=lambda related: id(related) in positions
+            )
+            payload = _dump_insert_data(instance)
+            for _, column, _, _ in deferred:
+                payload[column] = None  # Filled before its statement runs.
+            if not payload:
+                raise ManagerError("bulk_create() encountered an empty payload")
+            all_payloads.append(payload)
+            all_deferred.append(deferred)
+        # Each row binds at most one parameter per column; a column a row
+        # leaves out is DEFAULT.
+        columns = len({column for payload in all_payloads for column in payload})
+        limit = max(1, PG_MAX_PARAMS // columns)
+        batch_size = limit if batch_size is None else min(batch_size, limit)
+        for index, deferred in enumerate(all_deferred):
+            for relation, _, related, _ in deferred:
+                if positions[id(related)] // batch_size >= index // batch_size:
+                    raise _unsaved_related_error(relation)
+        batches = list(
+            zip(
+                _batches(instances, batch_size),
+                _batches(all_payloads, batch_size),
+                _batches(all_deferred, batch_size),
+                strict=True,
+            )
+        )
 
         pk_field = self._primary_key_field()
         pk_adapter = (
@@ -614,65 +783,73 @@ class MutationMixin(Generic[TModel]):
             if pk_field is not None
             else None
         )
-        for batch in batches:
-            payloads = []
-            for instance in batch:
-                _prepare_fk_columns(instance, None)
-                payload = _dump_insert_data(instance)
-                if not payload:
-                    raise ManagerError("bulk_create() encountered an empty payload")
-                payloads.append(payload)
+        outcomes: dict[int, _InsertOutcome] = {}
 
-            query = InsertQuery(self.model_class).bulk_values(payloads)
-            result = await self._run_mutation(query, exec_client)
-            ids = result.get("inserted_ids", [])
-            count = len(batch)
-            # Confirmed inserts also make defaulted non-PK target values usable.
-            all_inserted = result.get("affected") == count
-            if all_inserted:
-                for instance, payload in zip(batch, payloads):
-                    instance.model_fields_set.update(payload.keys() - {pk_field})
-            if pk_field is None or pk_adapter is None:
-                if all_inserted:
-                    for instance in batch:
-                        instance._mark_row_persisted()
-                continue
-
-            if len(ids) == count and all(key is not None for key in ids):
-                keys = [pk_adapter.validate_python(key) for key in ids]
-                for instance, key, payload in zip(batch, keys, payloads):
-                    setattr(instance, pk_field, key)
-                    instance.model_fields_set.update(payload)
-                    instance._mark_row_persisted()
-                continue
-
-            submitted = [
-                (instance, payload, msgpack.packb(serialize_value(payload[pk_field])))
-                for instance, payload in zip(batch, payloads)
-                if payload.get(pk_field) is not None
-            ]
-            if not ids and all_inserted:
-                # Some clients only report a row count.
-                for instance in batch:
-                    instance._mark_pk_persisted()
+        def inserted_key(related: Model, target_field: str) -> Any:
+            """The target value of a row an earlier statement inserted, as
+            _related_key will read it once the call commits."""
+            outcome = outcomes.get(id(related))
+            if outcome is None:
+                return None
+            if target_field == pk_field and outcome.key is not _NO_KEY:
+                value = outcome.key
+            elif target_field in outcome.fields or (
+                target_field == pk_field and outcome.persisted == "pk"
+            ):
+                value = getattr(related, target_field, None)
             else:
-                sent = Counter(key for _, _, key in submitted)
-                returned = Counter(
-                    msgpack.packb(serialize_value(key))
-                    for key in ids
-                    if key is not None
-                )
-                for instance, payload, key in submitted:
-                    if sent[key] == returned[key] == 1:
-                        instance._mark_pk_persisted()
-                        instance.model_fields_set.update(payload)
+                return None
+            return value if _pk_is_set(value) else None
 
-            if len(submitted) != count:
-                warnings.warn(
-                    f"bulk_create could not match generated keys to {count} inputs",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
+        # Mark instances saved only once every batch has committed.
+        batch_outcomes: list[list[_InsertOutcome]] = []
+        unmatched = []
+        committing = False
+        try:
+            async with _one_transaction(exec_client, len(batches)) as batch_client:
+                for batch, payloads, deferred_refs in batches:
+                    for payload, deferred in zip(payloads, deferred_refs):
+                        for relation, column, related, target_field in deferred:
+                            key = inserted_key(related, target_field)
+                            if key is None:
+                                raise _unsaved_related_error(relation)
+                            payload[column] = key
+                    query = InsertQuery(self.model_class).bulk_values(payloads)
+                    result = await self._run_mutation(query, batch_client)
+                    rows, keys_unmatched = _insert_outcomes(
+                        payloads, result, pk_field, pk_adapter
+                    )
+                    batch_outcomes.append(rows)
+                    for instance, outcome in zip(batch, rows):
+                        outcomes.setdefault(id(instance), outcome)
+                    if keys_unmatched:
+                        unmatched.append(len(batch))
+                committing = True
+        except Exception as exc:
+            # A deferred constraint fails at COMMIT, after every statement.
+            if not committing:
+                raise
+            error = _mutation_error(exc)
+            if error is exc:
+                raise
+            raise error from exc
+
+        for instance, payload, deferred in zip(
+            instances, all_payloads, all_deferred, strict=True
+        ):
+            for _, column, _, _ in deferred:
+                values: dict[str, Any] = instance.__dict__  # pyright: ignore[reportAssignmentType] (https://github.com/microsoft/pyright/issues/11548)
+                values[column] = payload[column]
+                instance.__pydantic_fields_set__.add(column)
+        for (batch, _, _), rows in zip(batches, batch_outcomes, strict=True):
+            for instance, outcome in zip(batch, rows):
+                outcome.apply(instance, pk_field)
+        for count in unmatched:
+            warnings.warn(
+                f"bulk_create could not match generated keys to {count} inputs",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         return instances
 
@@ -690,7 +867,8 @@ class MutationMixin(Generic[TModel]):
         Each column's values bind as one array parameter, joined to the table
         with ``unnest``, so any number of objects fits PostgreSQL's limit of
         65,535 bind parameters. Fields whose values cannot form one array,
-        such as list fields, bind one parameter per object with CASE WHEN.
+        such as list fields, bind two parameters per object and column with
+        CASE WHEN, so past about 32,000 objects per column they exceed it.
         Of objects whose primary keys PostgreSQL finds equal, the first one's
         values apply.
 

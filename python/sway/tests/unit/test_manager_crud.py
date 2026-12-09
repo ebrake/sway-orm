@@ -787,6 +787,128 @@ class TestManagerBulkUpdate:
         assert affected == 0
 
 
+class ScoredModel(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    scores: list[int] = Field(default_factory=list)
+
+    class Meta:
+        is_table = True
+
+
+class BatchNode(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    name: str = ""
+    parent: BatchNode | None = None
+
+    class Meta:
+        is_table = True
+
+
+class TestBulkBatching:
+    """Statements split only past PostgreSQL's 65,535 bind parameters."""
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_refers_to_a_key_an_earlier_batch_generated(self):
+        parent = BatchNode(name="parent")
+        child = BatchNode(name="child", parent=parent)
+        stub = StubExecuteClient(
+            [{"affected": 1, "inserted_ids": [7]}, {"affected": 1, "inserted_ids": [8]}]
+        )
+        await BatchNode.bulk_create([parent, child], client=stub, batch_size=1)
+        assert stub.calls[1]["bulk_values"][0]["parent_id"] == 7
+        assert (parent.id, child.id, child.parent_id) == (7, 8, 7)
+        assert "parent_id" in child.model_fields_set
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_marks_nothing_before_every_batch_ran(self):
+        parent = BatchNode(name="parent")
+        child = BatchNode(name="child", parent=parent)
+        stub = StubExecuteClient([{"affected": 1, "inserted_ids": [7]}])
+        with pytest.raises(ManagerError):
+            await BatchNode.bulk_create([parent, child], client=stub, batch_size=1)
+        assert parent.id is None
+        assert child.parent_id is None
+        assert "parent_id" not in child.model_fields_set
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("batch_size", [None, 2])
+    async def test_bulk_create_refers_only_to_earlier_batches(self, batch_size):
+        parent = BatchNode(name="parent")
+        child = BatchNode(name="child", parent=parent)
+        stub = StubExecuteClient([])
+        with pytest.raises(ValueError, match="save the related object first"):
+            await BatchNode.bulk_create(
+                [child, parent] if batch_size is None else [parent, child],
+                client=stub,
+                batch_size=batch_size,
+            )
+        assert stub.calls == []
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_needs_the_key_an_earlier_batch_returned(self):
+        parent = BatchNode(name="parent")
+        child = BatchNode(name="child", parent=parent)
+        # The client reports a count but no generated key.
+        stub = StubExecuteClient([{"affected": 1}])
+        with pytest.raises(ValueError, match="save the related object first"):
+            await BatchNode.bulk_create([parent, child], client=stub, batch_size=1)
+        assert len(stub.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_explicit_batch_size_fits_the_limit(self):
+        objects = [SwayTestModel(name=f"n{i}") for i in range(40_000)]
+        stub = StubExecuteClient([{"affected": 0}] * 10)
+        await SwayTestModel.bulk_create(objects, client=stub, batch_size=40_000)
+        columns = len(stub.calls[0]["bulk_values"][0])
+        sizes = [len(call["bulk_values"]) for call in stub.calls]
+        assert len(sizes) > 1
+        assert max(sizes) == 65_535 // columns
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_default_fits_the_parameter_limit(self):
+        objects = [SwayTestModel(name=f"n{i}") for i in range(40_000)]
+        stub = StubExecuteClient([{"affected": 0}] * 10)
+        await SwayTestModel.bulk_create(objects, client=stub)
+        columns = len(stub.calls[0]["bulk_values"][0])
+        per_statement = 65_535 // columns
+        sizes = [len(call["bulk_values"]) for call in stub.calls]
+        assert len(stub.calls) > 1
+        assert sizes[:-1] == [per_statement] * (len(sizes) - 1)
+        assert sum(sizes) == 40_000
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_below_the_limit_is_one_statement(self):
+        objects = [SwayTestModel(name=f"n{i}") for i in range(100)]
+        stub = StubExecuteClient([{"affected": 100}])
+        await SwayTestModel.bulk_create(objects, client=stub)
+        assert len(stub.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_bulk_update_with_arrays_is_one_statement(self):
+        objects = [SwayTestModel(id=i, name=f"n{i}") for i in range(1, 70_001)]
+        stub = StubExecuteClient([{"affected": 70_000}])
+        assert await SwayTestModel.bulk_update(objects, ["name"], client=stub) == 70_000
+        assert len(stub.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_bulk_update_case_when_is_one_statement(self):
+        # A list field keeps CASE WHEN: one statement, whatever its size.
+        objects = [ScoredModel(id=i, scores=[i]) for i in range(1, 30_001)]
+        stub = StubExecuteClient([{"affected": 30_000}])
+        assert await ScoredModel.bulk_update(objects, ["scores"], client=stub) == 30_000
+        assert len(stub.calls) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("batch_size", [0, -1])
+    async def test_batch_size_must_be_positive(self, batch_size):
+        stub = StubExecuteClient([])
+        objects = [SwayTestModel(id=1, name="a")]
+        with pytest.raises(ValueError, match="batch_size"):
+            await SwayTestModel.bulk_create(
+                objects, client=stub, batch_size=batch_size
+            )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("conflict", [("email",), "email"])
 @pytest.mark.parametrize("inserted", [True, False])

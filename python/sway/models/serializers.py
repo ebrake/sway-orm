@@ -36,7 +36,7 @@ Functions:
         Used by bulk_create() to accept mixed input.
 """
 
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import Any, TypeVar
 
 from pydantic_core import PydanticUndefined
@@ -48,11 +48,25 @@ lazy from sway.models.base import Model, _related_key
 TModel = TypeVar("TModel", bound="Model")
 
 
-def _prepare_fk_columns(instance: Model, columns: Collection[str] | None) -> None:
-    """Check and fill foreign keys for the columns being written."""
+type _FkReference = tuple[str, str, Model, str]
+"""(relation, FK column field, related object, target field)."""
+
+
+def _prepare_fk_columns(
+    instance: Model,
+    columns: Collection[str] | None,
+    defer: Callable[[Model], bool] | None = None,
+) -> list[_FkReference]:
+    """Check and fill foreign keys for the columns being written.
+
+    A related object without its key raises, unless ``defer`` accepts it:
+    that reference is returned, and its column left unset, for the caller
+    to fill once the related object is written.
+    """
+    deferred: list[_FkReference] = []
     links = type(instance)._db_meta.fk_links
     if not links:
-        return
+        return deferred
 
     values: dict[str, Any] = instance.__dict__  # pyright: ignore[reportAssignmentType] (https://github.com/microsoft/pyright/issues/11548)
     for name, (relation, column, target_field) in links.items():
@@ -66,11 +80,17 @@ def _prepare_fk_columns(instance: Model, columns: Collection[str] | None) -> Non
         if isinstance(related, Model):
             key = _related_key(related, target_field)
             if key is None:
-                raise ValueError(
-                    f"Cannot write '{relation}': save the related object first"
-                )
+                if defer is not None and defer(related):
+                    deferred.append((relation, column, related, target_field))
+                    continue
+                raise _unsaved_related_error(relation)
             values[column] = key
             instance.__pydantic_fields_set__.add(column)
+    return deferred
+
+
+def _unsaved_related_error(relation: str) -> ValueError:
+    return ValueError(f"Cannot write '{relation}': save the related object first")
 
 
 def _get_virtual_fields(model_class: type[Model]) -> frozenset[str]:
