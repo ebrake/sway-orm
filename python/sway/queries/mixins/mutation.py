@@ -26,9 +26,8 @@ from typing_extensions import TypeForm  # noqa: UP035
 
 from sway._msgpack import msgpack
 from sway.core import ir
-from sway.core import wrapper as _core
 from sway.core.types import serialize_value
-from sway.db.pool import AsyncDatabase, _msgpack_encoder
+from sway.db.pool import AsyncDatabase
 from sway.db.transaction import AsyncTransaction
 from sway.exceptions import ManagerError, UnsupportedServerVersionError
 from sway.models.db_schema import (
@@ -128,18 +127,6 @@ async def _one_transaction(
             yield transaction
     else:
         yield client
-
-
-def _param_count(payload: dict[str, Any]) -> int:
-    """Bind parameters of the statement the IR compiles to, or 0 when it does
-    not compile (executing it reports why)."""
-    try:
-        _, params = _core.render_sql_debug(
-            msgpack.packb(payload, default=_msgpack_encoder)
-        )
-    except RuntimeError:
-        return 0
-    return len(params)
 
 
 @contextmanager
@@ -764,7 +751,7 @@ class MutationMixin(Generic[TModel]):
         with ``unnest``, so any number of objects fits PostgreSQL's limit of
         65,535 bind parameters. Fields whose values cannot form one array,
         such as list fields, bind parameters per object with CASE WHEN; past
-        the limit, those updates split into several statements.
+        the limit, updates of list fields split into several statements.
         Of objects whose primary keys PostgreSQL finds equal, the first one's
         values apply. Across several statements, only keys that Python also
         finds equal merge: of keys that only the column's collation finds
@@ -776,9 +763,9 @@ class MutationMixin(Generic[TModel]):
             fields: Field names to update
             using: Database alias
             client: Optional database client
-            batch_size: Objects per UPDATE statement. By default, all of them
-                when the statement fits PostgreSQL's limit of 65,535 bind
-                parameters, else as many as fit with CASE WHEN. Several
+            batch_size: Objects per UPDATE statement. By default, all of them,
+                except that updates of list fields or fields of unknown type
+                split to fit PostgreSQL's limit of 65,535 bind parameters. Several
                 statements run in one transaction, so the call updates all
                 objects or none.
 
@@ -861,15 +848,29 @@ class MutationMixin(Generic[TModel]):
             )
 
         if batch_size is None:
-            # The CASE WHEN form binds each object's key once for the WHERE
-            # clause and once more, with its value, per column.
+            batch_size = len(bulk_entries)
+            # Array columns, columns of unknown type and keys with a COLLATE
+            # in db_type cannot bind as one array, JSON keys, whose equality
+            # only PostgreSQL can tell, cannot merge on the client, and string
+            # keys of objects that set different fields leave PostgreSQL no one
+            # object to pick per row, so their updates take the CASE WHEN form.
+            # It binds each object's key once for the WHERE clause and once
+            # more, with its value, per column.
             updated = {column for entry in bulk_entries for column in entry["values"]}
-            per_object = 2 * len(updated) + 1
-            fits = len(bulk_entries) * per_object <= PG_MAX_PARAMS
-            if fits or _param_count(update_ir(bulk_entries)) <= PG_MAX_PARAMS:
-                batch_size = len(bulk_entries)
-            else:
-                batch_size = max(1, PG_MAX_PARAMS // per_object)
+            specs = column_types or {}
+            pk_db_type = (column_db_types or {}).get(pk_column) or ""
+            if (
+                any(
+                    specs.get(column, {}).get("kind", "unknown") in ("array", "unknown")
+                    for column in updated | {pk_column}
+                )
+                or specs.get(pk_column, {}).get("kind") in ("json", "json_binary")
+                or "COLLATE" in pk_db_type.upper()
+                or any(len(entry["values"]) != len(updated) for entry in bulk_entries)
+            ):
+                per_object = 2 * len(updated) + 1
+                if len(bulk_entries) * per_object > PG_MAX_PARAMS:
+                    batch_size = max(1, PG_MAX_PARAMS // per_object)
 
         pending = list(zip(written, bulk_entries, strict=True))
         if batch_size < len(pending):

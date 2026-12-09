@@ -402,8 +402,10 @@ count = await User.bulk_update(users, ["status"])
 Each column's values bind as one array parameter, so any number of instances
 fits in one UPDATE statement. Fields whose values cannot form one array, such
 as list fields, bind parameters per instance; past PostgreSQL's limit of 65,535
-bind parameters, those updates split into several statements. Set `batch_size`
-to choose the number of instances per statement. Several statements run in one
+bind parameters, updates of list fields split into several statements. Values
+that bind as different types within one field, such as naive and aware
+datetimes, also fall back to parameters per instance but do not split by
+default. Set `batch_size` to choose the number of instances per statement. Several statements run in one
 transaction, as with `bulk_create()`. When several instances share a primary
 key, the first one's values apply.
 
