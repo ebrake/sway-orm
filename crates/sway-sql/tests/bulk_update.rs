@@ -510,3 +510,23 @@ fn reads_of_the_updated_table_are_qualified() {
     );
     assert!(sql.contains(r#""users"."name" = "#), "{sql}");
 }
+
+#[test]
+fn case_form_matches_keys_with_one_flat_in_list() {
+    // sea-query nests an OR one level per row; this many rows overflowed
+    // the stack before the keys became an IN list.
+    let rows = (0..100_000)
+        .map(|id| row(id.into(), &[("name", rmpv::Value::Array(vec![id.into()]))]))
+        .collect();
+    let spec = ColumnTypeSpec::Array {
+        item: Box::new(ColumnTypeSpec::BigInteger),
+    };
+    let (sql, params) = build_sql(&ir(rows, spec), Dialect::Postgres).unwrap();
+    assert!(
+        sql.contains(r#"WHERE "id" IN ($"#),
+        "{}",
+        &sql[sql.len() - 200..]
+    );
+    assert!(!sql.contains(" OR "));
+    assert_eq!(params.len(), 300_000);
+}

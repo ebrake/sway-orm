@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
@@ -785,6 +786,110 @@ class TestManagerBulkUpdate:
         affected = await SwayTestModel.bulk_update([], ["name"], client=stub)
 
         assert affected == 0
+
+
+class ScoredModel(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    scores: list[int] = Field(default_factory=list)
+
+    class Meta:
+        is_table = True
+
+
+class DecimalKeyed(Model):
+    id: Decimal = Field(db_pk=True, max_digits=10, decimal_places=2)
+    name: str = ""
+
+    class Meta:
+        is_table = True
+
+
+class TestBulkBatching:
+    """Statements split only past PostgreSQL's 65,535 bind parameters."""
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_default_fits_the_parameter_limit(self):
+        objects = [SwayTestModel(name=f"n{i}") for i in range(40_000)]
+        stub = StubExecuteClient([{"affected": 0}] * 10)
+        await SwayTestModel.bulk_create(objects, client=stub)
+        columns = len(stub.calls[0]["bulk_values"][0])
+        per_statement = 65_535 // columns
+        sizes = [len(call["bulk_values"]) for call in stub.calls]
+        assert len(stub.calls) > 1
+        assert sizes[:-1] == [per_statement] * (len(sizes) - 1)
+        assert sum(sizes) == 40_000
+
+    @pytest.mark.asyncio
+    async def test_bulk_create_below_the_limit_is_one_statement(self):
+        objects = [SwayTestModel(name=f"n{i}") for i in range(100)]
+        stub = StubExecuteClient([{"affected": 100}])
+        await SwayTestModel.bulk_create(objects, client=stub)
+        assert len(stub.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_bulk_update_with_arrays_is_one_statement(self):
+        objects = [SwayTestModel(id=i, name=f"n{i}") for i in range(1, 70_001)]
+        stub = StubExecuteClient([{"affected": 70_000}])
+        assert await SwayTestModel.bulk_update(objects, ["name"], client=stub) == 70_000
+        assert len(stub.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_bulk_update_case_when_splits_past_the_limit(self):
+        # A list field keeps CASE WHEN: 3 parameters per object.
+        objects = [ScoredModel(id=i, scores=[i]) for i in range(1, 30_001)]
+        stub = StubExecuteClient([{"affected": 21_845}, {"affected": 8_155}])
+        assert await ScoredModel.bulk_update(objects, ["scores"], client=stub) == 30_000
+        assert [len(call["bulk_update"]["rows"]) for call in stub.calls] == [
+            21_845,
+            8_155,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_bulk_update_batch_size_and_first_object_of_a_key(self):
+        objects = [
+            SwayTestModel(id=1, name="a"),
+            SwayTestModel(id=2, name="b"),
+            SwayTestModel(id=1, name="c"),
+        ]
+        stub = StubExecuteClient([{"affected": 1}, {"affected": 1}])
+        affected = await SwayTestModel.bulk_update(
+            objects, ["name"], client=stub, batch_size=1
+        )
+        assert affected == 2
+        assert [call["bulk_update"]["rows"] for call in stub.calls] == [
+            [{"filters": {"id": 1}, "values": {"name": "a"}}],
+            [{"filters": {"id": 2}, "values": {"name": "b"}}],
+        ]
+
+    @pytest.mark.asyncio
+    async def test_bulk_update_keys_postgres_finds_equal_are_one_key(self):
+        objects = [
+            DecimalKeyed(id=Decimal("1.0"), name="a"),
+            DecimalKeyed(id=Decimal("1.00"), name="b"),
+        ]
+        stub = StubExecuteClient([{"affected": 1}])
+        affected = await DecimalKeyed.bulk_update(
+            objects, ["name"], client=stub, batch_size=1
+        )
+        assert affected == 1
+        assert len(stub.calls) == 1
+        assert [row["values"] for row in stub.calls[0]["bulk_update"]["rows"]] == [
+            {"name": "a"}
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("batch_size", [0, -1])
+    async def test_batch_size_must_be_positive(self, batch_size):
+        stub = StubExecuteClient([])
+        objects = [SwayTestModel(id=1, name="a")]
+        with pytest.raises(ValueError, match="batch_size"):
+            await SwayTestModel.bulk_update(
+                objects, ["name"], client=stub, batch_size=batch_size
+            )
+        with pytest.raises(ValueError, match="batch_size"):
+            await SwayTestModel.bulk_create(
+                objects, client=stub, batch_size=batch_size
+            )
 
 
 @pytest.mark.asyncio

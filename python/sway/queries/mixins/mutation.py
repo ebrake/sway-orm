@@ -2,9 +2,10 @@
 
 import warnings
 from collections import Counter
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Hashable, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
+from decimal import Decimal
 from enum import Enum
 from functools import cache, partial
 from typing import (
@@ -25,7 +26,10 @@ from typing_extensions import TypeForm  # noqa: UP035
 
 from sway._msgpack import msgpack
 from sway.core import ir
+from sway.core import wrapper as _core
 from sway.core.types import serialize_value
+from sway.db.pool import AsyncDatabase, _msgpack_encoder
+from sway.db.transaction import AsyncTransaction
 from sway.exceptions import ManagerError, UnsupportedServerVersionError
 from sway.models.db_schema import (
     _PRIVATE_DEFAULTS,
@@ -78,6 +82,64 @@ def _hydrate_models(
     return _validate_db_rows(
         model_class, [dict(zip(field_columns, row)) for row in rows]
     )
+
+
+PG_MAX_PARAMS = 65_535
+"""PostgreSQL's limit on the bind parameters of one statement."""
+
+
+def _batches[T](items: list[T], size: int) -> list[list[T]]:
+    return [items[start : start + size] for start in range(0, len(items), size)]
+
+
+_NAN_KEY = object()
+
+
+def _key_identity(value: Any) -> Hashable:
+    """A primary key value as PostgreSQL's equality sees it.
+
+    Python's equality already matches it for ``-0.0`` and ``0.0``,
+    ``Decimal("1.0")`` and ``Decimal("1.00")``, and aware datetimes in
+    different zones. PostgreSQL also finds NaN equal to NaN.
+    """
+    if isinstance(value, float | Decimal) and value != value:
+        return _NAN_KEY
+    try:
+        hash(value)
+    except TypeError:
+        packed: Hashable = msgpack.packb(serialize_value(value))
+        return packed
+    hashable: Hashable = value
+    return hashable
+
+
+@asynccontextmanager
+async def _one_transaction(
+    client: SupportsExecute, statements: int
+) -> AsyncIterator[SupportsExecute]:
+    """Run the statements of one call all or nothing.
+
+    Several statements on a database run in a transaction of their own. A
+    transaction client already is one: a failing statement aborts it, as one
+    statement would. Other clients run the statements as they are given.
+    """
+    if statements > 1 and isinstance(client, AsyncDatabase):
+        async with AsyncTransaction(client) as transaction:
+            yield transaction
+    else:
+        yield client
+
+
+def _param_count(payload: dict[str, Any]) -> int:
+    """Bind parameters of the statement the IR compiles to, or 0 when it does
+    not compile (executing it reports why)."""
+    try:
+        _, params = _core.render_sql_debug(
+            msgpack.packb(payload, default=_msgpack_encoder)
+        )
+    except RuntimeError:
+        return 0
+    return len(params)
 
 
 @contextmanager
@@ -585,8 +647,10 @@ class MutationMixin(Generic[TModel]):
             objects: Iterable of model instances or dicts
             using: Database alias
             client: Optional database client
-            batch_size: Optional batch size. If None, inserts all in one query.
-                Use if hitting PostgreSQL parameter limits (65535).
+            batch_size: Objects per INSERT statement. By default, as many as
+                fit PostgreSQL's limit of 65,535 bind parameters (one per
+                column of each object). Several statements run in one
+                transaction, so the call inserts all objects or none.
 
         Returns:
             List of created model instances
@@ -594,19 +658,30 @@ class MutationMixin(Generic[TModel]):
         instances = [_normalize_instance(self.model_class, obj) for obj in objects]
         if not instances:
             return []
+        if batch_size is not None and batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
 
         exec_client = await _resolve_execution_client(using, client)
 
-        # Determine batches: all at once or user-specified batch_size
-        if batch_size is not None and batch_size <= 0:
-            raise ValueError("batch_size must be a positive integer")
+        all_payloads = []
+        for instance in instances:
+            _prepare_fk_columns(instance, None)
+            payload = _dump_insert_data(instance)
+            if not payload:
+                raise ManagerError("bulk_create() encountered an empty payload")
+            all_payloads.append(payload)
         if batch_size is None:
-            batches = [instances]
-        else:
-            batches = [
-                instances[i : i + batch_size]
-                for i in range(0, len(instances), batch_size)
-            ]
+            # Each row binds at most one parameter per column; a column a row
+            # leaves out is DEFAULT.
+            columns = len({column for payload in all_payloads for column in payload})
+            batch_size = max(1, PG_MAX_PARAMS // columns)
+        batches = list(
+            zip(
+                _batches(instances, batch_size),
+                _batches(all_payloads, batch_size),
+                strict=True,
+            )
+        )
 
         pk_field = self._primary_key_field()
         pk_adapter = (
@@ -614,17 +689,14 @@ class MutationMixin(Generic[TModel]):
             if pk_field is not None
             else None
         )
-        for batch in batches:
-            payloads = []
-            for instance in batch:
-                _prepare_fk_columns(instance, None)
-                payload = _dump_insert_data(instance)
-                if not payload:
-                    raise ManagerError("bulk_create() encountered an empty payload")
-                payloads.append(payload)
+        # Mark instances saved only once every batch has committed.
+        results = []
+        async with _one_transaction(exec_client, len(batches)) as batch_client:
+            for _, payloads in batches:
+                query = InsertQuery(self.model_class).bulk_values(payloads)
+                results.append(await self._run_mutation(query, batch_client))
 
-            query = InsertQuery(self.model_class).bulk_values(payloads)
-            result = await self._run_mutation(query, exec_client)
+        for (batch, payloads), result in zip(batches, results, strict=True):
             ids = result.get("inserted_ids", [])
             count = len(batch)
             # Confirmed inserts also make defaulted non-PK target values usable.
@@ -683,6 +755,7 @@ class MutationMixin(Generic[TModel]):
         *,
         using: str | None = None,
         client: SupportsExecute | None = None,
+        batch_size: int | None = None,
     ) -> int:
         """
         Bulk update multiple objects in one UPDATE statement.
@@ -690,15 +763,24 @@ class MutationMixin(Generic[TModel]):
         Each column's values bind as one array parameter, joined to the table
         with ``unnest``, so any number of objects fits PostgreSQL's limit of
         65,535 bind parameters. Fields whose values cannot form one array,
-        such as list fields, bind one parameter per object with CASE WHEN.
+        such as list fields, bind parameters per object with CASE WHEN; past
+        the limit, those updates split into several statements.
         Of objects whose primary keys PostgreSQL finds equal, the first one's
-        values apply.
+        values apply. Across several statements, only keys that Python also
+        finds equal merge: of keys that only the column's collation finds
+        equal, such as "A" and "a" under a case-insensitive collation, the
+        last statement's values apply.
 
         Args:
             objects: Instances to update
             fields: Field names to update
             using: Database alias
             client: Optional database client
+            batch_size: Objects per UPDATE statement. By default, all of them
+                when the statement fits PostgreSQL's limit of 65,535 bind
+                parameters, else as many as fit with CASE WHEN. Several
+                statements run in one transaction, so the call updates all
+                objects or none.
 
         Returns:
             Number of affected rows
@@ -716,6 +798,8 @@ class MutationMixin(Generic[TModel]):
         fields_list = list(fields)
         if not fields_list:
             raise ManagerError("bulk_update() requires at least one field")
+        if batch_size is not None and batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
         columns = dict.fromkeys(
             self.model_class._resolve_update_columns(fields_list, implicit=False)
         )
@@ -763,19 +847,54 @@ class MutationMixin(Generic[TModel]):
             return 0
 
         column_types = _build_column_types(self.model_class)
-        update_ir = ir.build_update_ir(
-            table=self.model_class.get_table_name(),
-            bulk_update=bulk_entries,
-            column_types=column_types,
-            column_db_types=_build_column_db_types(self.model_class),
-            bind_types=_build_bind_types(self.model_class),
-            model=_model_key(self.model_class),
-        )
+        column_db_types = _build_column_db_types(self.model_class)
+        bind_types = _build_bind_types(self.model_class)
 
-        result_bytes = await exec_client.execute(update_ir)
-        result = msgpack.unpackb(result_bytes, raw=False)
-        affected = int(result.get("affected", 0))
-        if affected == len(bulk_entries):
-            for obj, values in written:
+        def update_ir(entries: list[dict[str, Any]]) -> dict[str, Any]:
+            return ir.build_update_ir(
+                table=self.model_class.get_table_name(),
+                bulk_update=entries,
+                column_types=column_types,
+                column_db_types=column_db_types,
+                bind_types=bind_types,
+                model=_model_key(self.model_class),
+            )
+
+        if batch_size is None:
+            # The CASE WHEN form binds each object's key once for the WHERE
+            # clause and once more, with its value, per column.
+            updated = {column for entry in bulk_entries for column in entry["values"]}
+            per_object = 2 * len(updated) + 1
+            fits = len(bulk_entries) * per_object <= PG_MAX_PARAMS
+            if fits or _param_count(update_ir(bulk_entries)) <= PG_MAX_PARAMS:
+                batch_size = len(bulk_entries)
+            else:
+                batch_size = max(1, PG_MAX_PARAMS // per_object)
+
+        pending = list(zip(written, bulk_entries, strict=True))
+        if batch_size < len(pending):
+            # The first object of a key wins across statements as well. Every
+            # object sets the same fields, so this is the statement's own rule:
+            # each column takes the first object of the key that sets it.
+            seen: set[Hashable] = set()
+            first = []
+            for item in pending:
+                key = _key_identity(item[1]["filters"][pk_column])
+                if key not in seen:
+                    seen.add(key)
+                    first.append(item)
+            pending = first
+        batches = _batches(pending, batch_size)
+
+        affected = 0
+        async with _one_transaction(exec_client, len(batches)) as batch_client:
+            for batch in batches:
+                result_bytes = await batch_client.execute(
+                    update_ir([entry for _, entry in batch])
+                )
+                result = msgpack.unpackb(result_bytes, raw=False)
+                affected += int(result.get("affected", 0))
+        if affected == len(pending):
+            for (obj, values), _ in pending:
                 obj.model_fields_set.update(values)
         return affected

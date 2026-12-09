@@ -1506,6 +1506,7 @@ def _generate_model_query_methods(model_class: type[Model]) -> list[tuple[str, s
         objects: Iterable[{model_name}],
         fields: Iterable[str],
         *,
+        batch_size: int | None = None,
         client: Any | None = None,
         using: str | None = None,
     ) -> int:

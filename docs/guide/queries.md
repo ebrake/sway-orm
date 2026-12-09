@@ -282,12 +282,18 @@ users = [
 created = await User.bulk_create(users)
 ```
 
-With batching:
+PostgreSQL accepts at most 65,535 bind parameters in one statement, and each
+row binds one per column. By default, `bulk_create()` splits the rows into as
+many INSERT statements as that limit needs. Set `batch_size` to choose the
+number of rows per statement:
 
 ```python
 # Insert in batches of 100
 created = await User.bulk_create(users, batch_size=100)
 ```
+
+When there is more than one statement, they run in one transaction, so the call
+inserts every row or none. Inside `atomic()`, they run in its transaction.
 
 #### get_or_create()
 
@@ -392,6 +398,14 @@ for user in users:
 
 count = await User.bulk_update(users, ["status"])
 ```
+
+Each column's values bind as one array parameter, so any number of instances
+fits in one UPDATE statement. Fields whose values cannot form one array, such
+as list fields, bind parameters per instance; past PostgreSQL's limit of 65,535
+bind parameters, those updates split into several statements. Set `batch_size`
+to choose the number of instances per statement. Several statements run in one
+transaction, as with `bulk_create()`. When several instances share a primary
+key, the first one's values apply.
 
 #### increment()
 

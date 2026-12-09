@@ -477,6 +477,7 @@ class SwayModelMeta(ModelMetaclass):
             *,
             using: str | None = ...,
             client: SupportsExecute | None = ...,
+            batch_size: int | None = ...,
         ) -> int: ...
 
         async def update_or_create(  # type: ignore[misc]

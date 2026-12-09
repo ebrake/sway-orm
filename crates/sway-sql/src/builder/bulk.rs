@@ -430,7 +430,7 @@ fn unnest_value_column(
 /// UPDATE users SET name = CASE WHEN id = 1 THEN 'Alice'
 ///                               WHEN id = 2 THEN 'Bob'
 ///                               ELSE name END
-///              WHERE id = 1 OR id = 2
+///              WHERE id IN (1, 2)
 /// ```
 fn build_bulk_update_case(
     ir: &QueryIR,
@@ -484,12 +484,18 @@ fn build_bulk_update_case(
         query.value(ColumnIdent(column), case_stmt);
     }
 
-    // WHERE clause: OR of all row conditions to limit update scope
-    let mut filter_cond = Cond::any();
-    for cond in &row_conditions {
-        filter_cond = filter_cond.add(cond.clone());
+    // WHERE clause: limit the update to the rows' keys. sea-query renders an
+    // OR one nesting level per row, which overflows the stack on tens of
+    // thousands of rows, so a single key column becomes a flat IN list.
+    if let Some((key, values)) = single_key_values(&bulk.rows, col_types, dialect) {
+        query.and_where(Expr::col(ColumnIdent(key)).is_in(values));
+    } else {
+        let mut filter_cond = Cond::any();
+        for cond in &row_conditions {
+            filter_cond = filter_cond.add(cond.clone());
+        }
+        query.cond_where(filter_cond);
     }
-    query.cond_where(filter_cond);
 
     if let Some(filter_tree) = &ir.filter_tree {
         let db_types = ir.column_db_types.as_ref();
@@ -513,6 +519,33 @@ fn build_bulk_update_case(
     };
 
     Ok((built.0, built.1 .0))
+}
+
+/// The key column and each row's typed key value, when every row filters on
+/// the same single column and no key is NULL.
+fn single_key_values(
+    rows: &[BulkUpdateRow],
+    col_types: Option<&HashMap<String, ColumnTypeSpec>>,
+    dialect: Dialect,
+) -> Option<(String, Vec<SimpleExpr>)> {
+    let first = rows.first()?;
+    if first.filters.len() != 1 {
+        return None;
+    }
+    let key = first.filters.keys().next()?;
+    let spec = col_types
+        .and_then(|ct| ct.get(key))
+        .unwrap_or(&ColumnTypeSpec::Unknown);
+    let values = rows
+        .iter()
+        .map(|row| match row.filters.get(key) {
+            Some(value) if row.filters.len() == 1 && !value.is_nil() => {
+                Some(typed_value_expr(bind_value(value, spec), spec, dialect))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((key.clone(), values))
 }
 
 /// Build AND condition from a row's filters (e.g., `id = 1 AND tenant = 'a'`).

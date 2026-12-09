@@ -387,13 +387,15 @@ class QueryManager(Generic[TModel]):
         *,
         using: str | None = None,
         client: SupportsExecute | None = None,
+        batch_size: int | None = None,
     ) -> int:
-        """Bulk update multiple objects with CASE WHEN."""
+        """Bulk update multiple objects in as few statements as fit."""
         return await self._query().bulk_update(
             objects,
             fields,
             using=using,
             client=client,
+            batch_size=batch_size,
         )
 
     async def update_or_create(
