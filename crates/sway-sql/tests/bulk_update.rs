@@ -41,6 +41,15 @@ fn varchar() -> ColumnTypeSpec {
     ColumnTypeSpec::String { length: Some(100) }
 }
 
+/// A list of lists: no one-dimensional array form, so the CASE WHEN form.
+fn nested_list() -> ColumnTypeSpec {
+    ColumnTypeSpec::Array {
+        item: Box::new(ColumnTypeSpec::Array {
+            item: Box::new(ColumnTypeSpec::BigInteger),
+        }),
+    }
+}
+
 #[test]
 fn rows_join_as_one_array_per_column() {
     let rows = vec![row(1.into(), &[name("a")]), row(2.into(), &[name("b")])];
@@ -197,15 +206,16 @@ fn rows_without_one_array_per_column_use_case_when() {
     let cases = [
         // No column type to cast the values to.
         (vec![row(1.into(), &[name("a")])], ColumnTypeSpec::Unknown),
-        // List values have no one-dimensional array form.
+        // Lists of lists have no one-dimensional array form.
         (
             vec![row(
                 1.into(),
-                &[("name", rmpv::Value::Array(vec![1.into()]))],
+                &[(
+                    "name",
+                    rmpv::Value::Array(vec![rmpv::Value::Array(vec![1.into()])]),
+                )],
             )],
-            ColumnTypeSpec::Array {
-                item: Box::new(ColumnTypeSpec::BigInteger),
-            },
+            nested_list(),
         ),
         // A NULL key matches with IS NULL.
         (vec![row(rmpv::Value::Nil, &[name("a")])], varchar()),
@@ -516,12 +526,17 @@ fn case_form_matches_keys_with_one_array() {
     // sea-query nests an OR one level per row; this many rows overflowed
     // the stack before the keys became one array.
     let rows = (0..100_000)
-        .map(|id| row(id.into(), &[("name", rmpv::Value::Array(vec![id.into()]))]))
+        .map(|id| {
+            row(
+                id.into(),
+                &[(
+                    "name",
+                    rmpv::Value::Array(vec![rmpv::Value::Array(vec![id.into()])]),
+                )],
+            )
+        })
         .collect();
-    let spec = ColumnTypeSpec::Array {
-        item: Box::new(ColumnTypeSpec::BigInteger),
-    };
-    let (sql, params) = build_sql(&ir(rows, spec), Dialect::Postgres).unwrap();
+    let (sql, params) = build_sql(&ir(rows, nested_list()), Dialect::Postgres).unwrap();
     assert!(
         sql.contains(r#"WHERE ("id" = ANY($200001::BIGINT[]))"#),
         "{}",
@@ -535,21 +550,14 @@ fn case_form_matches_keys_with_one_array() {
 fn case_form_string_keys_match_as_each_when_does() {
     // IN would compare two text keys with a CHAR column as CHAR, ignoring
     // trailing spaces, while each WHEN compares as text.
+    let grid = |n: i64| rmpv::Value::Array(vec![rmpv::Value::Array(vec![n.into()])]);
     let rows = vec![
-        row(
-            "ab ".into(),
-            &[("tags", rmpv::Value::Array(vec![1.into()]))],
-        ),
-        row("cd".into(), &[("tags", rmpv::Value::Array(vec![2.into()]))]),
+        row("ab ".into(), &[("grid", grid(1))]),
+        row("cd".into(), &[("grid", grid(2))]),
     ];
     let mut query = with_key(ir(rows, varchar()), varchar(), Some("CHAR(3)"));
     if let Some(types) = query.column_types.as_mut() {
-        types.insert(
-            "tags".into(),
-            ColumnTypeSpec::Array {
-                item: Box::new(ColumnTypeSpec::BigInteger),
-            },
-        );
+        types.insert("grid".into(), nested_list());
     }
     let (sql, params) = build_sql(&query, Dialect::Postgres).unwrap();
     assert!(sql.contains(r#"WHERE ("id" = ANY($5::TEXT[]))"#), "{sql}");
@@ -594,5 +602,66 @@ fn case_form_keys_without_one_array_match_with_a_flat_or() {
         );
         assert!(!where_clause.contains(" IN "), "{db_type:?}");
         assert_eq!(params.len(), 3 * count, "{db_type:?}");
+    }
+}
+
+#[test]
+fn list_values_bind_as_array_literals_cast_where_assigned() {
+    let list = |values: Vec<rmpv::Value>| rmpv::Value::Array(values);
+    let cases = [
+        (
+            ColumnTypeSpec::BigInteger,
+            list(vec![1.into(), rmpv::Value::Nil, (-2).into()]),
+            "BIGINT[]",
+            r#"{"1",NULL,"-2"}"#,
+        ),
+        (
+            ColumnTypeSpec::Double,
+            list(vec![
+                f64::NAN.into(),
+                f64::INFINITY.into(),
+                f64::NEG_INFINITY.into(),
+                0.1.into(),
+                (-0.0).into(),
+            ]),
+            "DOUBLE PRECISION[]",
+            r#"{"NaN","Infinity","-Infinity","0.1","-0"}"#,
+        ),
+        (
+            ColumnTypeSpec::Blob,
+            list(vec![rmpv::Value::Binary(vec![0, 255])]),
+            "BYTEA[]",
+            r#"{"\\x00ff"}"#,
+        ),
+        (
+            ColumnTypeSpec::Boolean,
+            list(vec![true.into(), false.into()]),
+            "BOOLEAN[]",
+            r#"{"t","f"}"#,
+        ),
+        (
+            ColumnTypeSpec::Enum {
+                name: "app.status".into(),
+                values: vec!["draft".into()],
+            },
+            list(vec![rmpv::Value::String("draft".into())]),
+            r#""app"."status"[]"#,
+            r#"{"draft"}"#,
+        ),
+    ];
+    for (item, value, cast, literal) in cases {
+        let spec = ColumnTypeSpec::Array {
+            item: Box::new(item),
+        };
+        let rows = vec![row(1.into(), &[("name", value)])];
+        let (sql, params) = build_sql(&ir(rows, spec), Dialect::Postgres).unwrap();
+        assert!(
+            sql.contains(&format!(
+                r#"SET "name" = CAST("__sway_rows"."__sway_v0" AS {cast})"#
+            )),
+            "{sql}"
+        );
+        assert!(sql.contains("unnest($2::TEXT[])"), "{sql}");
+        assert_eq!(params[1], strings(&[literal]), "{cast}");
     }
 }

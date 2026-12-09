@@ -300,6 +300,143 @@ pub(crate) fn pg_compare_array(
     Some((operand, cast))
 }
 
+/// List values of one array column, as one `TEXT[]` parameter of
+/// PostgreSQL array literals (`'{"1","2"}'`), and the array type to cast
+/// each to where it is written: the type the list binds as on its own
+/// (`BIGINT[]`, an enum's array type, ...), so writing it converts to the
+/// column's type exactly as a single row's parameter does.
+///
+/// Arrays of arrays are not one-dimensional, so lists cannot form one array
+/// parameter of their own type; as text, each list is one element.
+///
+/// `None` when the values are not all lists (or NULL) of one element type,
+/// or an element has no exact text form here, such as a date outside years
+/// 1 to 9999.
+pub(crate) fn pg_list_literal_array(
+    values: &[Value],
+    spec: &ColumnTypeSpec,
+) -> Option<(Value, String)> {
+    let ColumnTypeSpec::Array { item } = spec else {
+        return None;
+    };
+    let Value::Array(array_type, _) = values.first()? else {
+        return None;
+    };
+    let cast = match array_type {
+        ArrayType::Bool => "BOOLEAN[]".to_string(),
+        ArrayType::BigInt => "BIGINT[]".to_string(),
+        ArrayType::Double => "DOUBLE PRECISION[]".to_string(),
+        ArrayType::Decimal => "NUMERIC[]".to_string(),
+        ArrayType::Bytes => "BYTEA[]".to_string(),
+        ArrayType::Uuid => "UUID[]".to_string(),
+        ArrayType::ChronoDate => "DATE[]".to_string(),
+        ArrayType::ChronoTime => "TIME[]".to_string(),
+        ArrayType::ChronoDateTime => "TIMESTAMP[]".to_string(),
+        ArrayType::ChronoDateTimeUtc => "TIMESTAMPTZ[]".to_string(),
+        ArrayType::Json => "JSON[]".to_string(),
+        ArrayType::String => match item.as_ref() {
+            ColumnTypeSpec::Enum { .. } => postgres_enum_cast_type(spec)?,
+            _ => "TEXT[]".to_string(),
+        },
+        _ => return None,
+    };
+    let literals = values
+        .iter()
+        .map(|value| match value {
+            Value::Array(element_type, elements) if element_type == array_type => match elements {
+                None => Some(Value::String(None)),
+                Some(elements) => pg_array_literal(elements).map(|l| Value::String(Some(l))),
+            },
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((
+        Value::Array(ArrayType::String, Some(Box::new(literals))),
+        cast,
+    ))
+}
+
+/// One element of an array literal.
+enum Element {
+    Null,
+    Text(String),
+}
+
+/// A one-dimensional PostgreSQL array literal: each element double-quoted
+/// with `"` and `\` escaped, NULL bare.
+fn pg_array_literal(elements: &[Value]) -> Option<String> {
+    let mut literal = String::from("{");
+    for (index, element) in elements.iter().enumerate() {
+        if index > 0 {
+            literal.push(',');
+        }
+        match pg_element_text(element)? {
+            Element::Null => literal.push_str("NULL"),
+            Element::Text(text) => {
+                literal.push('"');
+                for ch in text.chars() {
+                    if ch == '"' || ch == '\\' {
+                        literal.push('\\');
+                    }
+                    literal.push(ch);
+                }
+                literal.push('"');
+            }
+        }
+    }
+    literal.push('}');
+    Some(literal)
+}
+
+/// An element as text its type's input function reads back exactly, or
+/// `None` when there is no such text here.
+fn pg_element_text(element: &Value) -> Option<Element> {
+    use chrono::Datelike;
+    use std::fmt::Write;
+    let in_range = |year: i32| (1..=9999).contains(&year);
+    let text = match element {
+        Value::Bool(b) => b.map(|b| if b { "t" } else { "f" }.to_string()),
+        Value::BigInt(n) => n.map(|n| n.to_string()),
+        Value::Double(x) => x.map(|x| {
+            if x.is_nan() {
+                "NaN".to_string()
+            } else if x.is_infinite() {
+                if x > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+            } else {
+                // Rust prints the shortest text that reads back as `x`.
+                x.to_string()
+            }
+        }),
+        Value::Decimal(d) => d.map(|d| d.to_string()),
+        Value::String(s) => s.clone(),
+        Value::Bytes(b) => b.as_ref().map(|b| {
+            let mut hex = String::with_capacity(2 + 2 * b.len());
+            hex.push_str("\\x");
+            for byte in b {
+                let _ = write!(hex, "{byte:02x}");
+            }
+            hex
+        }),
+        Value::Uuid(u) => u.map(|u| u.to_string()),
+        Value::ChronoDate(d) => match d {
+            Some(d) if !in_range(d.year()) => return None,
+            d => d.map(|d| d.format("%Y-%m-%d").to_string()),
+        },
+        Value::ChronoTime(t) => t.map(|t| t.format("%H:%M:%S%.f").to_string()),
+        Value::ChronoDateTime(dt) => match dt {
+            Some(dt) if !in_range(dt.year()) => return None,
+            dt => dt.map(|dt| dt.format("%Y-%m-%d %H:%M:%S%.f").to_string()),
+        },
+        Value::ChronoDateTimeUtc(dt) => match dt {
+            Some(dt) if !in_range(dt.year()) => return None,
+            dt => dt.map(|dt| dt.format("%Y-%m-%d %H:%M:%S%.f+00:00").to_string()),
+        },
+        Value::Json(j) => j.as_ref().map(ToString::to_string),
+        _ => return None,
+    };
+    Some(text.map_or(Element::Null, Element::Text))
+}
+
 #[cfg(test)]
 mod tests {
     use sea_query::value::ArrayType;

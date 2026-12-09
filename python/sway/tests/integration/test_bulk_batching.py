@@ -3,7 +3,7 @@ statements in one transaction; bulk_update fits any size in one statement."""
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -13,7 +13,7 @@ from sway import Field, Model, atomic
 from sway.exceptions import ForeignKeyViolationError, IntegrityError, ManagerError
 from sway.queries.raw import execute_raw
 
-from .conftest import AllTypes, Author, NullableTypes, Tag
+from .conftest import AllTypes, ArrayDoc, Author, NullableTypes, Tag, TemporalArray
 
 PAST_LIMIT = 70_000
 
@@ -39,7 +39,8 @@ class DeferredLink(Model):
 
 class CharKeyed(Model):
     id: str = Field(db_pk=True, max_length=3, db_type="CHAR(3)")
-    tags: list[int] = Field(default_factory=list)
+    name: str = ""
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     class Meta:
         is_table = True
@@ -137,8 +138,7 @@ async def test_bulk_create_inside_atomic_shares_the_transaction(db):
 
 @pytest.mark.asyncio
 async def test_bulk_update_case_when_in_one_statement(db):
-    # List fields keep the CASE WHEN form: 2 parameters per object, and the
-    # keys bind once more as one array.
+    # A list field's values bind as one array of array literals.
     count = 30_000
     await execute_raw(
         "INSERT INTO all_types (int_val, str_val, float_val, bool_val) "
@@ -189,17 +189,19 @@ async def test_bulk_create_translates_a_deferred_violation_at_commit(db):
 async def test_bulk_update_where_matches_keys_as_each_case_branch_does(db):
     # IN resolves two text keys against CHAR(3) as CHAR, ignoring trailing
     # spaces, while each WHEN compares as text: "ab " must not reach "ab".
+    # String keys of objects that set different fields take CASE WHEN.
     await execute_raw(
-        "CREATE TABLE char_keyed (id CHAR(3) PRIMARY KEY, tags BIGINT[] NOT NULL)",
+        "CREATE TABLE char_keyed (id CHAR(3) PRIMARY KEY, name TEXT NOT NULL, "
+        "note TEXT)",
         using=db.name,
     )
     await execute_raw(
-        "INSERT INTO char_keyed (id, tags) VALUES ('ab', '{0}')", using=db.name
+        "INSERT INTO char_keyed (id, name) VALUES ('ab', 'old')", using=db.name
     )
-    objects = [CharKeyed(id="ab ", tags=[1]), CharKeyed(id="zz", tags=[2])]
-    assert await CharKeyed.bulk_update(objects, ["tags"], using=db.name) == 0
+    objects = [CharKeyed(id="ab ", name="x"), CharKeyed(id="zz", name="y", note="n")]
+    assert await CharKeyed.bulk_update(objects, ["name", "note"], using=db.name) == 0
     stored = await CharKeyed.get(id="ab", using=db.name)
-    assert stored.tags == [0]
+    assert stored.name == "old"
 
 
 @pytest.mark.asyncio
@@ -211,3 +213,57 @@ async def test_bulk_create_in_atomic_rolls_back_on_a_client_side_error(db):
         # The first batch rolled back to the savepoint; the transaction stays usable.
         assert await AllTypes.filter(int_val=1).count(using=db.name) == 0
     assert await AllTypes.filter(int_val=1).count(using=db.name) == 0
+
+
+@pytest.mark.asyncio
+async def test_bulk_lists_round_trip_through_array_literals(db):
+    tricky = ['a"b', "c\\d", "{e,f}", "NULL", "", " g ", None]
+    docs = [
+        ArrayDoc(
+            name="full",
+            tags=tricky,
+            scores=[1, -(2**62), 0],
+            amounts=[Decimal("1.50"), Decimal("-0.01")],
+            ids=[uuid4(), uuid4()],
+            times=[datetime(2026, 1, 2, 3, 4, 5, 678901), datetime(1, 1, 1)],
+            items=[{"k": 'v"'}, "s"],
+        ),
+        ArrayDoc(
+            name="empty", tags=[], scores=[], amounts=[], ids=[], times=[], items=[]
+        ),
+        # Every object sets the same fields, so the rows bind as arrays.
+        ArrayDoc(
+            name="null",
+            tags=None,
+            scores=None,
+            amounts=None,
+            ids=None,
+            times=None,
+            items=None,
+        ),
+    ]
+    await ArrayDoc.bulk_create(docs, using=db.name)
+    for doc in docs:
+        stored = await ArrayDoc.get(id=doc.id, using=db.name)
+        assert stored.model_dump() == doc.model_dump()
+
+    docs[0].tags, docs[1].tags = docs[1].tags, list(reversed(tricky))
+    docs[2].scores = [7]
+    affected = await ArrayDoc.bulk_update(
+        docs, ["tags", "scores"], using=db.name
+    )
+    assert affected == 3
+    for doc in docs:
+        stored = await ArrayDoc.get(id=doc.id, using=db.name)
+        assert (stored.tags, stored.scores) == (doc.tags, doc.scores)
+
+    temporal = [
+        TemporalArray(
+            durations=[timedelta(days=1, microseconds=1), timedelta(0)],
+            dates=[date(2026, 1, 2), date(9999, 12, 31)],
+            times=[time(0, 0), time(23, 59, 59, 999999)],
+        )
+    ]
+    await TemporalArray.bulk_create(temporal, using=db.name)
+    stored = await TemporalArray.get(id=temporal[0].id, using=db.name)
+    assert stored.model_dump() == temporal[0].model_dump()

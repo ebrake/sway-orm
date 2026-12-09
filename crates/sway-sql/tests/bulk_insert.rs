@@ -30,6 +30,14 @@ fn ir(rows: Vec<Row>) -> QueryIR {
                 },
             ),
             (
+                "grid".into(),
+                ColumnTypeSpec::Array {
+                    item: Box::new(ColumnTypeSpec::Array {
+                        item: Box::new(ColumnTypeSpec::BigInteger),
+                    }),
+                },
+            ),
+            (
                 "status".into(),
                 ColumnTypeSpec::Enum {
                     name: "post_status_enum".into(),
@@ -134,13 +142,13 @@ fn a_column_some_rows_leave_out_takes_values_for_its_default() {
 
 #[test]
 fn values_that_cannot_form_one_array_take_values() {
-    // An array column: arrays of arrays are not one-dimensional.
-    let tags = |id: i64| {
+    // A list of lists: arrays of arrays are not one-dimensional.
+    let grid = |id: i64| {
         HashMap::from([
             ("id".to_string(), id.into()),
             (
-                "tags".to_string(),
-                rmpv::Value::Array(vec![rmpv::Value::String("t".into())]),
+                "grid".to_string(),
+                rmpv::Value::Array(vec![rmpv::Value::Array(vec![id.into()])]),
             ),
         ])
     };
@@ -189,7 +197,7 @@ fn values_that_cannot_form_one_array_take_values() {
     )]));
 
     for ir in [
-        ir(vec![tags(1), tags(2)]),
+        ir(vec![grid(1), grid(2)]),
         ir(vec![untyped(1), untyped(2)]),
         hinted,
         ir(mixed),
@@ -199,4 +207,36 @@ fn values_that_cannot_form_one_array_take_values() {
         assert!(sql.contains(" VALUES ("), "{sql}");
         assert!(!sql.contains("unnest"), "{sql}");
     }
+}
+
+#[test]
+fn list_values_bind_as_array_literals() {
+    let tags = |id: i64, tags: rmpv::Value| {
+        HashMap::from([("id".to_string(), id.into()), ("tags".to_string(), tags)])
+    };
+    let text = |s: &str| rmpv::Value::String(s.into());
+    let rows = vec![
+        tags(
+            1,
+            rmpv::Value::Array(vec![text(r#"a"b\c"#), text("NULL"), rmpv::Value::Nil]),
+        ),
+        tags(2, rmpv::Value::Array(vec![])),
+        tags(3, rmpv::Value::Nil),
+    ];
+    let (sql, params) = build_sql(&ir(rows), Dialect::Postgres).unwrap();
+    assert_eq!(
+        sql,
+        r#"INSERT INTO "users" ("id", "tags") SELECT unnest($1::BIGINT[]), CAST(unnest($2::TEXT[]) AS TEXT[]) RETURNING "id""#
+    );
+    assert_eq!(
+        params[1],
+        Value::Array(
+            ArrayType::String,
+            Some(Box::new(vec![
+                Value::String(Some(r#"{"a\"b\\c","NULL",NULL}"#.into())),
+                Value::String(Some("{}".into())),
+                Value::String(None),
+            ]))
+        )
+    );
 }

@@ -284,9 +284,10 @@ created = await User.bulk_create(users)
 
 `bulk_create()` binds each column's values as one array parameter and inserts
 the rows with `unnest`, so one statement inserts any number of objects without
-reaching PostgreSQL's limit of 65,535 bind parameters. Objects with a list
-field, a field of unknown type, or different fields left unset (which take
-their database default) bind one parameter per value instead, and by default
+reaching PostgreSQL's limit of 65,535 bind parameters; a list field's values
+bind as one array of array literals. Objects with a list of lists, a field of
+unknown type, or different fields left unset (which take their database
+default) bind one parameter per value instead, and by default
 split into as many INSERT statements as the limit needs. Values of mixed types
 in one field also bind one parameter per value, but do not split. Set
 `batch_size` to choose the number of rows per statement:
@@ -408,8 +409,9 @@ count = await User.bulk_update(users, ["status"])
 ```
 
 Each column's values bind as one array parameter, so any number of instances
-fits in one UPDATE statement. Fields whose values cannot form one array, such
-as list fields, bind two parameters per instance and field, so past
+fits in one UPDATE statement; a list field's values bind as one array of array
+literals. Fields whose values cannot form one array, such as lists of lists,
+bind two parameters per instance and field, so past
 PostgreSQL's limit of 65,535 bind parameters the update fails. When several
 instances share a primary key, the first one's values apply.
 

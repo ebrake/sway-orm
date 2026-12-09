@@ -795,6 +795,14 @@ class ScoredModel(Model):
         is_table = True
 
 
+class GridModel(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    grid: list[list[int]] = Field(default_factory=list)
+
+    class Meta:
+        is_table = True
+
+
 class BatchNode(Model):
     id: int | None = Field(default=None, db_pk=True)
     name: str = ""
@@ -856,30 +864,34 @@ class TestBulkBatching:
 
     @pytest.mark.asyncio
     async def test_bulk_create_explicit_batch_size_fits_the_limit(self):
-        # A list field takes VALUES, one parameter per value.
-        objects = [ScoredModel(scores=[i]) for i in range(70_000)]
+        # A list of lists takes VALUES, one parameter per value.
+        objects = [GridModel(grid=[[i]]) for i in range(70_000)]
         stub = StubExecuteClient([{"affected": 0}] * 10)
-        await ScoredModel.bulk_create(objects, client=stub, batch_size=70_000)
+        await GridModel.bulk_create(objects, client=stub, batch_size=70_000)
         columns = len(stub.calls[0]["bulk_values"][0])
         sizes = [len(call["bulk_values"]) for call in stub.calls]
         assert len(sizes) > 1
         assert max(sizes) == 65_535 // columns
 
     @pytest.mark.asyncio
-    async def test_bulk_create_with_arrays_is_one_statement(self):
-        objects = [SwayTestModel(name=f"n{i}") for i in range(70_000)]
+    @pytest.mark.parametrize("model", ["scalar", "list"])
+    async def test_bulk_create_with_arrays_is_one_statement(self, model):
+        if model == "list":
+            objects = [ScoredModel(scores=[i, -i]) for i in range(70_000)]
+        else:
+            objects = [SwayTestModel(name=f"n{i}") for i in range(70_000)]
         stub = StubExecuteClient([{"affected": 70_000}])
-        await SwayTestModel.bulk_create(objects, client=stub)
+        await type(objects[0]).bulk_create(objects, client=stub)
         assert len(stub.calls) == 1
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("kind", ["list", "unset"])
     async def test_bulk_create_values_split_past_the_limit(self, kind):
-        # A list field, or fields some objects leave unset, take VALUES: one
-        # parameter per value.
+        # A list of lists, or fields some objects leave unset, take VALUES:
+        # one parameter per value.
         if kind == "list":
-            model = ScoredModel
-            objects = [ScoredModel(scores=[i]) for i in range(70_000)]
+            model = GridModel
+            objects = [GridModel(grid=[[i]]) for i in range(70_000)]
         else:
             model = SwayTestModel
             objects = [
@@ -910,8 +922,8 @@ class TestBulkBatching:
         assert len(stub.calls) == 1
 
     @pytest.mark.asyncio
-    async def test_bulk_update_case_when_is_one_statement(self):
-        # A list field keeps CASE WHEN: one statement, whatever its size.
+    async def test_bulk_update_with_lists_is_one_statement(self):
+        # A list field's values bind as one array of array literals.
         objects = [ScoredModel(id=i, scores=[i]) for i in range(1, 30_001)]
         stub = StubExecuteClient([{"affected": 30_000}])
         assert await ScoredModel.bulk_update(objects, ["scores"], client=stub) == 30_000

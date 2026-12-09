@@ -10,7 +10,10 @@ use sea_query::{ExprTrait, IntoIden};
 use sway_codec::{BulkUpdate, BulkUpdateRow, ColumnTypeSpec, QueryIR};
 
 use crate::error::{QueryError, Result};
-use crate::filter::{build_filter_node_with_scope, pg_compare_array, pg_value_array, ColumnScope};
+use crate::filter::{
+    build_filter_node_with_scope, pg_compare_array, pg_list_literal_array, pg_value_array,
+    ColumnScope,
+};
 use crate::utils::{bind_value, typed_value_expr, ColumnIdent, TableIdent};
 use crate::Dialect;
 
@@ -389,7 +392,9 @@ fn unnest_column(
 /// `TEXT[]` / `JSON[]` and cast to the column's type where assigned: cast as
 /// a whole array, every value would have to pass that type's checks, such
 /// as a NOT NULL domain's, including placeholders and values of keys that
-/// match no row. Other values bind as their own type.
+/// match no row. Lists bind as `TEXT[]` of array literals and cast to their
+/// own array type where assigned (see `pg_list_literal_array`). Other values
+/// bind as their own type.
 ///
 /// `None` when the values do not form one array.
 fn unnest_value_column(
@@ -400,7 +405,12 @@ fn unnest_value_column(
     name: &str,
     value: SimpleExpr,
 ) -> Option<SimpleExpr> {
-    let (operand, cast) = pg_value_array(values, spec, db_type)?;
+    let (operand, cast) = if let Some(array) = pg_value_array(values, spec, db_type) {
+        array
+    } else {
+        let (operand, cast) = pg_list_literal_array(values, spec)?;
+        (operand, format!("{cast}[]"))
+    };
     let (bound, element) = match &operand {
         Value::Array(ArrayType::String, _) => ("TEXT[]", cast.strip_suffix("[]")),
         Value::Array(ArrayType::Json, _) => ("JSON[]", cast.strip_suffix("[]")),
@@ -417,16 +427,24 @@ fn unnest_value_column(
     Some(assigned)
 }
 
-/// `unnest($n::T[])` of one column's values, bound as one array parameter.
-/// `None` when the values do not form one array (see `pg_value_array`).
+/// `unnest($n::T[])` of one column's values, bound as one array parameter;
+/// lists as `CAST(unnest($n::TEXT[]) AS T[])` of array literals (see
+/// `pg_list_literal_array`). `None` when the values do not form one array
+/// (see `pg_value_array`).
 pub(super) fn unnest_expr(
     values: &[Value],
     spec: &ColumnTypeSpec,
     db_type: Option<&str>,
 ) -> Option<SimpleExpr> {
-    let (operand, cast) = pg_value_array(values, spec, db_type)?;
+    if let Some((operand, cast)) = pg_value_array(values, spec, db_type) {
+        return Some(Expr::cust_with_values(
+            format!("unnest($1::{cast})"),
+            [operand],
+        ));
+    }
+    let (operand, cast) = pg_list_literal_array(values, spec)?;
     Some(Expr::cust_with_values(
-        format!("unnest($1::{cast})"),
+        format!("CAST(unnest($1::TEXT[]) AS {cast})"),
         [operand],
     ))
 }

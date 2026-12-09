@@ -96,6 +96,16 @@ def _batches[T](items: list[T], size: int) -> list[list[T]]:
     return [items[start : start + size] for start in range(0, len(items), size)]
 
 
+def _binds_as_one_array(spec: dict[str, Any]) -> bool:
+    """Whether a column's values can bind as one array parameter: a known
+    scalar type, or a list of one (as array literals)."""
+    kind: str = spec.get("kind", "unknown")
+    if kind == "array":
+        item: str = spec.get("item", {}).get("kind", "unknown")
+        return item not in ("array", "unknown")
+    return kind != "unknown"
+
+
 _SAVEPOINTS = itertools.count(1)
 
 
@@ -720,7 +730,8 @@ class MutationMixin(Generic[TModel]):
 
         Each column's values bind as one array parameter, inserted with
         ``unnest``, so any number of objects fits PostgreSQL's limit of
-        65,535 bind parameters. Lists, fields of unknown type, values of
+        65,535 bind parameters; a list field's values bind as one array of
+        array literals. Lists of lists, fields of unknown type, values of
         mixed types in one field, and objects that leave out different
         fields (which take their DEFAULT) bind one parameter per value.
 
@@ -729,8 +740,8 @@ class MutationMixin(Generic[TModel]):
             using: Database alias
             client: Optional database client
             batch_size: At most this many objects per INSERT statement. By
-                default, all of them, except that objects with list fields,
-                fields of unknown type, or different fields left unset split
+                default, all of them, except that objects with lists of
+                lists, fields of unknown type, or different fields left unset split
                 to fit PostgreSQL's limit of 65,535 bind parameters, as does a
                 batch_size given. Several statements run in one transaction,
                 or in a savepoint of the caller's, so the call inserts all
@@ -767,15 +778,15 @@ class MutationMixin(Generic[TModel]):
             all_payloads.append(payload)
             all_deferred.append(deferred)
         limit = len(all_payloads)
-        # Each column's values bind as one array, except that VALUES, with
-        # one parameter per value, inserts rows that leave out different
-        # columns (DEFAULT), lists and values of unknown type.
+        # Each column's values bind as one array, a list field's as array
+        # literals, except that VALUES, with one parameter per value, inserts
+        # rows that leave out different columns (DEFAULT), lists of lists and
+        # values of unknown type.
         fields = {field for payload in all_payloads for field in payload}
         specs = self.model_class._db_meta.column_types or {}
         renames = _field_columns(self.model_class)
         if any(len(payload) != len(fields) for payload in all_payloads) or any(
-            specs.get(renames.get(field, field), {}).get("kind", "unknown")
-            in ("array", "unknown")
+            not _binds_as_one_array(specs.get(renames.get(field, field), {}))
             for field in fields
         ):
             limit = max(1, PG_MAX_PARAMS // len(fields))
@@ -882,9 +893,10 @@ class MutationMixin(Generic[TModel]):
 
         Each column's values bind as one array parameter, joined to the table
         with ``unnest``, so any number of objects fits PostgreSQL's limit of
-        65,535 bind parameters. Fields whose values cannot form one array,
-        such as list fields, bind two parameters per object and column with
-        CASE WHEN, so past about 32,000 objects per column they exceed it.
+        65,535 bind parameters; a list field's values bind as one array of
+        array literals. Fields whose values cannot form one array, such as
+        lists of lists, bind two parameters per object and column with CASE
+        WHEN, so past about 32,000 objects per column they exceed it.
         Of objects whose primary keys PostgreSQL finds equal, the first one's
         values apply.
 
