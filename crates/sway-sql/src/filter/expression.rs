@@ -226,6 +226,15 @@ impl<'a> ColumnScope<'a> {
             joins: &[],
         }
     }
+
+    /// Columns of `base_table`, written as `"base_table"."col"`.
+    pub(crate) fn qualified(base_table: &'a str) -> Self {
+        Self {
+            base_table: Some(base_table),
+            table: Some(base_table),
+            joins: &[],
+        }
+    }
 }
 
 pub(crate) fn build_filter_node_with_scope(
