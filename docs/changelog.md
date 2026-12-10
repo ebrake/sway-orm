@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+
+- Development and CI use `venv` and `pip` on Python 3.15. The [installation guide](getting-started/installation.md) shows the updated setup.
+- Stub generation uses Python's built-in sentinel. Field constraint handling and nested prefetch use unpacking in comprehensions.
+- PyPI releases are published through the official PyPA GitHub Action with trusted publishing.
+
 ## 1.3.0
 
 ### Raw SQL list parameters

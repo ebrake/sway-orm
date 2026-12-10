@@ -112,8 +112,10 @@ def test_integers_bind_as_doubles_only_when_exact(
 @pytest.mark.parametrize(
     ("value", "exact"),
     [
-        (Decimal("1" + "0" * 5000), False),
-        (Decimal("1." + "0" * 5000), True),
+        # Construct from digits so the pure-Python Decimal parser can represent
+        # the same values without hitting the integer string-conversion limit.
+        (Decimal((0, (1,) + (0,) * 5000, 0)), False),
+        (Decimal((0, (1,) + (0,) * 5000, -5000)), True),
         (Decimal("1E+100000000"), False),
         (Decimal("1E-100000000"), False),
         (Decimal("0E+100000000"), True),

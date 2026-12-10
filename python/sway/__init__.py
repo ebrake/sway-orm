@@ -99,7 +99,7 @@ lazy from sway.queries import (
     execute_raw,
 )
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 
 def __getattr__(name: str) -> type:
