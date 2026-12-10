@@ -65,6 +65,8 @@ Rust Processing:
 from collections.abc import MutableMapping, Sequence
 from typing import Any
 
+from sway.core.column_types import raw_param_types
+
 IR_PROTO_VERSION = 1
 
 FilterNode = MutableMapping[str, Any]
@@ -419,6 +421,8 @@ def build_raw_sql_ir(*, sql: str, params: list[Any] | None = None) -> dict[str, 
     }
     if params:
         payload["params"] = list(params)
+        if (param_types := raw_param_types(payload["params"])) is not None:
+            payload["param_types"] = param_types
     return payload
 
 

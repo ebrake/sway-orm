@@ -5,7 +5,7 @@ pub mod identifier;
 pub mod value;
 
 // Re-exports for convenience
-pub use bind::{bind_value, rmpv_to_value, typed_value_expr};
+pub use bind::{bind_raw_param, bind_value, rmpv_to_value, typed_value_expr};
 pub use identifier::{ColumnIdent, TableIdent};
 pub(crate) use value::is_expr_wrapper;
 pub use value::{

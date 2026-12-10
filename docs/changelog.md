@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+### Raw SQL list parameters
+
+- `execute_raw()` binds a list or tuple as one PostgreSQL array of its elements' type: `int` as `bigint[]`, `str` as `text[]`, `UUID` as `uuid[]`, `Decimal` as `numeric[]`, dates and times as their array types. `col = ANY($1)` matches without a cast, and PostgreSQL parses the array once when the statement binds. A list used to bind as `text` holding JSON-like text, so `$1::uuid[]` rejected it, and a hand-built `'{...}'` string cast to an array type could be parsed again for every row under a generic plan. [Lists and dicts](advanced/raw-queries.md#lists-and-dicts)
+- An empty list, or one holding only `None`, binds without a type, so PostgreSQL takes its type from the query.
+- A dict binds as `jsonb`, and so does a list that cannot form one array, such as one that mixes kinds or holds lists or dicts. Both used to bind as text that was not always valid JSON.
+- A list that mixes `int` and `float` binds as `double precision[]` only when a double holds every `int` exactly, as it does up to 2**53. Otherwise it binds as `jsonb`, which keeps every digit.
+
+### Raw SQL results as models
+
+- `execute_raw(sql, params, model=M)` validates each row as the Pydantic model `M` and returns `list[M]`, which type checkers infer. Values reach the model with their native types, such as `timedelta`, `datetime`, `Decimal` and `UUID`, as they do for model queries. A Sway table model maps `db_column` names to fields, and a Sway model ignores columns that are not its fields. A row that has all of the model's columns saves like a model from `filter()`; a row that lacks some loads the model as `.only()` does, so `save()` writes only the columns the row held. If a row does not validate, `execute_raw()` raises Pydantic's `ValidationError` after the statement has run. [Results as models](advanced/raw-queries.md#results-as-models)
+
+### Fixes
+
+- A `json` or `jsonb` value holding an array of arrays, such as `[[1, 2]]`, reads back intact from `execute_raw()`, from model queries, and in the row that `create()` and `save()` read back. It used to read as `None`, the value results give a multi-dimensional SQL array.
+- An `interval` value reads back from `execute_raw()` as an ISO 8601 duration string, such as `P1DT3.000000S` for one day and three seconds, and so does an `interval[]` element. It used to read as `None`. A multi-dimensional SQL array still reads as `None`.
+- An aware `datetime` whose UTC offset has seconds binds as `timestamptz`, in raw parameters and in model columns. Python writes such an offset as `+00:09:21` for zones before standard time, and RFC 3339 has no form for it, so the value used to bind as text, which a `timestamptz` column rejects, or to fail in a list.
+- A raw `str` parameter written with such an offset now binds as `timestamptz` too, as one with an RFC 3339 offset already did.
+
+### Faster JSON results
+
+- Sway no longer converts `json` and `jsonb` values in Python after psycopg loads them, since psycopg already gives plain data. A result whose other columns are integers, booleans, text or `bytea` now skips conversion entirely, and other results skip it for their JSON values. Time to convert 10,000 fetched rows whose JSON values are small objects, before model validation. Each figure is the fastest of 9 repeats, averaged over two runs on an arm64 Mac:
+
+    | Columns | Query | 1.2.2 | Unreleased | Unreleased / 1.2.2 |
+    |---|---|---:|---:|---:|
+    | `bigint`, `jsonb` | `execute_raw()` | 2.81 ms | 0.001 ms | 0.0004× |
+    | `bigint`, `jsonb` | model or `values()` | 7.45 ms | 0.001 ms | 0.0002× |
+    | `bigint`, `uuid`, `jsonb` | `execute_raw()` | 6.41 ms | 5.24 ms | 0.82× |
+    | `bigint`, `uuid`, `jsonb` | model or `values()` | 12.83 ms | 10.42 ms | 0.81× |
+
+### Upgrade notes
+
+- Pass a list meant as JSON as `json.dumps(...)`. A list passed for `$n::jsonb`, for example to `jsonb_array_elements_text($n::jsonb)`, now binds as an array, and PostgreSQL has no cast from an array to `jsonb`.
+- A `str` still binds as `text`. To stop casting a hand-built array literal such as `'{...}'` on every row, pass a list instead, and drop the cast or cast to the list's own type.
+- The Rust core ABI is now version 8. If you run Sway from a source checkout, rebuild it with `make build-core-dev`.
+
 ## 1.2.2
 
 ### Large `__in` lists and bulk updates

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import msgpack
 import pytest
+from pydantic import BaseModel, ValidationError
 
+from sway import Field, Model
 from sway.db.registry import _CONNECTIONS
 from sway.db.transaction import _ACTIVE_TRANSACTIONS
 from sway.exceptions import ManagerError
+from sway.models.utils import _LoadedFieldsSet
 from sway.queries._result_set import MsgpackResultSet
 from sway.queries.raw import execute_raw
 
@@ -91,6 +94,25 @@ class TestExecuteRawIR:
 
         ir = stub.calls[0]
         assert ir["params"] == [18, "active"]
+        assert "param_types" not in ir
+
+    @pytest.mark.asyncio
+    async def test_list_params_carry_param_types(self, reset_state):
+        """A list param sends its array spec; scalars send None."""
+        stub = StubExecuteClient(["id"], [[1]])
+
+        await execute_raw(
+            "SELECT * FROM users WHERE id = ANY($1) AND status = $2",
+            [[1, 2], "active"],
+            client=stub,
+        )
+
+        ir = stub.calls[0]
+        assert ir["params"] == [[1, 2], "active"]
+        assert ir["param_types"] == [
+            {"kind": "array", "item": {"kind": "big_integer"}},
+            None,
+        ]
 
     @pytest.mark.asyncio
     async def test_none_params_becomes_empty_list(self, reset_state):
@@ -299,6 +321,15 @@ class TestExecuteRawEdgeCases:
         await execute_raw("SELECT ...", params, client=stub)
 
         assert stub.calls[0]["params"] == params
+        assert stub.calls[0]["param_types"] == [
+            None,
+            None,
+            None,
+            None,
+            None,
+            {"kind": "array", "item": {"kind": "text"}},
+            {"kind": "json_binary"},
+        ]
 
     @pytest.mark.asyncio
     async def test_empty_sql(self, reset_state):
@@ -412,3 +443,122 @@ async def test_failed_write_is_executed_once(response):
         {"proto": 1, "op": "raw", "table": "", "sql": sql, "params": []}
     ]
     assert client.rows_calls == []
+
+
+class RawRow(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    name: str = Field(db_column="label")
+    note: str = "default"
+
+    class Meta:
+        is_table = True
+        table_name = "raw_model_rows"
+
+
+class RawInitRow(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    name: str = Field(db_column="label")
+    note: str = "default"
+
+    class Meta:
+        is_table = True
+        table_name = "raw_model_init_rows"
+
+    def __init__(self, **data: Any) -> None:
+        super().__init__(**data)
+
+
+class RawReport(BaseModel):
+    n: int
+    elapsed: timedelta
+
+
+def _payload(columns, rows, kinds=None) -> bytes:
+    return msgpack.packb([columns, rows, None, kinds or [None] * len(columns)])
+
+
+@pytest.mark.asyncio
+async def test_model_rows_request_kinds_through_execute():
+    client = SelectRowsClient(
+        _payload(["n", "elapsed"], [[1, "P1DT3.000000S"]], [None, "timedelta"])
+    )
+    rows = await execute_raw("SELECT ...", [7], model=RawReport, client=client)
+    assert rows == [RawReport(n=1, elapsed=timedelta(days=1, seconds=3))]
+    assert client.execute_calls == [
+        {
+            "proto": 1,
+            "op": "raw",
+            "table": "",
+            "sql": "SELECT ...",
+            "params": [7],
+            "result_kinds": True,
+        }
+    ]
+    assert client.rows_calls == []
+
+
+@pytest.mark.asyncio
+async def test_dict_rows_request_no_kinds():
+    client = SelectRowsClient(_payload(["n"], [[1]]))
+    assert await execute_raw("SELECT ...", client=client) == [{"n": 1}]
+    assert "result_kinds" not in client.execute_calls[0]
+
+
+@pytest.mark.asyncio
+async def test_model_rows_reject_a_malformed_envelope():
+    client = SelectRowsClient(msgpack.packb([["id"], [[1, 2]]]))
+    with pytest.raises(ValueError, match=r"^Invalid raw SQL result envelope$"):
+        await execute_raw("DELETE ... RETURNING id", model=RawRow, client=client)
+    assert len(client.execute_calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", [RawRow, RawInitRow])
+async def test_a_row_with_every_column_loads_the_whole_model(model):
+    payload = _payload(["id", "label", "note", "total"], [[1, "a", "x", 9]])
+    [row] = await execute_raw(
+        "SELECT ...", model=model, client=SelectRowsClient(payload)
+    )
+    assert (row.id, row.name, row.note) == (1, "a", "x")
+    assert not isinstance(row.model_fields_set, _LoadedFieldsSet)
+    assert not hasattr(row, "total")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", [RawRow, RawInitRow])
+async def test_a_row_without_some_columns_loads_them_as_only_does(model):
+    payload = _payload(["id", "label", "total"], [[1, "a", 9], [2, "b", 9]])
+    rows = await execute_raw(
+        "SELECT ...", model=model, client=SelectRowsClient(payload)
+    )
+    assert [(row.id, row.name, row.note) for row in rows] == [
+        (1, "a", "default"),
+        (2, "b", "default"),
+    ]
+    for row in rows:
+        assert isinstance(row.model_fields_set, _LoadedFieldsSet)
+        assert row.model_fields_set == {"id", "name"}
+
+
+@pytest.mark.asyncio
+async def test_legacy_rows_load_each_row_by_its_own_keys():
+    payload = msgpack.packb(
+        [{"id": 1, "label": "a", "note": "x"}, {"id": 2, "label": "b"}]
+    )
+    rows = await execute_raw(
+        "SELECT ...", model=RawRow, client=SelectRowsClient(payload)
+    )
+    assert [row.model_fields_set for row in rows] == [
+        {"id", "name", "note"},
+        {"id", "name"},
+    ]
+    assert all(isinstance(row.model_fields_set, _LoadedFieldsSet) for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_does_not_validate_raises_validation_error():
+    payload = _payload(["n", "elapsed"], [["x", None]])
+    with pytest.raises(ValidationError):
+        await execute_raw(
+            "SELECT ...", model=RawReport, client=SelectRowsClient(payload)
+        )

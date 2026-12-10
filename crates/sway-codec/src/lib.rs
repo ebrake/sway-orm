@@ -518,6 +518,16 @@ pub struct QueryIR {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<Vec<rmpv::Value>>,
 
+    /// One binding spec per raw SQL parameter, matched to `params` by
+    /// position (for operation = Raw). The Python side derives a spec from a
+    /// parameter's Python type, which msgpack loses for lists of UUIDs,
+    /// dates or decimals: a list binds as one typed PostgreSQL array, and
+    /// a dict or a list that cannot form one array binds as JSONB. `None`,
+    /// for the whole field or one entry, binds the parameter from its
+    /// msgpack type alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param_types: Option<Vec<Option<ColumnTypeSpec>>>,
+
     // Primary key column name for INSERT RETURNING
     // Used to generate proper RETURNING clause instead of hardcoded "id"
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -577,6 +587,7 @@ impl Default for QueryIR {
             union_all: None,
             sql: None,
             params: None,
+            param_types: None,
             pk_column: None,
         }
     }
@@ -718,6 +729,13 @@ impl QueryIR {
                     return Err(CodecError::ValidationError(
                         "RAW query must specify sql".to_string(),
                     ));
+                }
+                let params = self.params.as_ref().map_or(0, Vec::len);
+                if let Some(types) = self.param_types.as_ref().filter(|t| t.len() != params) {
+                    return Err(CodecError::ValidationError(format!(
+                        "RAW query has {params} params but {} param_types",
+                        types.len()
+                    )));
                 }
             }
         }
@@ -1027,5 +1045,51 @@ mod tests {
         })
         .unwrap();
         assert!(QueryIR::from_msgpack(&bytes).unwrap().annotations.is_none());
+    }
+
+    #[test]
+    fn test_raw_param_types_decode() {
+        let ir = QueryIR {
+            op: Operation::Raw,
+            sql: Some("SELECT $1, $2".into()),
+            params: Some(vec![rmpv::Value::Array(vec![1.into()]), 2.into()]),
+            param_types: Some(vec![
+                Some(ColumnTypeSpec::Array {
+                    item: Box::new(ColumnTypeSpec::Uuid),
+                }),
+                None,
+            ]),
+            ..Default::default()
+        };
+        let bytes = rmp_serde::to_vec_named(&ir).unwrap();
+        let decoded = QueryIR::from_msgpack(&bytes).unwrap();
+        assert_eq!(decoded.param_types, ir.param_types);
+
+        let without = rmp_serde::to_vec_named(&QueryIR {
+            op: Operation::Raw,
+            sql: Some("SELECT 1".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(QueryIR::from_msgpack(&without)
+            .unwrap()
+            .param_types
+            .is_none());
+    }
+
+    #[test]
+    fn test_raw_param_types_must_match_params() {
+        let ir = QueryIR {
+            op: Operation::Raw,
+            sql: Some("SELECT $1".into()),
+            params: Some(vec![1.into()]),
+            param_types: Some(vec![None, None]),
+            ..Default::default()
+        };
+        let err = ir.validate().unwrap_err();
+        assert!(
+            err.to_string().contains("1 params but 2 param_types"),
+            "{err}"
+        );
     }
 }

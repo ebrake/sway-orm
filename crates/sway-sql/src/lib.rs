@@ -113,12 +113,32 @@ pub fn build_sql(ir: &QueryIR, dialect: Dialect) -> Result<(String, Vec<Value>)>
                 .ok_or_else(|| QueryError::InvalidQuery("Raw query missing sql field".into()))?
                 .clone();
 
-            // Convert params to sea_query Values
-            let values = if let Some(params) = &ir.params {
-                params.iter().map(utils::rmpv_to_value).collect()
-            } else {
-                Vec::new()
-            };
+            // Each parameter binds by its `param_types` entry (lists as
+            // typed arrays, dicts as JSON), else by its msgpack type.
+            let params = ir.params.as_deref().unwrap_or_default();
+            let types = ir.param_types.as_deref();
+            if let Some(types) = types.filter(|types| types.len() != params.len()) {
+                return Err(QueryError::InvalidQuery(format!(
+                    "Raw query has {} params but {} param_types",
+                    params.len(),
+                    types.len()
+                )));
+            }
+            let values = params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| {
+                    let spec = types
+                        .and_then(|types| types.get(index))
+                        .and_then(Option::as_ref);
+                    utils::bind_raw_param(param, spec).map_err(|reason| {
+                        QueryError::InvalidQuery(format!(
+                            "Raw SQL parameter ${}: {reason}",
+                            index + 1
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
 
             Ok((sql, values))
         }

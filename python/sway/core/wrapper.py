@@ -77,7 +77,7 @@ lazy from ._psycopg import (
 lazy from ._psycopg import explain as explain_query
 
 # Expected ABI version - must match __abi_version__ in Rust module
-EXPECTED_ABI_VERSION = 7
+EXPECTED_ABI_VERSION = 8
 
 _REINSTALL_CORE = "Reinstall sway-orm, or run make build-core-dev in a source checkout."
 

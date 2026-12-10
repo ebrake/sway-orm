@@ -638,7 +638,8 @@ async def test_raw_rows_preserve_wire_types_and_duplicate_labels(db):
     sql = """
         SELECT '12345678-1234-5678-9abc-def012345678'::uuid AS u,
                1.2300::numeric AS n, '2026-01-02 03:04:05+02'::timestamptz AS t,
-               interval '2.5 seconds' AS duration, ARRAY[1, NULL] AS a,
+               interval '2.5 seconds' AS duration,
+               ARRAY[interval '1 day 3 seconds', NULL] AS durations, ARRAY[1, NULL] AS a,
                '{"key":[null,true]}'::jsonb AS j, decode('ff', 'hex') AS b,
                NULL::text AS empty, 1 AS repeated, 2 AS repeated
     """
@@ -646,7 +647,8 @@ async def test_raw_rows_preserve_wire_types_and_duplicate_labels(db):
         "u": "12345678-1234-5678-9abc-def012345678",
         "n": "1.2300",
         "t": "2026-01-02T01:04:05+00:00",
-        "duration": None,
+        "duration": "P0DT2.500000S",
+        "durations": ["P1DT3.000000S", None],
         "a": [1, None],
         "j": {"key": [None, True]},
         "b": b"\xff",

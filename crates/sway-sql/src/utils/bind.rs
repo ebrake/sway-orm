@@ -2,12 +2,14 @@
 //!
 //! The single binding path. The test matrix below is the behavioral spec
 //! (typed nulls, datetime heuristics, fallbacks) — any change to it is a
-//! conscious, documented decision.
+//! conscious, documented decision. Raw SQL parameters bind through the same
+//! path with a spec per parameter (`bind_raw_param`), and without the
+//! stringified fallbacks.
 //!
 //! Dialect note: binding itself is dialect-independent; per-dialect value
 //! bind layer.
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike, Utc};
 use rust_decimal::Decimal;
 use sea_query::value::ArrayType;
 use sea_query::{Expr, SimpleExpr, Value};
@@ -17,11 +19,105 @@ use uuid::Uuid;
 use crate::error::QueryError;
 use crate::Dialect;
 
-/// Convert an rmpv value without a column spec (raw SQL parameters).
-/// Identical to `bind_value(value, &ColumnTypeSpec::Unknown)`.
+/// Convert an rmpv value without a column spec.
+/// Identical to `bind_value(value, &ColumnTypeSpec::Unknown)`; a raw SQL
+/// parameter without a `param_types` entry binds this way (see
+/// [`bind_raw_param`]).
 #[must_use]
 pub fn rmpv_to_value(value: &rmpv::Value) -> Value {
     bind_value(value, &ColumnTypeSpec::Unknown)
+}
+
+/// Bind one raw SQL parameter with the spec the Python side derived from
+/// its Python type, or by its msgpack type alone (`rmpv_to_value`) without
+/// one.
+///
+/// A list arrives with an `Array` spec and binds as one typed PostgreSQL
+/// array; a dict, or a list that cannot form one array, arrives with a JSON
+/// spec. Such a parameter must bind as its spec says. The fallbacks
+/// `bind_value` keeps for model columns would be wrong here: an array
+/// element of another type binds as a silent NULL, and stringified text is
+/// neither an array nor JSON. So either case is an error, with the reason
+/// returned for the caller to name the parameter.
+pub fn bind_raw_param(
+    value: &rmpv::Value,
+    spec: Option<&ColumnTypeSpec>,
+) -> std::result::Result<Value, String> {
+    let Some(spec) = spec else {
+        return Ok(rmpv_to_value(value));
+    };
+    let bound = match (spec, value) {
+        // `bind_value` reads a decimal with `parse_decimal`, which rounds past
+        // 28 decimal places; a raw list must bind the values it was given.
+        (ColumnTypeSpec::Array { item }, rmpv::Value::Array(elements))
+            if matches!(item.as_ref(), ColumnTypeSpec::Decimal { .. }) =>
+        {
+            exact_decimal_array(elements, item)?
+        }
+        // `rmpv_to_json` writes any map key as text, so two keys can merge.
+        (
+            ColumnTypeSpec::Json | ColumnTypeSpec::JsonBinary,
+            rmpv::Value::Map(_) | rmpv::Value::Array(_),
+        ) => Value::Json(Some(Box::new(super::value::rmpv_to_json_exact(value)?))),
+        _ => bind_value(value, spec),
+    };
+    match (spec, &bound) {
+        (ColumnTypeSpec::Array { .. }, Value::Array(arr_type, _)) => {
+            match mismatched_array_element(&bound) {
+                Some(element) => Err(format!(
+                    "list element {element:?} does not match the array's element type {arr_type:?}"
+                )),
+                None => Ok(bound),
+            }
+        }
+        (ColumnTypeSpec::Array { .. }, _) => Err(format!(
+            "a list with array spec {spec:?} cannot bind as a PostgreSQL array"
+        )),
+        (ColumnTypeSpec::Json | ColumnTypeSpec::JsonBinary, Value::Json(_)) => Ok(bound),
+        (ColumnTypeSpec::Json | ColumnTypeSpec::JsonBinary, _) => {
+            Err("the value has no JSON form (NaN, infinity or an extension type)".to_string())
+        }
+        _ => Ok(bound),
+    }
+}
+
+/// A raw list of decimals as a `Decimal` array of exactly its values: an
+/// error for a string a `Decimal` cannot hold without rounding. Other
+/// elements bind as `bind_value` binds them, so the caller's element check
+/// still reports a float or a bool.
+fn exact_decimal_array(
+    elements: &[rmpv::Value],
+    item: &ColumnTypeSpec,
+) -> std::result::Result<Value, String> {
+    let values = elements
+        .iter()
+        .map(|element| match element.as_str() {
+            Some(text) => parse_raw_decimal(text)
+                .map(|decimal| Value::Decimal(Some(decimal)))
+                .ok_or_else(|| {
+                    format!("Decimal {text} has no exact form with at most 28 decimal places")
+                }),
+            None => Ok(bind_element(element, item)),
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(Value::Array(ArrayType::Decimal, Some(Box::new(values))))
+}
+
+/// The decimal `text` names, `None` if a `Decimal` cannot hold it without
+/// rounding. Keeps the scale `text` was written with where it can, as
+/// Python's `str(Decimal)` gives it: `1.50` stays `1.50`, and `1.00E-7` is
+/// `0.000000100`.
+fn parse_raw_decimal(text: &str) -> Option<Decimal> {
+    if let Ok(decimal) = Decimal::from_str_exact(text) {
+        return Some(decimal);
+    }
+    let exact = parse_decimal_exact(text)?;
+    // `from_scientific` rounds a mantissa past 28 places before applying the
+    // exponent, so take its scale only when it lands on the exact value.
+    match Decimal::from_scientific(text) {
+        Ok(scientific) if scientific == exact => Some(scientific),
+        _ => Some(exact),
+    }
 }
 
 /// Convert an rmpv value to a sea_query Value using the column type spec.
@@ -393,6 +489,37 @@ fn parse_datetime_utc(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s)
         .map(|dt| dt.with_timezone(&Utc))
         .ok()
+        .or_else(|| parse_offset_with_seconds(s))
+}
+
+/// A datetime whose UTC offset has seconds, `±HH:MM:SS` or
+/// `±HH:MM:SS.ffffff`. Python's `isoformat()` writes one for zones before
+/// standard time (`+00:09:21`), and RFC 3339 has no form for it.
+///
+/// Only a string of that shape reaches the parsers, so other text costs a
+/// few byte comparisons. The string is split only at the ASCII sign, never
+/// inside a multi-byte character.
+fn parse_offset_with_seconds(s: &str) -> Option<DateTime<Utc>> {
+    let bytes = s.as_bytes();
+    let sign = [9, 16].into_iter().find_map(|width| {
+        let at = bytes.len().checked_sub(width)?;
+        let shaped = matches!(bytes[at], b'+' | b'-')
+            && bytes.get(at + 3) == Some(&b':')
+            && bytes.get(at + 6) == Some(&b':');
+        shaped.then_some(at)
+    })?;
+    let local = parse_datetime(&s[..sign]).ok()?;
+    let offset = parse_time(&s[sign + 1..]).ok()?;
+    let offset = TimeDelta::new(
+        i64::from(offset.num_seconds_from_midnight()),
+        offset.nanosecond(),
+    )?;
+    let utc = if bytes[sign] == b'+' {
+        local.checked_sub_signed(offset)
+    } else {
+        local.checked_add_signed(offset)
+    }?;
+    Some(utc.and_utc())
 }
 
 fn parse_datetime(s: &str) -> Result<NaiveDateTime, chrono::ParseError> {
@@ -678,6 +805,67 @@ mod tests {
 
     /// Legacy quirk, locked consciously: a full RFC3339 string under a Date
     /// spec falls through the date parser into the datetime heuristic.
+    /// Python's `isoformat()` writes an offset with seconds (zones before
+    /// standard time) as `±HH:MM:SS[.ffffff]`, which RFC 3339 lacks.
+    #[test]
+    fn offsets_with_seconds_parse_as_utc() {
+        for (text, utc) in [
+            ("2024-01-01T12:00:00+00:09:21", "2024-01-01T11:50:39+00:00"),
+            (
+                "2024-01-01T12:00:00-04:56:02.000005",
+                "2024-01-01T16:56:02.000005+00:00",
+            ),
+            (
+                "2024-01-01 12:00:00.250000+00:00:01",
+                "2024-01-01T11:59:59.250+00:00",
+            ),
+            ("2024-01-01T00:00:00+23:59:59", "2023-12-31T00:00:01+00:00"),
+        ] {
+            let parsed = parse_datetime_utc(text).map(|dt| dt.to_rfc3339());
+            assert_eq!(parsed.as_deref(), Some(utc), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_strings_are_not_offsets_with_seconds() {
+        let max = NaiveDateTime::MAX.format("%Y-%m-%dT%H:%M:%S");
+        let min = NaiveDateTime::MIN.format("%Y-%m-%dT%H:%M:%S");
+        for text in [
+            String::new(),
+            "x".into(),
+            "+".into(),
+            "+00:09:2".into(),
+            "+00:09:21".into(),
+            "-04:56:02.000005".into(),
+            UUID_STR.into(),
+            "2024-01-01T12:00:00+00:09:2".into(),
+            "2024-01-01T12:00:00+24:00:00".into(),
+            "2024-01-01T12:00:00+00:60:00".into(),
+            "2024-01-01T12:00:00+00:09:21Z".into(),
+            "12:00:00+00:09:21".into(),
+            "日本+00:09:21".into(),
+            "x日+00:09:2".into(),
+            "ééééé-04:56:02.000005".into(),
+            "名前.€-12:34:56".into(),
+            format!("{max}-00:00:01"),
+            format!("{min}+00:00:01"),
+        ] {
+            assert_eq!(parse_datetime_utc(&text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn unknown_spec_binds_offsets_with_seconds_as_timestamptz() {
+        assert!(matches!(
+            bind_value(&s("2024-01-01T12:00:00+00:09:21"), &ColumnTypeSpec::Unknown),
+            Value::ChronoDateTimeUtc(Some(_))
+        ));
+        assert_eq!(
+            bind_value(&s("日本+00:09:21"), &ColumnTypeSpec::Unknown),
+            Value::String(Some("日本+00:09:21".into()))
+        );
+    }
+
     #[test]
     fn date_spec_with_datetime_string_becomes_datetime() {
         assert!(matches!(

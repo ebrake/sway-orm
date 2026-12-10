@@ -7,7 +7,10 @@ from typing import Any, Literal
 from uuid import UUID
 
 from models import Author, Post, Tag
+from pydantic import BaseModel
 from typing_extensions import assert_type
+
+from sway import execute_raw
 
 # --- Manager-level query builders ---
 
@@ -319,6 +322,22 @@ async def precise_terminal_types() -> None:
         await Post.filter(id=1).update(title="X", returning=True), list[Post]
     )
     assert_type(await Post.filter(id=1).delete(), int)
+
+
+class ViewCount(BaseModel):
+    title: str
+    views: int
+
+
+async def precise_raw_types() -> None:
+    assert_type(await execute_raw("SELECT 1"), list[dict[str, Any]])
+    assert_type(
+        await execute_raw("SELECT * FROM posts", model=Post), list[Post]
+    )
+    assert_type(
+        await execute_raw("SELECT title, views FROM posts", [], model=ViewCount),
+        list[ViewCount],
+    )
 
 
 def precise_field_types(post: Post, author: Author) -> None:
