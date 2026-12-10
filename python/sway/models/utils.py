@@ -146,10 +146,10 @@ def _extract_inner_constraints(field_info: FieldInfo) -> dict[str, int]:
     inner_args = get_args(unwrapped)
     if not inner_args or get_origin(inner_args[0]) is not Annotated:
         return {}
-    sources: list[Any] = []
-    for ann in get_args(inner_args[0])[1:]:
-        sources.append(ann)
-        sources.extend(getattr(ann, "metadata", ()))
+    sources: list[Any] = [
+        *(ann, *getattr(ann, "metadata", ()))  # pyright: ignore (PEP 798, microsoft/pyright#11876)
+        for ann in get_args(inner_args[0])[1:]
+    ]
     return _collect_attrs(sources)
 
 

@@ -414,7 +414,7 @@ def _stub_class_def(class_def: ast.ClassDef) -> str:
 
 
 _TYPING_MODULES = frozenset({"typing", "typing_extensions"})
-_MISSING = object()
+_MISSING = sentinel("_MISSING")
 _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 
 

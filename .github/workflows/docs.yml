@@ -25,16 +25,22 @@ jobs:
         with:
           fetch-depth: 0  # Needed for mike to work with git history
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.0.0
-
       - name: Set up Python
-        run: uv python install 3.15
+        uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
 
       - name: Install dependencies
         run: |
-          uv venv --python 3.15
-          uv pip install -r docs/requirements.txt
+          python -m venv .venv
+          source .venv/bin/activate
+          python --version
+          # Put the venv's tools on PATH for later steps.
+          echo "VIRTUAL_ENV=$VIRTUAL_ENV" >> "$GITHUB_ENV"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          pip install -r docs/requirements.txt
 
       - name: Configure git
         run: |
@@ -52,5 +58,5 @@ jobs:
 
       - name: Deploy docs
         run: |
-          uv run --no-project mike deploy ${{ steps.version.outputs.short }} latest --update-aliases --push
-          uv run --no-project mike set-default latest --push
+          mike deploy ${{ steps.version.outputs.short }} latest --update-aliases --push
+          mike set-default latest --push

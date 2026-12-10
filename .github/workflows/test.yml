@@ -42,11 +42,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.0.0
-
       - name: Set up Python
-        run: uv python install 3.15
+        uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@1.100.0
@@ -58,17 +59,22 @@ jobs:
 
       - name: Install Python deps for type checkers
         run: |
-          uv venv --python 3.15
-          uv pip install mypy==2.4.1 'pyright[nodejs]==1.1.414' pydantic msgpack typing-extensions pre-commit typer 'psycopg[pool]>=3.3.9,<4'
+          python -m venv .venv
+          source .venv/bin/activate
+          python --version
+          # Put the venv's tools on PATH for later steps.
+          echo "VIRTUAL_ENV=$VIRTUAL_ENV" >> "$GITHUB_ENV"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          pip install mypy==2.4.1 'pyright[nodejs]==1.1.414' pydantic msgpack typing-extensions pre-commit typer 'psycopg[pool]>=3.3.9,<4'
 
       # pyright cannot resolve the extension's exception classes without it.
       - name: Build sway-orm extension
         run: |
-          uv pip install maturin
-          uv run --no-project maturin develop --uv
+          pip install maturin
+          maturin develop
 
       - name: Run pre-commit
-        run: uv run --no-project pre-commit run --all-files
+        run: pre-commit run --all-files
 
   # Run Rust tests
   test-rust:
@@ -105,11 +111,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.0.0
-
       - name: Set up Python
-        run: uv python install 3.15
+        uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@1.100.0
@@ -119,13 +126,18 @@ jobs:
 
       - name: Build and install sway-orm
         run: |
-          uv venv --python 3.15
-          uv pip install maturin
-          uv run --no-project maturin develop --uv --release -E dev,binary
+          python -m venv .venv
+          source .venv/bin/activate
+          python --version
+          # Put the venv's tools on PATH for later steps.
+          echo "VIRTUAL_ENV=$VIRTUAL_ENV" >> "$GITHUB_ENV"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          pip install maturin
+          maturin develop --release -E dev,binary
 
       - name: Run tests
-        run: uv run --no-project pytest python -v -m "not timescale"
+        run: pytest python -v -m "not timescale"
 
       - name: TimescaleDB hypertables on PostgreSQL 18
         if: matrix.postgres == '18'
-        run: uv run --no-project pytest python -v -m timescale
+        run: pytest python -v -m timescale
