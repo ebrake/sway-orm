@@ -398,7 +398,12 @@ def _wire(value: Any) -> Any:
     if isinstance(value, (Decimal, UUID)):
         return str(value)
     if isinstance(value, timedelta):
-        return None
+        # An ISO 8601 duration, which result sets with kinds read back as a
+        # timedelta.
+        micros = (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
+        days, remainder = divmod(abs(micros), 86_400_000_000)
+        seconds = Decimal(remainder).scaleb(-6)
+        return f"{'-' if micros < 0 else ''}P{days}DT{seconds:f}S"
     return value
 
 
@@ -422,20 +427,11 @@ _COLUMN_KINDS = frozendict(
         2951: "uuid[]",
     }
 )
-_PLAIN_OIDS = frozenset({16, 17, 20, 21, 23, 25, 1042, 1043})
-
-
-def _typed_wire(value: Any) -> Any:
-    if isinstance(value, timedelta):
-        micros = (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
-        days, remainder = divmod(abs(micros), 86_400_000_000)
-        seconds = Decimal(remainder).scaleb(-6)
-        return f"{'-' if micros < 0 else ''}P{days}DT{seconds:f}S"
-    if isinstance(value, list):
-        if any(isinstance(item, list) for item in value):
-            return None
-        return [_typed_wire(item) for item in value]
-    return _wire(value)
+# json and jsonb. psycopg loads their values as plain JSON data, which needs
+# no conversion; an array of arrays there is JSON, not a multi-dimensional
+# SQL array, which `_wire` reads as None.
+_JSON_OIDS = frozenset({114, 3802})
+_PLAIN_OIDS = frozenset({16, 17, 20, 21, 23, 25, 1042, 1043, *_JSON_OIDS})
 
 
 def _convert_value(
@@ -520,14 +516,42 @@ def _columnar(
         for col, (_, encoding), kind in zip(columns, transforms, kinds, strict=True)
     ):
         return [names, rows, None, kinds] if typed else [names, rows]
-    if typed:
+    # A JSON value passes through, except that an encoding (wire text for a
+    # `Json[...]` or `str` field) still converts its non-list values.
+    json_columns = [
+        col.type_code in _JSON_OIDS and kind is None
+        for col, kind in zip(columns, kinds, strict=True)
+    ]
+    if typed and any(json_columns):
         data = [
             [
-                _typed_wire(_convert_value(value, spec, encoding))
+                value
+                if is_json and (encoding is None or isinstance(value, list))
+                else _wire(_convert_value(value, spec, encoding))
+                for value, (spec, encoding), is_json in zip(
+                    row, transforms, json_columns, strict=True
+                )
+            ]
+            for row in rows
+        ]
+    elif typed:
+        data = [
+            [
+                _wire(_convert_value(value, spec, encoding))
                 for value, (spec, encoding) in zip(row, transforms, strict=True)
             ]
             for row in rows
         ]
+    elif any(json_columns):
+        # Convert the other columns in a copy of each row, which costs less
+        # than pairing every value with its column's flag.
+        converted = [i for i, is_json in enumerate(json_columns) if not is_json]
+        data = []
+        for fetched in rows:
+            values = list(fetched)
+            for i in converted:
+                values[i] = _wire(values[i])
+            data.append(values)
     else:
         data = [[_wire(value) for value in row] for row in rows]
     related = {}
@@ -610,9 +634,31 @@ async def _query(
             result: dict[str, Any] = {"affected": cursor.rowcount}
             if ir.get("returning"):
                 specs = ir.get("column_types") or {}
-                result.update(
-                    columns=columns,
-                    rows=[
+                json_columns = [
+                    column.type_code in _JSON_OIDS
+                    for column in cursor.description or ()
+                ]
+                if any(json_columns):
+                    converted = [
+                        (i, specs.get(name))
+                        for i, (name, is_json) in enumerate(
+                            zip(columns, json_columns, strict=True)
+                        )
+                        if not is_json
+                    ]
+                    returned = []
+                    for fetched in rows:
+                        values = list(fetched)
+                        for i, spec in converted:
+                            value = values[i]
+                            values[i] = (
+                                _wire(_convert_value(value, spec, None))
+                                if isinstance(value, str) and value.startswith("{")
+                                else _wire(value)
+                            )
+                        returned.append(values)
+                else:
+                    returned = [
                         [
                             _wire(_convert_value(value, specs.get(name), None))
                             if isinstance(value, str) and value.startswith("{")
@@ -620,8 +666,8 @@ async def _query(
                             for name, value in zip(columns, row, strict=True)
                         ]
                         for row in rows
-                    ],
-                )
+                    ]
+                result.update(columns=columns, rows=returned)
             elif operation == "insert" and ir.get("pk_column"):
                 result["inserted_ids"] = [_wire(row[0]) for row in rows]
             return cast(bytes, msgpack.packb(result))

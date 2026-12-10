@@ -17,6 +17,7 @@ from pydantic_core import (
     core_schema,
 )
 
+from sway.models.utils import _AggregateFieldsSet, _LoadedFieldsSet
 lazy from sway.models.base import _PK_VALIDATION, _pk_provenance_wrap
 
 if TYPE_CHECKING:
@@ -726,6 +727,47 @@ def _validate_db_rows(
             if built_by_id is None or id(instance) in built_by_id:
                 instance._mark_row_persisted()
     return (models, built_by_id) if owned else models
+
+
+def _validate_loaded_rows(
+    model: type[TModel],
+    rows: list[dict[str, Any]],
+    *,
+    projected_fields: set[str] | None = None,
+    loaded: type[_LoadedFieldsSet] | None = None,
+    aggregates: bool = False,
+) -> list[TModel]:
+    """Validate rows and mark how the models built from them may be saved.
+
+    ``loaded`` marks each model with the model fields its row held, so
+    ``save()`` writes only those. ``aggregates`` marks the other models as built
+    from aggregate output, which ``save()`` refuses. A model that a validator
+    returned from elsewhere keeps its own fields set.
+    """
+    fields_sets: list[_LoadedFieldsSet] | None = None
+    if loaded is not None:
+        # Capture the projection before validators can assign other fields.
+        names = model.model_fields.keys()
+        if projected_fields is None:
+            fields_sets = [loaded(names & row.keys()) for row in rows]
+        else:
+            fields = names & projected_fields
+            fields_sets = [loaded(fields) for _ in rows]
+    elif not aggregates:
+        return _validate_db_rows(model, rows, projected_fields=projected_fields)
+    models, built_by_id = _validate_db_rows(
+        model, rows, owned=True, projected_fields=projected_fields
+    )
+    for i, instance in enumerate(models):
+        if built_by_id is None or id(instance) in built_by_id:
+            object.__setattr__(
+                instance,
+                "__pydantic_fields_set__",
+                fields_sets[i]
+                if fields_sets is not None
+                else _AggregateFieldsSet(instance.model_fields_set),
+            )
+    return models
 
 
 @overload

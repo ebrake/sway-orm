@@ -56,6 +56,71 @@ pub(crate) fn rmpv_to_json(value: &rmpv::Value) -> Option<serde_json::Value> {
     })
 }
 
+/// `rmpv_to_json` for a raw SQL parameter, which must bind as the JSON its
+/// Python value names: an error, never a guess, for what JSON cannot hold.
+///
+/// A map key becomes JSON text as `json.dumps` writes it: a string as
+/// itself, an integer as decimal text, a boolean as `true` or `false`. Any
+/// other key is an error, and so are two keys that become the same text,
+/// where `rmpv_to_json` writes the key's msgpack text (`nil` for `None`) and
+/// keeps the last value.
+pub(crate) fn rmpv_to_json_exact(
+    value: &rmpv::Value,
+) -> std::result::Result<serde_json::Value, String> {
+    Ok(match value {
+        rmpv::Value::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(rmpv_to_json_exact)
+                .collect::<std::result::Result<_, _>>()?,
+        ),
+        rmpv::Value::Map(pairs) => {
+            let mut map = serde_json::Map::new();
+            for (key, item) in pairs {
+                let text = match key {
+                    rmpv::Value::String(text) => text.as_str().map(String::from),
+                    rmpv::Value::Integer(n) => Some(n.to_string()),
+                    rmpv::Value::Boolean(b) => Some(b.to_string()),
+                    _ => None,
+                }
+                .ok_or_else(|| key_without_json_text(key))?;
+                match map.entry(text) {
+                    serde_json::map::Entry::Vacant(entry) => {
+                        entry.insert(rmpv_to_json_exact(item)?);
+                    }
+                    serde_json::map::Entry::Occupied(entry) => {
+                        return Err(format!(
+                            "the dict repeats key '{}' once its keys are JSON text",
+                            entry.key()
+                        ));
+                    }
+                }
+            }
+            serde_json::Value::Object(map)
+        }
+        rmpv::Value::F32(_) | rmpv::Value::F64(_) => {
+            let float = value.as_f64().unwrap_or(f64::NAN);
+            serde_json::Number::from_f64(float)
+                .map(serde_json::Value::Number)
+                .ok_or_else(|| {
+                    if float.is_nan() { "NaN" } else { "infinity" }.to_string()
+                        + " has no JSON form"
+                })?
+        }
+        rmpv::Value::Ext(_, _) => return Err("an extension type has no JSON form".into()),
+        scalar => rmpv_to_json(scalar).ok_or_else(|| format!("{scalar} has no JSON form"))?,
+    })
+}
+
+fn key_without_json_text(key: &rmpv::Value) -> String {
+    match key {
+        rmpv::Value::Nil => "dict key None has no JSON form".into(),
+        rmpv::Value::Binary(_) => "a bytes dict key has no JSON form".into(),
+        rmpv::Value::Array(_) => "a tuple dict key has no JSON form".into(),
+        other => format!("dict key {other} has no JSON form"),
+    }
+}
+
 /// Whether `value` is a `{"__expr__": <node>}` wrapper rather than a value.
 pub(crate) fn is_expr_wrapper(value: &rmpv::Value) -> bool {
     map_get(value, "__expr__").is_some()
@@ -517,6 +582,21 @@ mod tests {
         assert_eq!(json["items"][0], 1);
         assert_eq!(json["items"][1], true);
         assert!(serde_json::Value::is_null(&json["items"][2]));
+    }
+
+    /// The ORM path stays lenient: model JSON columns store what they
+    /// always stored. Only raw SQL parameters reject these keys.
+    #[test]
+    fn test_rmpv_to_json_keeps_lenient_keys() {
+        let val = rmpv::Value::Map(vec![
+            (rmpv::Value::Integer(1.into()), rmpv::Value::from("a")),
+            (rmpv::Value::from("1"), rmpv::Value::from("b")),
+            (rmpv::Value::Nil, rmpv::Value::from("c")),
+        ]);
+        assert_eq!(
+            rmpv_to_json(&val).unwrap(),
+            serde_json::json!({"1": "b", "nil": "c"})
+        );
     }
 
     // ── compile_scalar: value_type spec on literal nodes ──────────────

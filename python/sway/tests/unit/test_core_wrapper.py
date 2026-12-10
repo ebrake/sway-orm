@@ -23,7 +23,7 @@ async def test_stale_core_uses_raising_stubs(monkeypatch, capsys):
     functions = _load_functions()
 
     warning = capsys.readouterr().err
-    assert "ABI version mismatch: expected 7, got 5" in warning
+    assert "ABI version mismatch: expected 8, got 5" in warning
     assert "Reinstall sway-orm, or run make build-core-dev" in warning
     with pytest.raises(RuntimeError, match="missing 'prepare_postgres'"):
         functions["prepare_postgres"](b"")

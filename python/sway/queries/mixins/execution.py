@@ -20,6 +20,7 @@ from sway.models.db_schema import (
     _database_schemas,
     _validate_db_row,
     _validate_db_rows,
+    _validate_loaded_rows,
 )
 from sway.models.metadata import ColumnMeta, ForeignKeyInfo
 from sway.models.registry import registered_tables
@@ -518,44 +519,18 @@ class ExecutionMixin(Generic[TModel]):
         }
         del result
 
-        loaded_fields: list[_LoadedFieldsSet] | None = None
         has_aggregates = self._has_aggregate_annotations()
+        loaded: type[_LoadedFieldsSet] | None = None
         if self._selected_fields is not None:
-            # Capture the projection before validators can assign other fields.
-            fields_set_type = (
-                _AggregateFieldsSet if has_aggregates else _LoadedFieldsSet
-            )
-            model_fields = model_class.model_fields.keys()
-            if projected_fields is None:
-                loaded_fields = [
-                    fields_set_type(model_fields & row.keys()) for row in rows
-                ]
-            else:
-                loaded = model_fields & projected_fields
-                loaded_fields = [fields_set_type(loaded) for _ in rows]
-
-        if loaded_fields is not None or has_aggregates:
-            models, built_by_id = _validate_db_rows(
-                model_class, rows, owned=True, projected_fields=projected_fields
-            )
-        else:
-            models = _validate_db_rows(
-                model_class, rows, projected_fields=projected_fields
-            )
-            built_by_id = None
+            loaded = _AggregateFieldsSet if has_aggregates else _LoadedFieldsSet
+        models = _validate_loaded_rows(
+            model_class,
+            rows,
+            projected_fields=projected_fields,
+            loaded=loaded,
+            aggregates=has_aggregates,
+        )
         del rows
-        if loaded_fields is not None:
-            for model, loaded_set in zip(models, loaded_fields):
-                if built_by_id is None or id(model) in built_by_id:
-                    object.__setattr__(model, "__pydantic_fields_set__", loaded_set)
-        elif has_aggregates:
-            for model in models:
-                if built_by_id is None or id(model) in built_by_id:
-                    object.__setattr__(
-                        model,
-                        "__pydantic_fields_set__",
-                        _AggregateFieldsSet(model.model_fields_set),
-                    )
 
         if relations:
             self._hydrate_from_dedup(

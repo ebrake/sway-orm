@@ -23,11 +23,14 @@ native conversion / runtime DB type info — exactly the legacy behavior.
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
+from operator import eq
 from typing import Any, TypeIs, get_args, get_origin
 from uuid import UUID
 
 # pydantic's TypeForm: pyright treats typing.TypeForm as a different type.
 from typing_extensions import TypeForm  # noqa: UP035
+
+from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY
 
 ColumnSpec = dict[str, Any]
 
@@ -173,6 +176,140 @@ def spec_for_literal(value_type: type) -> ColumnSpec | None:
         return _enum_spec(value_type)
     kind = _PY_SCALAR_KINDS.get(value_type)
     return {"kind": kind} if kind is not None else None
+
+
+# Kinds whose values a raw SQL list binds as one PostgreSQL array. A
+# timedelta has no array kind (it serializes to microseconds) and a dict is
+# JSON, so lists holding either bind as JSON.
+_RAW_ARRAY_KINDS = frozenset(
+    {
+        "boolean",
+        "big_integer",
+        "double",
+        "text",
+        "blob",
+        "date_time",
+        "date_time_utc",
+        "date",
+        "time",
+        "uuid",
+        "decimal",
+    }
+)
+_INT64 = range(-(2**63), 2**63)
+
+
+def raw_param_types(params: list[Any]) -> list[ColumnSpec | None] | None:
+    """Binding specs for raw SQL parameters, one per parameter.
+
+    ``serialize_value`` sends a UUID, Decimal or date as a string, so the
+    core cannot tell a list of them from a list of strings. These specs keep
+    the Python types:
+
+    - A list or tuple whose non-``None`` elements share one kind binds as one
+      typed PostgreSQL array: ``int`` as ``bigint[]``, ``int`` mixed with
+      ``float`` as ``double precision[]`` when a double holds every ``int``
+      exactly, ``str`` as ``text[]``, ``UUID`` as ``uuid[]``, and so on. An
+      empty or all-``None`` list binds as an array without a type, so
+      PostgreSQL takes its type from the query.
+    - A dict, or a list that cannot form one array (mixed kinds, nested
+      lists, dicts, timedelta, floats with an ``int`` a double would round),
+      binds as JSONB.
+    - Every other parameter binds as before (``None``).
+
+    Returns ``None`` when no parameter needs a spec.
+    """
+    specs = [_raw_param_spec(param) for param in params]
+    return specs if any(spec is not None for spec in specs) else None
+
+
+def _raw_param_spec(value: Any) -> ColumnSpec | None:
+    if isinstance(value, (list, tuple)):
+        kinds = {_raw_element_kind(item) for item in value if item is not None}
+        if kinds == {"big_integer", "double"}:
+            # A double rounds some integers past 2**53; JSON keeps them.
+            if not _doubles_hold(value):
+                return {"kind": "json_binary"}
+            kinds = {"double"}
+        if len(kinds) > 1 or not kinds <= _RAW_ARRAY_KINDS:
+            return {"kind": "json_binary"}
+        # An empty or all-None list: Psycopg sends it without a type.
+        kind = kinds.pop() if kinds else "text"
+        return {"kind": "array", "item": {"kind": kind}}
+    if isinstance(value, dict):
+        return {"kind": "json_binary"}
+    return None
+
+
+def _raw_element_kind(value: Any) -> str | None:
+    """Array kind of one raw list element, or ``None`` if it has none."""
+    if isinstance(value, Enum):
+        value = value.value
+    value_type = type(value)
+    # An application that replaces a type's serializer decides its wire form.
+    if TYPE_REGISTRY.get(value_type) is not _BUILTIN_TYPE_REGISTRY.get(value_type):
+        return None
+    if value_type is int and value not in _INT64:
+        return None
+    if value_type is Decimal and not _exact_decimal(value):
+        return None
+    if value_type is datetime:
+        return "date_time" if value.utcoffset() is None else "date_time_utc"
+    if value_type is time and value.utcoffset() is not None:
+        return None
+    kind = _PY_SCALAR_KINDS.get(value_type)
+    return "text" if kind == "string" else kind
+
+
+def _doubles_hold(values: list[Any] | tuple[Any, ...]) -> bool:
+    """Whether a double holds every element of an int and float list exactly."""
+    try:
+        # One pass in C for plain ints and floats. ``None`` and an Enum that
+        # is not an IntEnum raise, and NaN is unequal to itself: those take
+        # the element-wise check.
+        if all(map(eq, map(float, values), values)):
+            return True
+    except TypeError:
+        pass
+    return all(map(_double_holds, values))
+
+
+def _double_holds(value: Any) -> bool:
+    """Whether a double holds an element of an int and float list exactly."""
+    if isinstance(value, Enum):
+        value = value.value
+    # Python compares an int with a float exactly. The list's ints are in
+    # int64, so float() cannot overflow.
+    return type(value) is not int or float(value) == value
+
+
+def _exact_decimal(value: Decimal) -> bool:
+    """Whether the core's 96-bit decimal holds ``value`` without rounding.
+
+    It keeps at most 28 decimal places once trailing zeros go, and a
+    coefficient below 2**96. A list holding any other Decimal, or NaN or
+    infinity, binds as JSON, which keeps every digit as text.
+
+    Reads the digit tuple without building the value as an integer, which
+    could take minutes (``1E+100000000``) or pass Python's limit on integer
+    string conversion (a coefficient past 4,300 digits).
+    """
+    if not value.is_finite():
+        return False
+    _, digits, exponent = value.as_tuple()
+    significant = len(bytes(digits).rstrip(b"\0"))
+    if not significant:
+        return True  # Zero, whatever its exponent.
+    scale = -int(exponent) - (len(digits) - significant)
+    if scale > 28:
+        return False
+    # Digits of the integer coefficient at scale max(scale, 0); 2**96 has 29.
+    width = significant + max(0, -scale)
+    if width != 29:
+        return width < 29
+    coefficient = int("".join(map(str, digits[:significant])))
+    shift: int = 10 ** max(0, -scale)
+    return coefficient * shift < 2**96
 
 
 def _spec_from_db_type(db_type: str) -> ColumnSpec | None:
@@ -406,6 +543,7 @@ def spec_from_legacy_name(
 __all__ = [
     "ColumnSpec",
     "compute_column_type",
+    "raw_param_types",
     "spec_for_literal",
     "spec_from_legacy_name",
 ]

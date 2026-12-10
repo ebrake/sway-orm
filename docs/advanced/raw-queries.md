@@ -45,6 +45,59 @@ async with transaction.atomic():
     # Both operations in same transaction
 ```
 
+### Results as Models
+
+Pass `model=` to validate each row as a Pydantic model, by column name. The
+call returns `list[Model]`, and type checkers infer it:
+
+```python
+from pydantic import BaseModel
+
+class Activity(BaseModel):
+    user_id: int
+    last_seen: datetime
+    idle: timedelta
+
+rows = await execute_raw(
+    "SELECT user_id, max(seen_at) AS last_seen, now() - max(seen_at) AS idle "
+    "FROM visits GROUP BY user_id",
+    model=Activity,
+)
+rows[0].idle  # timedelta
+```
+
+Values reach the model with their native types, as they do for model queries:
+`datetime`, `date`, `time`, `timedelta`, `Decimal`, and `UUID`, alone or in
+arrays.
+
+A Sway table model maps `db_column` names to fields. A Sway model ignores
+columns that are not its fields, such as `count(*) OVER () AS total`; another
+Pydantic model treats them as its `extra` setting says:
+
+```python
+users = await execute_raw(
+    "SELECT *, count(*) OVER () AS total FROM users WHERE age > $1", [18],
+    model=User,
+)
+```
+
+A model built from a row that has every one of its columns saves like one
+from `User.filter()`. A row that lacks some of them loads the model as
+`.only()` does: `save()` writes only the columns the row held, and leaves the
+others as they are in the database. If the row lacks the primary key,
+`save()` raises `ManagerError` rather than insert a copy.
+
+```python
+[user] = await execute_raw("SELECT id, name FROM users WHERE id = $1", [1], model=User)
+user.name = "Alice"
+await user.save()  # UPDATE users SET name = ... WHERE id = 1
+```
+
+`INSERT ... RETURNING *` and the other write forms return models too. If a row
+does not validate, `execute_raw()` raises Pydantic's `ValidationError`; the
+statement has already run by then, so a write has happened unless the
+transaction around it rolls back.
+
 ## RawSQL in Annotations
 
 Use raw SQL expressions in annotations:
@@ -178,6 +231,52 @@ results = await execute_raw(
 )
 ```
 
+### Lists and Dicts
+
+A list or tuple binds as one PostgreSQL array of its elements' type:
+
+| Elements | Parameter type |
+|---|---|
+| `int` | `bigint[]` |
+| `int` and `float` | `double precision[]`, when a double holds every `int` exactly |
+| `bool` | `boolean[]` |
+| `str` or a string `Enum` | `text[]` |
+| `bytes` | `bytea[]` |
+| `UUID` | `uuid[]` |
+| `Decimal` | `numeric[]` |
+| `date` | `date[]` |
+| `datetime` without a time zone | `timestamp[]` |
+| `datetime` with a time zone | `timestamptz[]` |
+| `time` without a time zone | `time[]` |
+
+`None` elements bind as NULL. A double holds every integer up to 2**53 exactly, but rounds some larger ones, so a list that mixes `float` with such an `int` binds as `jsonb` instead, which keeps every digit. PostgreSQL parses the array once, when the statement binds, so compare with `col = ANY($1)` and leave out the cast:
+
+```python
+rows = await execute_raw(
+    "SELECT * FROM orders WHERE customer_id = ANY($1)",
+    [[customer.id for customer in customers]],
+)
+```
+
+A cast to the parameter's own type, such as `$1::uuid[]` for a list of `UUID`, changes nothing. A cast to another type converts every element: `$1::int[]` on `bigint[]`, or `$1::uuid[]` on a list of strings. Once PostgreSQL uses a generic plan for the statement, it can repeat that conversion for every row it filters.
+
+An empty list, or a list of only `None`, binds without a type, so PostgreSQL takes its type from the query: `uuid_col = ANY($1)` and `$1::uuid[]` both work. Where nothing in the query gives the type, as in `unnest($1)`, add a cast.
+
+A dict binds as `jsonb`. So does a list that cannot form one array, such as one that mixes kinds (`[1, "a"]`) or holds lists, dicts, or `timedelta` values. To pass a list as JSON, pass its JSON text:
+
+```python
+import json
+
+rows = await execute_raw(
+    "SELECT value FROM jsonb_array_elements_text($1::jsonb) AS value",
+    [json.dumps(["a", "b"])],
+)
+```
+
+A dict's keys must be strings, in the dict and in any dict it holds. Any other key, such as an `int`, raises an error before the statement runs; pass `json.dumps(...)` to have it convert keys.
+
+A `str` binds as `text`, even when it holds an array literal such as `'{1,2}'`. Pass a list instead. One exception predates list parameters: a `str` that reads as an ISO 8601 datetime with a UTC offset, such as `'2024-01-01T12:00:00+02:00'`, binds as `timestamptz`. That includes an offset with seconds, such as `+00:09:21`, which `datetime.isoformat()` writes for zones before standard time. The strings in a list always bind as `text`.
+
 ## Mixing Raw and ORM
 
 ### Filter with Raw SQL
@@ -290,62 +389,66 @@ async def get_user_activity_report(user_id: int):
 
 ## Limitations
 
-### No Automatic Type Conversion
+### Values in Dict Results
 
-Raw queries return raw values:
+Without `model=`, rows are dicts of plain values. Dates and times arrive as
+ISO 8601 strings, a `timestamptz` in UTC, an `interval` as an ISO 8601
+duration such as `P1DT3.000000S`, and `numeric` and `uuid` values as strings:
 
 ```python
-# ORM converts types
-user = await User.get(id=1)
-print(type(user.created_at))  # datetime
+rows = await execute_raw("SELECT created_at FROM users WHERE id = $1", [1])
+rows[0]["created_at"]  # "2026-01-02T01:04:05+00:00"
 
-# Raw may return strings (depends on driver and column type)
-results = await execute_raw("SELECT created_at FROM users WHERE id = $1", [1])
-print(type(results[0]["created_at"]))  # str or datetime
+[row] = await execute_raw("SELECT created_at FROM users WHERE id = $1", [1], model=User)
+row.created_at  # datetime
 ```
 
-### No Model Hydration
+Pass `model=` for native values. See [Results as Models](#results-as-models).
 
-Raw queries return dictionaries, not model instances:
+### Multi-Dimensional Arrays
 
-```python
-# ORM returns models
-users = await User.all()
-print(type(users[0]))  # User
-
-# Raw returns dicts
-results = await execute_raw("SELECT * FROM users")
-print(type(results[0]))  # dict
-```
-
-To hydrate manually:
+A multi-dimensional SQL array, such as an `int[][]` column, reads as `None`,
+in dicts and in models. Select it as JSON to read nested lists:
 
 ```python
-rows = await execute_raw("SELECT * FROM users WHERE ...")
-users = [User.model_validate(row) for row in rows]
+rows = await execute_raw("SELECT to_jsonb(grid) AS grid FROM boards")
+rows[0]["grid"]  # [[1, 2], [3, 4]]
 ```
 
 ## API Reference
 
 ```python
+@overload
 async def execute_raw(
     sql: str,
     params: list[Any] | None = None,
     *,
+    model: None = None,
     using: str | None = None,
     client: SupportsExecute | None = None,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]]: ...
+
+@overload
+async def execute_raw[M: BaseModel](
+    sql: str,
+    params: list[Any] | None = None,
+    *,
+    model: type[M],
+    using: str | None = None,
+    client: SupportsExecute | None = None,
+) -> list[M]: ...
     """
     Execute raw SQL query.
 
     Args:
         sql: SQL with PostgreSQL placeholders ($1, $2, ...)
         params: Query parameters (use these to prevent SQL injection!)
+        model: A Pydantic model to validate each row as, by column name.
         using: Connection alias (default: "default")
         client: Explicit client (AsyncDatabase or AsyncTransaction)
 
     Returns:
-        List of dicts for SELECT queries.
+        List of dicts for SELECT queries, or of `model` instances.
         Empty list for INSERT/UPDATE/DELETE without RETURNING.
 
     Raises:
@@ -353,6 +456,8 @@ async def execute_raw(
         ManagerError: If both 'using' and 'client' are provided.
         ValueError: If the decoded response has an invalid result envelope.
             The SQL statement may already have executed.
+        pydantic.ValidationError: If a row does not validate as `model`.
+            The SQL statement has already executed.
     """
 ```
 
