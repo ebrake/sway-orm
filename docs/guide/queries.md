@@ -393,6 +393,22 @@ for user in users:
 count = await User.bulk_update(users, ["status"])
 ```
 
+When the update uses `unnest`, each column's values bind as one array parameter
+regardless of how many instances you update. The update falls back to CASE WHEN
+if a field's values cannot form one array (such as list fields), the primary key
+is JSON or has a `COLLATE` in `db_type`, or instances whose keys may compare
+equal set different fields.
+
+CASE WHEN binds two parameters per instance for each field it sets, plus one
+for the key array. Keys that cannot form one array, such as JSON keys or keys
+with a `COLLATE` in `db_type`, bind one parameter per instance in the WHERE
+clause. Under PostgreSQL's 65,535-parameter limit, about 65,535 / (2 × fields)
+instances fit when each sets every field, or about 65,535 / (2 × fields + 1)
+without a key array. PostgreSQL checks the WHEN clauses in order for each
+updated row, so execution time grows with the square of the instance count.
+Batch large updates. For instances whose primary keys PostgreSQL finds equal,
+each field takes the value of the first instance that sets it.
+
 #### increment()
 
 Atomic field increment:

@@ -6,12 +6,14 @@ CASE WHEN form reached at about 20,000 objects for one field.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
 import pytest
 
+from sway import Field, Model
 from sway._msgpack import msgpack
 from sway.core import ir
 from sway.queries.base import _resolve_execution_client
@@ -20,6 +22,25 @@ from sway.queries.raw import execute_raw
 from .conftest import AllTypes, Author, BulkKeyShadow, BulkRowsTable
 
 PAST_LIMIT = 70_000
+
+
+class CharKeyed(Model):
+    id: str = Field(db_pk=True, max_length=3, db_type="CHAR(3)")
+    name: str = ""
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    class Meta:
+        is_table = True
+        table_name = "char_keyed"
+
+
+class GridRow(Model):
+    id: int | None = Field(default=None, db_pk=True)
+    grid: list[list[int]] | None = Field(default=None, db_nullable=True)
+
+    class Meta:
+        is_table = True
+        table_name = "bulk_grid_rows"
 
 
 @pytest.mark.asyncio
@@ -305,3 +326,52 @@ async def test_a_table_named_like_the_derived_table(db):
     assert await BulkRowsTable.bulk_update(rows, ["name"], using=db.name) == 2
     stored = await BulkRowsTable.order_by("id").all(using=db.name)
     assert [row.name for row in stored] == ["a!", "b!"]
+
+
+@pytest.mark.asyncio
+async def test_case_when_matches_many_keys_in_one_statement(db):
+    # A list of lists has no one-dimensional array form, so it uses CASE WHEN.
+    # This exceeds the roughly 10,000 rows where the nested OR overflowed.
+    count = 12_000
+    # Sway binds nested lists as text in this path.
+    await execute_raw(
+        "CREATE TABLE bulk_grid_rows (id BIGSERIAL PRIMARY KEY, grid TEXT)",
+        using=db.name,
+    )
+    await execute_raw(
+        "INSERT INTO bulk_grid_rows (id) "
+        f"SELECT g FROM generate_series(1, {count}) AS g",
+        using=db.name,
+    )
+    rows = await GridRow.all(using=db.name)
+    assert len(rows) == count
+    for row in rows:
+        assert row.id is not None
+        row.grid = [[row.id, 0]]
+
+    assert await GridRow.bulk_update(rows, ["grid"], using=db.name) == count
+    [sample] = await execute_raw(
+        "SELECT grid FROM bulk_grid_rows WHERE id = $1",
+        [count],
+        using=db.name,
+    )
+    assert json.loads(sample["grid"]) == [[count, 0]]
+
+
+@pytest.mark.asyncio
+async def test_case_when_where_matches_keys_as_each_branch_does(db):
+    # IN would resolve two text keys against CHAR(3) as CHAR, ignoring
+    # trailing spaces, while each WHEN compares as text: "ab " must not
+    # reach "ab". Objects that set different fields take CASE WHEN.
+    await execute_raw(
+        "CREATE TABLE char_keyed (id CHAR(3) PRIMARY KEY, name TEXT NOT NULL, "
+        "note TEXT)",
+        using=db.name,
+    )
+    await execute_raw(
+        "INSERT INTO char_keyed (id, name) VALUES ('ab', 'old')", using=db.name
+    )
+    objects = [CharKeyed(id="ab ", name="x"), CharKeyed(id="zz", name="y", note="n")]
+    assert await CharKeyed.bulk_update(objects, ["name", "note"], using=db.name) == 0
+    stored = await CharKeyed.get(id="ab", using=db.name)
+    assert stored.name == "old"

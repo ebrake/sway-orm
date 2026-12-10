@@ -687,12 +687,23 @@ class MutationMixin(Generic[TModel]):
         """
         Bulk update multiple objects in one UPDATE statement.
 
-        Each column's values bind as one array parameter, joined to the table
-        with ``unnest``, so any number of objects fits PostgreSQL's limit of
-        65,535 bind parameters. Fields whose values cannot form one array,
-        such as list fields, bind one parameter per object with CASE WHEN.
-        Of objects whose primary keys PostgreSQL finds equal, the first one's
-        values apply.
+        When the update uses ``unnest``, each column's values bind as one
+        array parameter regardless of the number of objects. The update uses
+        CASE WHEN if a field's values cannot form one array (such as list
+        fields), the primary key is JSON or has a ``COLLATE`` in ``db_type``,
+        or objects whose keys may compare equal set different fields (for
+        example, with ``exclude_if``).
+
+        CASE WHEN binds two parameters per object for each field it sets,
+        plus one for the key array. Keys that cannot form one array, such as
+        JSON keys or keys with a ``COLLATE`` in ``db_type``, bind one parameter
+        per object in the WHERE clause. Under PostgreSQL's 65,535-parameter
+        limit, about 65,535 / (2 × fields) objects fit when each sets every
+        field, or about 65,535 / (2 × fields + 1) without a key array.
+        PostgreSQL checks the WHEN clauses in order for each updated row, so
+        execution time grows with the square of the object count. Batch large
+        updates. For objects whose primary keys PostgreSQL finds equal, each
+        field takes the value of the first object that sets it.
 
         Args:
             objects: Instances to update
