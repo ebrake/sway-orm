@@ -371,6 +371,84 @@ async def test_timetz_and_untyped_uuid_array_values_and_kinds(db):
 
 
 @pytest.mark.asyncio
+async def test_bulk_timetz_arrays_match_single_row_create(db):
+    class ClockRow(Model):
+        id: int = Field(db_pk=True)
+        clocks: list[time] | None = Field(default=None, db_type="TIMETZ[]")
+
+        class Meta:
+            is_table = True
+            table_name = "bulk_clock_rows"
+
+    register_table(ClockRow, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE bulk_clock_rows (id BIGINT PRIMARY KEY, clocks TIMETZ[])",
+        client=db,
+    )
+
+    clocks = [time(8, tzinfo=timezone(timedelta(hours=5)))]
+    await ClockRow.create(id=1, clocks=clocks, using=db.name)
+    single = await ClockRow.get(id=1, using=db.name)
+    assert single.clocks is not None
+    assert [clock.isoformat() for clock in single.clocks] == ["08:00:00+05:00"]
+
+    other_clocks = [time(9, tzinfo=timezone(timedelta(hours=-3)))]
+    rows = [ClockRow(id=2, clocks=clocks), ClockRow(id=3, clocks=other_clocks)]
+    await ClockRow.bulk_create(rows, using=db.name)
+    created = await ClockRow.get(id=2, using=db.name)
+    assert created.clocks == single.clocks
+
+    rows[0].clocks = other_clocks
+    rows[1].clocks = clocks
+    assert await ClockRow.bulk_update(rows, ["clocks"], using=db.name) == 2
+    updated = await ClockRow.get(id=3, using=db.name)
+    assert updated.clocks == single.clocks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("set_first", [True, False], ids=["set-first", "unset-first"])
+async def test_bulk_json_arrays_preserve_excluded_items(db, set_first):
+    class JsonArrayRow(Model):
+        id: int = Field(db_pk=True)
+        label: str
+        items: list[dict] | None = Field(
+            default=None, db_type="JSON[]", exclude_if=lambda value: value is None
+        )
+
+        class Meta:
+            is_table = True
+            table_name = "bulk_json_array_rows"
+
+    register_table(JsonArrayRow, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE bulk_json_array_rows "
+        "(id BIGINT PRIMARY KEY, label TEXT NOT NULL, items JSON[])",
+        client=db,
+    )
+
+    original = [{"original": True}]
+    replacement = [{"updated": [1, 2]}]
+    await JsonArrayRow.bulk_create(
+        [JsonArrayRow(id=id_, label="old", items=original) for id_ in (1, 2)],
+        using=db.name,
+    )
+    stored = await JsonArrayRow.order_by("id").all(using=db.name)
+    assert [row.items for row in stored] == [original, original]
+
+    # Keep the object with excluded items in the same UPDATE by assigning label.
+    setting = JsonArrayRow(id=1, label="new", items=replacement)
+    skipping = JsonArrayRow(id=2, label="old")
+    rows = [setting, skipping] if set_first else [skipping, setting]
+    assert await JsonArrayRow.bulk_update(rows, ["label", "items"], using=db.name) == 2
+
+    stored = await JsonArrayRow.order_by("id").all(using=db.name)
+    assert [(row.label, row.items) for row in stored] == [
+        ("new", replacement),
+        ("old", original),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_long_annotation_alias_keeps_wire_value(db):
     await AllTypes.create(uuid_val=UUID_VALUE, using=db.name)
     alias = "é" * 32

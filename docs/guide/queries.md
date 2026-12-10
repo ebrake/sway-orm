@@ -282,7 +282,13 @@ users = [
 created = await User.bulk_create(users)
 ```
 
-With batching:
+`bulk_create()` binds each column's values as one array parameter and inserts
+the rows with `unnest`, so one statement inserts any number of objects without
+reaching PostgreSQL's limit of 65,535 bind parameters; a list field's values
+bind as one array of array literals. Objects with a list of lists, a field of
+unknown type, values of mixed types in one field, or different fields left
+unset (which take their database default) bind one parameter per value
+instead. Past the limit, set `batch_size`; each batch commits on its own:
 
 ```python
 # Insert in batches of 100
@@ -394,10 +400,11 @@ count = await User.bulk_update(users, ["status"])
 ```
 
 When the update uses `unnest`, each column's values bind as one array parameter
-regardless of how many instances you update. The update falls back to CASE WHEN
-if a field's values cannot form one array (such as list fields), the primary key
-is JSON or has a `COLLATE` in `db_type`, or instances whose keys may compare
-equal set different fields.
+regardless of how many instances you update. A list field's values bind as one
+array of array literals. The update falls back to CASE WHEN if a field's values
+cannot form one array (such as lists of lists), the primary key is JSON or has a
+`COLLATE` in `db_type`, or instances whose keys may compare equal set different
+fields.
 
 CASE WHEN binds two parameters per instance for each field it sets, plus one
 for the key array. Keys that cannot form one array, such as JSON keys or keys

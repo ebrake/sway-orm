@@ -3,13 +3,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_query::{
-    Alias, Expr, InsertStatement, PostgresQueryBuilder, Query, SimpleExpr, TableRef, Value,
+    Alias, Expr, InsertStatement, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr,
+    TableRef, Value,
 };
 use sway_codec::{ConflictAction, OnConflict, QueryIR};
 
+use super::bulk::unnest_expr;
 use crate::error::{QueryError, Result};
 use crate::utils::{
-    assignment_expr, assignment_expr_for_table, ColumnIdent, ExprTypes, TableIdent,
+    assignment_expr, assignment_expr_for_table, bind_value, is_expr_wrapper, ColumnIdent,
+    ExprTypes, TableIdent,
 };
 use crate::Dialect;
 
@@ -64,16 +67,10 @@ pub fn build_insert(ir: &QueryIR, dialect: Dialect) -> Result<(String, Vec<Value
         let columns: BTreeSet<_> = bulk_values.iter().flat_map(|row| row.keys()).collect();
         query.columns(columns.iter().map(|&col| ColumnIdent(col.clone())));
 
-        // Add each row
-        for row in bulk_values {
-            let mut vals: Vec<SimpleExpr> = Vec::new();
-            for col in &columns {
-                vals.push(match row.get(*col) {
-                    Some(val) => assignment_expr(val, col, types, dialect)?,
-                    None => Expr::keyword_default(),
-                });
-            }
-            query.values(vals)?;
+        if let Some(select) = unnest_rows(ir, bulk_values, &columns, types) {
+            query.select_from(select)?;
+        } else {
+            add_value_rows(&mut query, bulk_values, &columns, types, dialect)?;
         }
     }
 
@@ -182,6 +179,66 @@ pub fn build_insert(ir: &QueryIR, dialect: Dialect) -> Result<(String, Vec<Value
     };
 
     Ok((sql, values.0))
+}
+
+/// The rows as one `unnest($n::T[])` per column, the source of
+/// `INSERT ... SELECT`, so any number of rows binds one array parameter per
+/// column.
+///
+/// `None`, for VALUES, when a row leaves a column out (only VALUES can give
+/// it its DEFAULT), a value is an expression, a column's type is unknown or
+/// only a binding hint, or a column's values do not form one array (see
+/// `pg_value_array`).
+fn unnest_rows(
+    ir: &QueryIR,
+    rows: &[HashMap<String, rmpv::Value>],
+    columns: &BTreeSet<&String>,
+    types: ExprTypes<'_>,
+) -> Option<SelectStatement> {
+    if rows.iter().any(|row| row.len() != columns.len()) {
+        return None;
+    }
+    let mut select = Query::select();
+    for column in columns {
+        let spec = types.known(column)?;
+        let mut values = Vec::with_capacity(rows.len());
+        for row in rows {
+            let value = row.get(*column)?;
+            if is_expr_wrapper(value) {
+                return None;
+            }
+            values.push(bind_value(value, spec));
+        }
+        let db_type = ir
+            .column_db_types
+            .as_ref()
+            .and_then(|db_types| db_types.get(*column))
+            .map(String::as_str);
+        select.expr(unnest_expr(&values, spec, db_type)?);
+    }
+    Some(select)
+}
+
+/// The rows as `VALUES (...), (...)`, one parameter per value; a column a
+/// row leaves out is `DEFAULT`.
+fn add_value_rows(
+    query: &mut InsertStatement,
+    rows: &[HashMap<String, rmpv::Value>],
+    columns: &BTreeSet<&String>,
+    types: ExprTypes<'_>,
+    dialect: Dialect,
+) -> Result<()> {
+    for row in rows {
+        let mut vals: Vec<SimpleExpr> = Vec::with_capacity(columns.len());
+        for col in columns {
+            vals.push(match row.get(*col) {
+                Some(val) => assignment_expr(val, col, types, dialect)?,
+                None => Expr::keyword_default(),
+            });
+        }
+        query.values(vals)?;
+    }
+    Ok(())
 }
 
 fn build_conflict_select(

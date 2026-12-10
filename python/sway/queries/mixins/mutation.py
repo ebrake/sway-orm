@@ -581,12 +581,20 @@ class MutationMixin(Generic[TModel]):
         """
         Insert multiple objects efficiently.
 
+        Each column's values bind as one array parameter, inserted with
+        ``unnest``, so any number of objects fits PostgreSQL's limit of
+        65,535 bind parameters; a list field's values bind as one array of
+        array literals. Lists of lists, fields of unknown type, values of
+        mixed types in one field, and objects that leave out different
+        fields (which take their DEFAULT) bind one parameter per value.
+
         Args:
             objects: Iterable of model instances or dicts
             using: Database alias
             client: Optional database client
             batch_size: Optional batch size. If None, inserts all in one query.
-                Use if hitting PostgreSQL parameter limits (65535).
+                Use when objects that bind one parameter per value pass
+                PostgreSQL's limit of 65,535; each batch commits on its own.
 
         Returns:
             List of created model instances
@@ -688,9 +696,10 @@ class MutationMixin(Generic[TModel]):
         Bulk update multiple objects in one UPDATE statement.
 
         When the update uses ``unnest``, each column's values bind as one
-        array parameter regardless of the number of objects. The update uses
-        CASE WHEN if a field's values cannot form one array (such as list
-        fields), the primary key is JSON or has a ``COLLATE`` in ``db_type``,
+        array parameter regardless of the number of objects. A list field's
+        values bind as one array of array literals. The update uses CASE
+        WHEN if a field's values cannot form one array (such as lists of
+        lists), the primary key is JSON or has a ``COLLATE`` in ``db_type``,
         or objects whose keys may compare equal set different fields (for
         example, with ``exclude_if``).
 

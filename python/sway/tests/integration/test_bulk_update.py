@@ -43,6 +43,18 @@ class GridRow(Model):
         table_name = "bulk_grid_rows"
 
 
+class JsonListRow(Model):
+    id: int = Field(db_pk=True)
+    label: str
+    items: list[dict] | None = Field(
+        default=None, db_nullable=True, exclude_if=lambda value: value is None
+    )
+
+    class Meta:
+        is_table = True
+        table_name = "bulk_json_list_rows"
+
+
 @pytest.mark.asyncio
 async def test_objects_past_the_parameter_limit(db):
     await execute_raw(
@@ -157,6 +169,32 @@ async def test_list_fields_still_update(db):
     )
     stored = await AllTypes.get(id=row.id, using=db.name)
     assert (stored.int_list, stored.str_list) == ([2, 3], None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("set_first", [True, False], ids=["set-first", "unset-first"])
+async def test_json_list_update_preserves_excluded_items(db, set_first):
+    await execute_raw(
+        "CREATE TABLE bulk_json_list_rows "
+        "(id BIGINT PRIMARY KEY, label TEXT NOT NULL, items JSONB[])",
+        using=db.name,
+    )
+    original = [{"original": True}]
+    replacement = [{"updated": [1, 2]}]
+    await JsonListRow.create(id=1, label="old", items=original, using=db.name)
+    await JsonListRow.create(id=2, label="old", items=original, using=db.name)
+
+    # Updating label keeps the object with excluded items in the batch.
+    setting = JsonListRow(id=1, label="set", items=replacement)
+    skipping = JsonListRow(id=2, label="skipped")
+    rows = [setting, skipping] if set_first else [skipping, setting]
+    assert await JsonListRow.bulk_update(rows, ["label", "items"], using=db.name) == 2
+
+    stored = await JsonListRow.order_by("id").all(using=db.name)
+    assert [(row.label, row.items) for row in stored] == [
+        ("set", replacement),
+        ("skipped", original),
+    ]
 
 
 async def _bulk_update_rows(db, table, rows, column_types, column_db_types=None):

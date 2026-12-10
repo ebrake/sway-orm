@@ -25,6 +25,7 @@ from sway.models.metadata import (
 from sway.queries.base import (
     SupportsExecute,
     _build_bind_types,
+    _build_column_db_types,
     _build_column_types,
     _field_columns,
     _map_values_to_columns,
@@ -214,6 +215,7 @@ class InsertQuery:
                 bulk_values=serialized_bulk,
                 column_types=column_types,
                 bind_types=bind_types,
+                column_db_types=_build_column_db_types(model_class),
                 model=_model_key(model_class),
                 pk_column=pk_column,
                 on_conflict=on_conflict,
