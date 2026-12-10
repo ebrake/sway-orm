@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "sway-orm"
-version = "1.2.1"
+version = "1.2.2"
 description = "Type-safe asynchronous ORM for PostgreSQL with a Rust core"
 readme = "README.md"
 license = "MIT"

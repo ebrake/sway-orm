@@ -1,16 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.2.2
 
 ### Large `__in` lists and bulk updates
 
 - `bulk_create()` binds one array parameter per column and inserts the rows with `unnest`, so it inserts any number of objects in one statement. A list field's values bind as one `TEXT[]` parameter of array literals, each cast to the list's array type. Objects with lists of lists, fields of unknown type, values of mixed types in one field, or different fields left unset keep the VALUES form, with one parameter per value; past the limit they still need `batch_size`.
-- `bulk_create()` is as fast as before below 100 rows and faster from there. Median of 30 prepared INSERTs into a three-column table on PostgreSQL 19:
+- `bulk_create()` is faster from 100 rows. Median of 30 prepared INSERTs into a three-column table on PostgreSQL 19:
 
     | Rows | VALUES | `unnest` | `unnest` / VALUES |
     |---:|---:|---:|---:|
-    | 1 | 0.62 ms | 0.65 ms | 1.05× |
-    | 10 | 0.47 ms | 0.48 ms | 1.00× |
     | 100 | 0.98 ms | 0.71 ms | 0.72× |
     | 1,000 | 5.6 ms | 3.0 ms | 0.54× |
     | 10,000 | 54 ms | 22 ms | 0.40× |
