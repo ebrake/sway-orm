@@ -50,7 +50,7 @@ format:
 	$(CARGO) fmt --all
 
 build-core:
-	$(MATURIN) develop --uv --release -E dev
+	$(MATURIN) develop --release -E dev
 
 build-core-dev:
-	$(MATURIN) develop --uv -E dev
+	$(MATURIN) develop -E dev

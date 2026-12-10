@@ -56,8 +56,8 @@ python/sway/
   `rust-toolchain.toml` and rustup installs it automatically on first `cargo` use.
   CI uses the same pinned version, so a floating local stable may show clippy
   warnings CI does not (or vice versa) — always build through rustup.
-- **Python** 3.15+
-- **uv** and **maturin** for editable builds
+- **Python** 3.15+ (development and CI use the latest 3.15 release, 3.15.3)
+- **maturin** for editable builds
 - **Docker** — database tests start PostgreSQL 18 by default via testcontainers. CI tests PostgreSQL 18 and 19. Set `SWAY_TEST_POSTGRES_IMAGE=postgres:19-alpine` to test PostgreSQL 19 locally, or set `SWAY_TEST_POSTGRES_URL` to a disposable PostgreSQL 18+ database. Tests create and drop isolated schemas. Database tests fail if the server cannot start. Listener reconnect-failure tests skip if the database user lacks `CREATEROLE` or superuser privileges, if the temporary role needs a `CONNECT` grant and the database user cannot grant it, or if the database rejects a password login for the temporary role (for example, because of peer authentication or `pg_hba.conf` rules). Proxy tests that inspect protocol frames skip if the server requires encrypted connections.
 
 ## Development Setup
@@ -68,7 +68,7 @@ python/sway/
 git clone https://github.com/ebrake/sway-orm.git
 cd sway-orm
 
-uv venv --python 3.15
+python3.15 -m venv .venv
 source .venv/bin/activate  # Linux/macOS
 # or: .venv\Scripts\activate  # Windows
 ```
@@ -76,7 +76,7 @@ source .venv/bin/activate  # Linux/macOS
 ### 2. Build and Install the Package
 
 ```bash
-uv pip install maturin
+python -m pip install maturin
 make build-core-dev
 ```
 

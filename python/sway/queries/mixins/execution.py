@@ -859,10 +859,10 @@ class ExecutionMixin(Generic[TModel]):
             # Handle nested prefetch for M2M
             if len(segments) > 1:
                 target_model = _resolve_registered_model(relation.target)
-                all_targets: list[Model] = []
-                for parent in parents:
-                    targets = getattr(parent, relation_name, [])
-                    all_targets.extend(targets)
+                all_targets: list[Model] = [
+                    *getattr(parent, relation_name, [])  # pyright: ignore (PEP 798, microsoft/pyright#11876)
+                    for parent in parents
+                ]
                 if all_targets:
                     await self._prefetch_path(
                         all_targets, client, segments[1:], target_model
@@ -932,7 +932,10 @@ class ExecutionMixin(Generic[TModel]):
         )
         _attach_prefetch(parents, attached, current_model, relation_name)
         if nested_groups:
-            nested_children = [child for group in nested_groups for child in group]
+            nested_children = [
+                *group  # pyright: ignore (PEP 798, microsoft/pyright#11876)
+                for group in nested_groups
+            ]
             await self._prefetch_path(
                 nested_children, client, segments[1:], target_model
             )

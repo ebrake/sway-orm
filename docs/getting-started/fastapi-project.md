@@ -7,7 +7,7 @@ Complete example of using Sway with FastAPI.
 With a Python 3.15 virtual environment active, install the project dependencies.
 
 ```bash
-uv pip install 'sway-orm[binary]' fastapi uvicorn
+pip install 'sway-orm[binary]' fastapi uvicorn
 ```
 
 ## Project Structure

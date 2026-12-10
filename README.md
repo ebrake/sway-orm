@@ -34,7 +34,7 @@ Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr
 Install into a Python 3.15 virtual environment.
 
 ```bash
-uv pip install 'sway-orm[binary]'
+pip install 'sway-orm[binary]'
 ```
 
 `sway-orm` includes the Python ORM and its Rust extension, `sway._sway_core`, and installs Psycopg and its async pool. The `binary` extra installs Psycopg's compiled implementation with bundled libpq on supported platforms. For free-threaded Python, install `sway-orm` with system libpq. The ORM import and CLI are both `sway`.
@@ -42,9 +42,9 @@ uv pip install 'sway-orm[binary]'
 To build this checkout:
 
 ```bash
-uv venv --python 3.15
+python3.15 -m venv .venv
 source .venv/bin/activate
-uv pip install maturin
+python -m pip install maturin
 make build-core-dev
 ```
 
