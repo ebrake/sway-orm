@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 ### Raw SQL list parameters
 
@@ -15,7 +15,7 @@
 
 ### Fixes
 
-- A `json` or `jsonb` value holding an array of arrays, such as `[[1, 2]]`, reads back intact from `execute_raw()`, from model queries, and in the row that `create()` and `save()` read back. It used to read as `None`, the value results give a multi-dimensional SQL array.
+- A `json` or `jsonb` value holding an array of arrays, such as `[[1, 2]]`, reads back intact from `execute_raw()`, from model queries, and in the row that `create()` and `save()` read back. It used to read as `None`, the same result Sway gives for a multidimensional SQL array.
 - An `interval` value reads back from `execute_raw()` as an ISO 8601 duration string, such as `P1DT3.000000S` for one day and three seconds, and so does an `interval[]` element. It used to read as `None`. A multi-dimensional SQL array still reads as `None`.
 - An aware `datetime` whose UTC offset has seconds binds as `timestamptz`, in raw parameters and in model columns. Python writes such an offset as `+00:09:21` for zones before standard time, and RFC 3339 has no form for it, so the value used to bind as text, which a `timestamptz` column rejects, or to fail in a list.
 - A raw `str` parameter written with such an offset now binds as `timestamptz` too, as one with an RFC 3339 offset already did.
@@ -24,7 +24,7 @@
 
 - Sway no longer converts `json` and `jsonb` values in Python after psycopg loads them, since psycopg already gives plain data. A result whose other columns are integers, booleans, text or `bytea` now skips conversion entirely, and other results skip it for their JSON values. Time to convert 10,000 fetched rows whose JSON values are small objects, before model validation. Each figure is the fastest of 9 repeats, averaged over two runs on an arm64 Mac:
 
-    | Columns | Query | 1.2.2 | Unreleased | Unreleased / 1.2.2 |
+    | Columns | Query | 1.2.2 | 1.3.0 | 1.3.0 / 1.2.2 |
     |---|---|---:|---:|---:|
     | `bigint`, `jsonb` | `execute_raw()` | 2.81 ms | 0.001 ms | 0.0004× |
     | `bigint`, `jsonb` | model or `values()` | 7.45 ms | 0.001 ms | 0.0002× |
@@ -34,7 +34,7 @@
 ### Upgrade notes
 
 - Pass a list meant as JSON as `json.dumps(...)`. A list passed for `$n::jsonb`, for example to `jsonb_array_elements_text($n::jsonb)`, now binds as an array, and PostgreSQL has no cast from an array to `jsonb`.
-- A `str` still binds as `text`. To stop casting a hand-built array literal such as `'{...}'` on every row, pass a list instead, and drop the cast or cast to the list's own type.
+- A hand-built array literal such as `'{...}'` still binds as `text`. To avoid casting it on every row, pass a list and drop the cast or cast to the list's own type.
 - The Rust core ABI is now version 8. If you run Sway from a source checkout, rebuild it with `make build-core-dev`.
 
 ## 1.2.2
