@@ -17,7 +17,7 @@ def postgres_url():
     if configured:
         yield configured
         return
-    from testcontainers.postgres import PostgresContainer
+    from testcontainers.community.postgres import PostgresContainer
     image = os.environ.get("SWAY_TEST_POSTGRES_IMAGE", "postgres:18-alpine")
     with PostgresContainer(image) as container:
         host = container.get_container_host_ip()
@@ -62,7 +62,7 @@ def timescale_url():
     if configured:
         yield configured
         return
-    from testcontainers.postgres import PostgresContainer
+    from testcontainers.community.postgres import PostgresContainer
 
     with PostgresContainer("timescale/timescaledb:2.32.1-pg18") as container:
         host = container.get_container_host_ip()

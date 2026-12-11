@@ -56,6 +56,10 @@ async def test_oid8_result_preserves_unsigned_range(db):
     ) == [{"object_id": value}]
     obj = await ObjectIdentifier.get(id=1, using=db.name)
     assert obj.object_id == value
+    assert await execute_raw(
+        "SELECT ARRAY[object_id, 1::oid8] AS ids FROM object_identifiers",
+        using=db.name,
+    ) == [{"ids": [value, 1]}]
 
 
 @pytest.mark.asyncio

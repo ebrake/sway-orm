@@ -265,7 +265,7 @@ async def run_session(
 
 
 def main() -> None:
-    from testcontainers.postgres import PostgresContainer
+    from testcontainers.community.postgres import PostgresContainer
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(

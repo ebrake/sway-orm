@@ -27,7 +27,6 @@ from psycopg import AsyncConnection, AsyncRawCursor, sql
 from psycopg.abc import AdaptContext
 from psycopg.adapt import Dumper, Loader
 from psycopg.conninfo import conninfo_to_dict
-from psycopg.types import TypeInfo
 from psycopg.types.array import ArrayLoader
 from psycopg.types.datetime import (
     DateLoader,
@@ -37,7 +36,7 @@ from psycopg.types.datetime import (
     TimetzLoader,
 )
 from psycopg.types.json import Jsonb
-from psycopg.types.numeric import Float4, Float8, Int2, Int4, Int8, IntLoader
+from psycopg.types.numeric import Float4, Float8, Int2, Int4, Int8
 from psycopg.types.string import StrDumper
 from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
@@ -255,10 +254,6 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
         connection.adapters.register_dumper(_TypedNull, _NullDumper)
         for type_name, loader in _TEMPORAL_LOADERS.items():
             connection.adapters.register_loader(type_name, loader)
-        if connection.info.server_version >= 190_000:
-            if (oid8 := await TypeInfo.fetch(connection, "oid8")) is not None:
-                oid8.register(connection)
-                connection.adapters.register_loader(oid8.oid, IntLoader)
 
     with _database_errors():
         url_options = conninfo_to_dict(url)
