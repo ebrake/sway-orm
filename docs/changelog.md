@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- Sway requires pydantic 2.14.4, psycopg 3.3.10 and typer 0.29.3 or later.
+- On PostgreSQL 19, a new pool connection no longer queries the catalog for the `oid8` type. Psycopg 3.3.10 loads `oid8` and `oid8[]` values as `int` in text and binary formats.
+- The Rust extension builds with Rust 1.100.1 and updated crates. The optional `jemalloc` feature uses tikv-jemallocator 0.8, which bundles jemalloc 5.4.0.
+- Development uses ruff 0.17.7, ty 1.4.0 and pytest-asyncio 1.5.0, and the docs build uses mkdocs-material 9.8.2.
+
 ## 1.3.1
 
 - Development and CI use `venv` and `pip` on Python 3.15. The [installation guide](getting-started/installation.md) shows the updated setup.
