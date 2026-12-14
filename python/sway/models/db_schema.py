@@ -216,7 +216,16 @@ class _DatabaseSchemas:
         self.canonical = canonical
         self.nodes = _outer_nodes(model, canonical)
         self.model = model
-        self.has_provenance = any(_is_provenance_wrap(node) for node in self.nodes)
+        # A table with a defaulted key tracks it in post_init, and also in a
+        # wrap when a model validator runs after post_init.
+        self.has_provenance = any(
+            _is_provenance_wrap(node)
+            or (
+                node["type"] == "model"
+                and node.get("post_init") == "_capture_pk_before_post_init"
+            )
+            for node in self.nodes
+        )
         can_skip_provenance = (
             self.has_provenance
             and not model.__pydantic_custom_init__

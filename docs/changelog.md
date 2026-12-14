@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+- A table model that nests another table, through a foreign key or any other field, reuses the related model's compiled validator and serializer instead of compiling the related model's schema into its own. Each model used to compile its whole graph of related tables. In an application with 465 related tables, memory after importing the models fell from 665 MiB to 271 MiB per process.
+- A table whose primary key has a default no longer wraps its validator to keep a defaulted key out of `model_fields_set`. Its `post_init` does that unless the model has an `after` or `wrap` model validator, which still uses the wrap. pydantic-core never reuses a validator whose root is a wrap.
+
 ## 1.4.0
 
 - Sway requires pydantic 2.14.4, psycopg 3.3.10 and typer 0.29.3 or later.

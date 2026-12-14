@@ -1132,6 +1132,48 @@ async def test_pk_provenance_uses_the_key_pydantic_received(data, options, expli
     assert stub.calls[0]["op"] == ("update" if explicit else "insert")
 
 
+@pytest.mark.parametrize("hook", ["post_init", "after", "wrap"])
+def test_defaulted_key_stays_unset_when_a_hook_assigns_it(hook):
+    class Assigned(Model):
+        id: int = Field(default=1, db_pk=True)
+        name: str = "test"
+
+        class Meta:
+            is_table = True
+
+        if hook == "post_init":
+
+            def model_post_init(self, _context, /):
+                self.id = 5
+
+        elif hook == "after":
+
+            @model_validator(mode="after")
+            def assign_key(self):
+                self.id = 5
+                return self
+
+        else:
+
+            @model_validator(mode="wrap")
+            @classmethod
+            def assign_key(cls, data, handler):
+                instance = handler(data)
+                instance.id = 5
+                return instance
+
+    class Holder(BaseModel):
+        item: Assigned
+
+    for instance in (
+        Assigned.model_validate({"name": "row"}),
+        Holder.model_validate({"item": {"name": "row"}}).item,
+    ):
+        assert instance.id == 5
+        assert instance.model_fields_set == {"name"}
+    assert "id" in Assigned.model_validate({"id": 3}).model_fields_set
+
+
 def test_db_schema_rebuild_and_recursive_nested_defaults():
     class Recursive(Model):
         id: int = Field(default=1, db_pk=True, alias="key")
