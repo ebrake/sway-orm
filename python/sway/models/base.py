@@ -98,6 +98,7 @@ from pydantic import (
     ValidationError,
     ValidatorFunctionWrapHandler,
 )
+from pydantic._internal._mock_val_ser import set_model_mocks
 from pydantic._internal._model_construction import (
     ModelMetaclass,
     init_private_attributes,
@@ -235,6 +236,29 @@ def _pk_provenance_wrap(data: Any, handler: ValidatorFunctionWrapHandler) -> Any
         return result
     finally:
         _PK_VALIDATION.reset(token)
+
+
+def _rebuild_with_nested_validators(cls: type[Model]) -> None:
+    """Rebuild a model so that it reuses the validators of the models it nests.
+
+    A forced rebuild stops pydantic-core from reusing any nested model's
+    compiled validator and serializer, so the schemas of every related model
+    would be compiled into this one. Marking the model incomplete first keeps
+    its own stale validator from being reused, as forcing does. A rebuild that
+    is not forced runs ``__pydantic_on_complete__`` again, so a model that
+    overrides it is still forced.
+    """
+    if cls.__pydantic_complete__:
+        overrides_hook = any(
+            "__pydantic_on_complete__" in vars(base)
+            for base in cls.__mro__[: cls.__mro__.index(BaseModel)]
+        )
+        if overrides_hook:
+            cls.model_rebuild(force=True)
+            return
+        cls.__pydantic_complete__ = False
+        set_model_mocks(cls)
+    cls.model_rebuild()
 
 
 def _default_fk_target_field(model_cls: type) -> str:
@@ -808,18 +832,32 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                 cast(core_schema.ModelSchema, model_schema)["post_init"] = (
                     "_capture_pk_before_post_init"
                 )
-                return core_schema.no_info_wrap_validator_function(
-                    _pk_provenance_wrap, schema
-                )
+                # Only an after or wrap model validator runs after post_init
+                # and can assign the key, so only then must a wrap restore it.
+                # pydantic-core never reuses a validator whose root is a wrap,
+                # so a wrapped model is compiled again into every model that
+                # nests it.
+                if any(
+                    decorator.info.mode != "before"
+                    for decorator in cls.__pydantic_decorators__.model_validators.values()
+                ):
+                    return core_schema.no_info_wrap_validator_function(
+                        _pk_provenance_wrap, schema
+                    )
         return schema
 
     def _capture_pk_before_post_init(self, context: Any, /) -> None:
+        pk_field = type(self)._db_meta.pk_field
+        if pk_field is None or pk_field in self.__pydantic_fields_set__:
+            self.model_post_init(context)
+            return
         tracked = _PK_VALIDATION.get()
         if tracked is not None:
-            pk_field = type(self)._db_meta.pk_field
-            if pk_field is not None and pk_field not in self.__pydantic_fields_set__:
-                tracked.append((self, pk_field))
+            tracked.append((self, pk_field))
         self.model_post_init(context)
+        if tracked is None:
+            # No wrap restores the key after later hooks, so restore it now.
+            self.__pydantic_fields_set__.discard(pk_field)
 
     def _capture_private_before_post_init(self, context: Any, /) -> None:
         mode = _HYDRATION_MODE.get()
@@ -1177,9 +1215,9 @@ class Model(BaseModel, metaclass=SwayModelMeta):
             cls.__pydantic_fields__[fk_column_name] = fk_field_info
 
         # Rebuild model to include new fields
-        # May fail if other forward refs are not yet resolvable
+        # May fail if other forward refs are not yet resolvable.
         try:
-            cls.model_rebuild(force=True)
+            _rebuild_with_nested_validators(cls)
         except PydanticUndefinedAnnotation:
             # Forward ref not resolvable yet - revert and retry later
             for fk_column_name in fields_to_add:

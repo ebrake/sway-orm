@@ -207,6 +207,41 @@ def test_nested_input_sets_fk():
     )
 
 
+def test_nested_tables_reuse_the_related_validator():
+    # Compiling a related table into each table that nests it would hold the
+    # whole relation graph in every validator and serializer.
+    assert "Prebuilt" in repr(Post.__pydantic_validator__)
+    assert "Prebuilt" in repr(Post.__pydantic_serializer__)
+    post = Post.model_validate({"author": {"name": "Nested"}})
+    assert post.author is not None
+    assert post.author.model_fields_set == {"name"}
+    assert Post.model_validate({"author": {"id": 9}}).author_id == 9
+
+
+def test_fk_rebuild_runs_the_completion_hook_once():
+    completed = []
+
+    class HookAuthor(Model):
+        id: int | None = Field(default=None, db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    class HookPost(Model):
+        id: int | None = Field(default=None, db_pk=True)
+        author: HookAuthor | None = None
+
+        class Meta:
+            is_table = True
+
+        @classmethod
+        def __pydantic_on_complete__(cls):
+            completed.append(cls)
+
+    assert completed == [HookPost]
+    assert HookPost(author=HookAuthor(id=3)).author_id == 3
+
+
 def test_model_construct_sets_fk_and_tracks_injected_field():
     fields_set = {"author"}
     post = Post.model_construct(_fields_set=fields_set, author=Author(id=9))
