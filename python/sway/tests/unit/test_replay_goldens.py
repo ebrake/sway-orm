@@ -63,7 +63,10 @@ def test_released_replay_golden(golden, tmp_path):
     assert stable_text(generated.read_text()) == expected["makemigrations"]
     squashed = squash_migrations(migrations, name="golden")
     assert squashed.new_file is not None
-    assert stable_text(squashed.new_file.read_text()) == expected["squash"]
+    replaced = sorted(Path(name).stem for name in expected["files"])
+    assert stable_text(squashed.new_file.read_text()) == expected["squash"].replace(
+        "depends_on = None", f"depends_on = None\nreplaces = {replaced!r}", 1
+    )
 
 
 def test_released_foreign_key_matches_model_declaration(tmp_path):

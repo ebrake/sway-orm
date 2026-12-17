@@ -1,138 +1,99 @@
-"""Migration executor - applies migrations to database."""
+"""Apply or reverse migrations on a single locked PostgreSQL session."""
 
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, LiteralString, cast
 
-from sway._msgpack import msgpack
-from sway.core.ir import build_raw_sql_ir
-from sway.db.pool import _msgpack_encoder
 from sway.db.registry import get_connection as _get_connection_async
 from sway.migrations.context import MigrationContext
 from sway.migrations.replay import (
     SchemaState,
     _apply_module_ops,
     _get_migration_dependency,
-    _topological_sort_migrations,
+    _historical_names,
 )
 from sway.migrations.tracker import (
-    ensure_migrations_table,
-    get_applied_migrations,
-    get_pending_migrations,
-    record_migration,
-    remove_migration,
+    CREATE_HISTORY,
+    _resolve_validated_history,
+    _validated_modules,
+    get_migration_files,
 )
-from sway.migrations.utils import (
-    detect_dialect,
-    list_migration_files,
-    load_migration_module,
-    parse_query_result,
-)
-lazy from sway.core import (
-    begin_transaction,
-    commit_transaction,
-    execute_in_transaction,
-    rollback_transaction,
-)
+from sway.migrations.utils import load_migration_module
+lazy from sway.core._psycopg import _database_errors, _pool
 
 if TYPE_CHECKING:
-    from sway.db.pool import AsyncDatabase
+    from psycopg import AsyncConnection
 
-# Keep the existing advisory lock key so migration runners share the lock.
 MIGRATION_LOCK_KEY = 0x4F587944
+_LOCK_POLL_INTERVAL = 0.5
 
 
-def _check_migration_dependency(
-    migration_path: Path,
-    applied: set[str],
+async def _write_history(
+    connection: AsyncConnection[Any], name: str, *, reverse: bool
 ) -> None:
-    """Check that migration's dependency is satisfied.
-
-    Args:
-        migration_path: Path to migration file
-        applied: Set of already applied migration names
-
-    Raises:
-        RuntimeError: If dependency is not satisfied
-    """
-    module = load_migration_module(migration_path)
-    if module is None:
-        return
-
-    dependency = _get_migration_dependency(module)
-    if dependency is not None and dependency not in applied:
-        raise RuntimeError(
-            f"Migration '{migration_path.stem}' depends on '{dependency}' "
-            f"which has not been applied yet."
+    if reverse:
+        await connection.execute("DELETE FROM sway_migrations WHERE name = %s", (name,))
+    else:
+        await connection.execute(
+            "INSERT INTO sway_migrations (name, applied_at) VALUES (%s, NOW())", (name,)
         )
 
 
-async def _acquire_migration_lock(
-    db_conn: AsyncDatabase, _dialect: str
-) -> tuple[bool, int | None]:
-    """Acquire advisory lock on a dedicated connection.
-
-    Uses begin_transaction to pin a connection, ensuring the lock is held
-    on the same connection until explicitly released. This prevents the pool
-    from routing acquire and release to different connections (advisory locks
-    are session-scoped in PostgreSQL).
-
-    Args:
-        db_conn: Database connection
-        dialect: Database dialect
-
-    Returns:
-        Tuple of (lock_acquired, lock_tx_id). lock_tx_id must be passed
-        to _release_migration_lock to release on the same connection.
-    """
-
-    # Pin a connection via transaction so acquire and release use the same session
-    tx_id = await begin_transaction(db_conn.name)
-
-    try:
-        sql = f"SELECT pg_try_advisory_lock({MIGRATION_LOCK_KEY})"
-        ir = build_raw_sql_ir(sql=sql)
-        ir_bytes = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
-        result_bytes = await execute_in_transaction(db_conn.name, tx_id, ir_bytes)
-        result = parse_query_result(result_bytes)
-        if result and result[0].get("pg_try_advisory_lock", False):
-            return True, tx_id
-        await commit_transaction(tx_id)
-        return False, None
-
-    except Exception:
-        try:
-            await commit_transaction(tx_id)
-        except Exception:
-            pass
-        raise
-
-
-async def _release_migration_lock(
-    db_conn: AsyncDatabase, _dialect: str, lock_tx_id: int | None
-) -> None:
-    """Release advisory lock and close the dedicated connection.
-
-    Args:
-        db_conn: Database connection
-        dialect: Database dialect
-        lock_tx_id: Transaction ID from _acquire_migration_lock
-    """
-    if lock_tx_id is None:
-        return
-
-    try:
-        sql = f"SELECT pg_advisory_unlock({MIGRATION_LOCK_KEY})"
-        ir = build_raw_sql_ir(sql=sql)
-        ir_bytes = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
-        await execute_in_transaction(db_conn.name, lock_tx_id, ir_bytes)
-
-        await commit_transaction(lock_tx_id)
-
-    except Exception:
-        try:
-            await rollback_transaction(lock_tx_id)
-        except Exception:
-            pass
+@asynccontextmanager
+async def _locked_history(
+    db_alias: str, files: list[Path]
+) -> AsyncGenerator[tuple[AsyncConnection[Any], list[str]]]:
+    """Serialize planning and execution, even on a single-connection pool."""
+    modules = _validated_modules(files)
+    db = await _get_connection_async(db_alias)
+    with _database_errors():
+        async with _pool(db.name).pool.connection() as connection:
+            try:
+                # Blocking here holds a snapshot that CREATE INDEX CONCURRENTLY waits on.
+                while True:
+                    result = await connection.execute(
+                        "SELECT pg_try_advisory_lock(%s)", (MIGRATION_LOCK_KEY,)
+                    )
+                    row = await result.fetchone()
+                    if row and row[0]:
+                        break
+                    await asyncio.sleep(_LOCK_POLL_INTERVAL)
+                try:
+                    # Even first-time creation must wait for the previous writer.
+                    await connection.execute(cast(LiteralString, CREATE_HISTORY))
+                    rows = await connection.execute(
+                        "SELECT name FROM sway_migrations ORDER BY id"
+                    )
+                    names = [row[0] for row in await rows.fetchall()]
+                    history, obsolete = _resolve_validated_history(modules, names)
+                    if obsolete:
+                        async with connection.transaction():
+                            for baseline, replaced in obsolete.items():
+                                # Keep the earliest row's id and timestamp even
+                                # if someone already faked the baseline later.
+                                group = set(replaced) | {baseline}
+                                first = next(n for n in names if n in group)
+                                await connection.execute(
+                                    "DELETE FROM sway_migrations WHERE name = ANY(%s)",
+                                    (list(group - {first}),),
+                                )
+                                if first != baseline:
+                                    await connection.execute(
+                                        "UPDATE sway_migrations SET name = %s WHERE name = %s",
+                                        (baseline, first),
+                                    )
+                    yield connection, history
+                finally:
+                    await connection.execute(
+                        "SELECT pg_advisory_unlock(%s)", (MIGRATION_LOCK_KEY,)
+                    )
+            except BaseException:
+                # Cancellation may interrupt acquisition or release. Never give
+                # the pool a session that could still own an advisory lock.
+                await connection.close()
+                raise
 
 
 def _require_migration_module(filepath: Path) -> Any:
@@ -169,7 +130,7 @@ def replay_migrations_up_to(
         SchemaState after replaying migrations
     """
     state = SchemaState()
-    migration_files = _topological_sort_migrations(list_migration_files(migrations_dir))
+    migration_files = get_migration_files(migrations_dir)
 
     for filepath in migration_files:
         # Stop before target (or at target if include_target is False)
@@ -191,6 +152,161 @@ def replay_migrations_up_to(
     return state
 
 
+def _target_index(files: list[Path], target: str) -> int:
+    """Return the desired end of the migration prefix (exclusive)."""
+    if target.lower() == "zero":
+        return 0
+    return _migration_index(files, target) + 1
+
+
+def _migration_index(files: list[Path], target: str) -> int:
+    """Find an exact stem or a unique underscore-delimited prefix."""
+    matches = []
+    for index, path in enumerate(files):
+        if path.stem == target:
+            return index
+        if path.stem.startswith(target + "_"):
+            matches.append(index)
+    if len(matches) != 1:
+        reason = "ambiguous" if matches else "not found"
+        raise ValueError(f"Target migration '{target}' {reason}")
+    return matches[0]
+
+
+def _check_migration_dependency(
+    name: str, module: Any, applied: set[str], aliases: dict[str, str]
+) -> None:
+    dependency = _get_migration_dependency(module)
+    if dependency is not None and aliases.get(dependency, dependency) not in applied:
+        raise RuntimeError(
+            f"Migration '{name}' depends on '{dependency}' which has not been applied yet."
+        )
+
+
+def _check_rollback_dependency(
+    selected: set[str],
+    modules: dict[str, Any],
+    applied: set[str],
+    aliases: dict[str, str],
+) -> None:
+    for name in applied - selected:
+        dependency = _get_migration_dependency(modules.get(name))
+        if dependency is None:
+            continue
+        dependency = aliases.get(dependency, dependency)
+        if dependency in selected:
+            raise RuntimeError(
+                f"Cannot roll back '{dependency}': migration '{name}' depends on it."
+            )
+
+
+async def _execute_plan(
+    connection: AsyncConnection[Any],
+    files: list[Path],
+    applied: list[str],
+    names: list[str],
+    *,
+    reverse: bool,
+    fake: bool,
+    extension_schema: str | None,
+) -> list[str]:
+    if not names:
+        return []
+    paths = {path.stem: path for path in files}
+    known = set(applied)
+    selected = set(names)
+    modules = {name: _require_migration_module(path) for name, path in paths.items()}
+    aliases = {
+        old: name for name in applied for old in _historical_names(modules.get(name))
+    }
+    if reverse:
+        for name in names:
+            if name not in paths:
+                raise FileNotFoundError(f"Migration file not found: {name}.py")
+            if name not in known:
+                raise ValueError(f"Migration '{name}' is not applied")
+        _check_rollback_dependency(selected, modules, known, aliases)
+
+    # Reconstruct the installed schema once, then advance it with each
+    # upgrade/downgrade. In particular, zero doesn't replay every prefix.
+    state = SchemaState()
+    if not fake:
+        for name in applied:
+            if name not in modules:
+                continue
+            ctx = MigrationContext(mode="collect")
+            modules[name].upgrade(ctx)
+            _apply_module_ops(state, paths[name], ctx.get_collected_operations())
+
+    for name in names:
+        module = modules[name]
+        if not reverse:
+            _check_migration_dependency(name, module, known, aliases)
+        ctx = MigrationContext(
+            mode="execute", schema_state=state, extension_schema=extension_schema
+        )
+        if not fake:
+            operation = "downgrade" if reverse else "upgrade"
+            if not hasattr(module, operation):
+                raise RuntimeError(f"Migration {name} missing {operation}() function")
+            getattr(module, operation)(ctx)
+            state.finish_migration(paths[name].name)
+
+        async def write_history(migration: str = name) -> None:
+            await _write_history(connection, migration, reverse=reverse)
+
+        await ctx._execute_collected_sql(
+            connection,
+            write_history,
+            atomic=fake or getattr(module, "atomic", True) is not False,
+        )
+        if not reverse:
+            known.add(name)
+            aliases.update(dict.fromkeys(_historical_names(module), name))
+    return names
+
+
+async def migrate_to(
+    migrations_dir: str,
+    db_alias: str,
+    target: str | None,
+    fake: bool,
+    extension_schema: str | None,
+    *,
+    forward_only: bool = False,
+) -> tuple[str, list[str]]:
+    """Choose the direction and exact files after reading the locked history."""
+    files = get_migration_files(migrations_dir)
+    stop = len(files) if target is None else _target_index(files, target)
+    async with _locked_history(db_alias, files) as (connection, applied):
+        known = set(applied)
+        pending = [p.stem for p in files[:stop] if p.stem not in known]
+        later = {p.stem for p in files[stop:]}
+        reverse = not forward_only and bool(known & later)
+        if reverse and pending:
+            raise ValueError(
+                "Target requires both applying and reversing migrations. Resolve the history gaps first."
+            )
+        if target is not None and not forward_only and stop == 0:
+            reverse = True
+            names = applied[::-1]
+        elif reverse:
+            names = [name for name in reversed(applied) if name in later]
+        else:
+            names = pending
+
+        changed = await _execute_plan(
+            connection,
+            files,
+            applied,
+            names,
+            reverse=reverse,
+            fake=fake,
+            extension_schema=extension_schema,
+        )
+        return ("rollback" if reverse else "apply"), changed
+
+
 async def apply_migrations(
     migrations_dir: str = "migrations",
     db_alias: str = "default",
@@ -198,145 +314,11 @@ async def apply_migrations(
     fake: bool = False,
     extension_schema: str | None = None,
 ) -> list[str]:
-    """Apply pending migrations to database.
-
-    Args:
-        migrations_dir: Path to migrations directory
-        db_alias: Database connection alias
-        target: Target migration name (if None, apply all pending)
-        fake: If True, mark as applied without executing SQL
-        extension_schema: Schema for extensions ensure_extension installs
-
-    Returns:
-        List of applied migration names
-    """
-    # Ensure migrations table exists
-    await ensure_migrations_table(db_alias)
-
-    # Get applied and pending migrations
-    applied = await get_applied_migrations(db_alias)
-    pending = get_pending_migrations(migrations_dir, applied)
-
-    if not pending:
-        return []
-
-    # Filter by target if specified
-    if target:
-        target_index = None
-        for i, migration_path in enumerate(pending):
-            # Match by exact name or prefix (e.g. "0001" matches "0001_create_users_table")
-            if migration_path.stem == target or migration_path.stem.startswith(
-                target + "_"
-            ):
-                target_index = i
-                break
-
-        if target_index is None:
-            raise ValueError(
-                f"Target migration '{target}' not found in pending migrations"
-            )
-
-        pending = pending[: target_index + 1]
-
-    # Get database connection and detect dialect
-    db_conn = await _get_connection_async(db_alias)
-
-    dialect = detect_dialect(db_conn.url)
-
-    # Acquire advisory lock to prevent concurrent migrations
-    lock_acquired, lock_tx_id = await _acquire_migration_lock(db_conn, dialect)
-    if not lock_acquired:
-        raise RuntimeError(
-            "Cannot acquire migration lock. Another migration process may be running."
-        )
-
-    # Apply each migration
-    applied_migrations = []
-    applied_set = set(applied)  # Track applied migrations for dependency check
-
-    try:
-        # Track schema state as we apply migrations
-        schema_state = replay_migrations_up_to(
-            migrations_dir, pending[0], include_target=False
-        )
-
-        for migration_path in pending:
-            migration_name = migration_path.stem
-
-            # Check dependency is satisfied
-            _check_migration_dependency(migration_path, applied_set)
-
-            if not fake:
-                # Import migration module
-                module = _require_migration_module(migration_path)
-
-                if not hasattr(module, "upgrade"):
-                    raise RuntimeError(
-                        f"Migration {migration_name} missing upgrade() function"
-                    )
-
-                # Create migration context in execute mode with schema state
-                ctx = MigrationContext(
-                    mode="execute",
-                    dialect=dialect,
-                    db_conn=db_conn,
-                    schema_state=schema_state,
-                    extension_schema=extension_schema,
-                )
-
-                # Execute upgrade (collects SQL statements)
-                module.upgrade(ctx)
-                schema_state.finish_migration(migration_path.name)
-
-                # Execute collected SQL (wrapped in transaction for postgres)
-                await ctx._execute_collected_sql()
-
-            # Record migration as applied
-            await record_migration(migration_name, db_alias)
-            applied_migrations.append(migration_name)
-            applied_set.add(migration_name)  # Update for dependency checking
-
-    finally:
-        # Always release the lock
-        await _release_migration_lock(db_conn, dialect, lock_tx_id)
-
-    return applied_migrations
-
-
-def _check_rollback_dependency(
-    migration_name: str,
-    migrations_dir: str,
-    applied: list[str],
-) -> None:
-    """Check that no applied migration depends on the one being rolled back.
-
-    Args:
-        migration_name: Name of migration to roll back
-        migrations_dir: Path to migrations directory
-        applied: List of currently applied migration names
-
-    Raises:
-        RuntimeError: If another applied migration depends on this one
-    """
-    migrations_path = Path(migrations_dir)
-    for applied_name in applied:
-        if applied_name == migration_name:
-            continue
-        migration_path = migrations_path / f"{applied_name}.py"
-        if not migration_path.exists():
-            continue
-
-        module = load_migration_module(migration_path)
-        if module is None:
-            continue
-
-        dependency = _get_migration_dependency(module)
-        if dependency == migration_name:
-            msg = (
-                f"Cannot roll back '{migration_name}': "
-                f"migration '{applied_name}' depends on it."
-            )
-            raise RuntimeError(msg)
+    """Apply pending migrations up to the target, never rolling back."""
+    _, changed = await migrate_to(
+        migrations_dir, db_alias, target, fake, extension_schema, forward_only=True
+    )
+    return changed
 
 
 async def rollback_migration(
@@ -346,70 +328,18 @@ async def rollback_migration(
     fake: bool = False,
     extension_schema: str | None = None,
 ) -> None:
-    """Roll back a single migration.
-
-    Args:
-        migration_name: Name of migration to roll back
-        migrations_dir: Path to migrations directory
-        db_alias: Database connection alias
-        fake: If True, remove from history without executing SQL
-        extension_schema: Schema for extensions a downgrade's ensure_extension installs
-    """
-    migration_path = Path(migrations_dir) / f"{migration_name}.py"
-    if not migration_path.exists():
-        raise FileNotFoundError(f"Migration file not found: {migration_path}")
-
-    # Check that no applied migration depends on this one
-    applied = await get_applied_migrations(db_alias)
-    _check_rollback_dependency(migration_name, migrations_dir, applied)
-
-    # Get database connection and detect dialect
-    db_conn = await _get_connection_async(db_alias)
-
-    dialect = detect_dialect(db_conn.url)
-
-    # Acquire advisory lock
-    lock_acquired, lock_tx_id = await _acquire_migration_lock(db_conn, dialect)
-    if not lock_acquired:
-        raise RuntimeError(
-            "Cannot acquire migration lock. Another migration process may be running."
+    """Reverse one applied migration after checking for dependent migrations."""
+    files = get_migration_files(migrations_dir)
+    async with _locked_history(db_alias, files) as (connection, applied):
+        await _execute_plan(
+            connection,
+            files,
+            applied,
+            [migration_name],
+            reverse=True,
+            fake=fake,
+            extension_schema=extension_schema,
         )
-
-    try:
-        if not fake:
-            # Import migration module
-            module = _require_migration_module(migration_path)
-
-            if not hasattr(module, "downgrade"):
-                raise RuntimeError(
-                    f"Migration {migration_name} missing downgrade() function"
-                )
-
-            # Replay migrations up to and including this one to get schema state
-            schema_state = replay_migrations_up_to(
-                migrations_dir, migration_path, include_target=True
-            )
-
-            # Create migration context in execute mode with schema state
-            ctx = MigrationContext(
-                mode="execute",
-                dialect=dialect,
-                db_conn=db_conn,
-                schema_state=schema_state,
-                extension_schema=extension_schema,
-            )
-
-            # Execute downgrade (collects SQL statements)
-            module.downgrade(ctx)
-
-            # Execute collected SQL
-            await ctx._execute_collected_sql()
-
-        # Remove migration from history
-        await remove_migration(migration_name, db_alias)
-
-    finally:
-        await _release_migration_lock(db_conn, dialect, lock_tx_id)
 
 
 async def rollback_migrations(
@@ -419,40 +349,22 @@ async def rollback_migrations(
     fake: bool = False,
     extension_schema: str | None = None,
 ) -> list[str]:
-    """Roll back last N migrations.
-
-    Args:
-        steps: Number of migrations to roll back
-        migrations_dir: Path to migrations directory
-        db_alias: Database connection alias
-        fake: If True, remove from history without executing SQL
-        extension_schema: Schema for extensions a downgrade's ensure_extension installs
-
-    Returns:
-        List of rolled back migration names
-    """
-    # Get applied migrations
-    applied = await get_applied_migrations(db_alias)
-
-    if not applied:
+    """Reverse the last N applied migrations in reverse application order."""
+    if steps < 0:
+        raise ValueError("steps must be non-negative")
+    if steps == 0:
         return []
-
-    # Get last N migrations to roll back
-    to_rollback = applied[-steps:] if steps < len(applied) else applied
-    to_rollback = list(reversed(to_rollback))  # Roll back in reverse order
-
-    rolled_back = []
-    for migration_name in to_rollback:
-        await rollback_migration(
-            migration_name,
-            migrations_dir,
-            db_alias,
-            fake,
+    files = get_migration_files(migrations_dir)
+    async with _locked_history(db_alias, files) as (connection, applied):
+        return await _execute_plan(
+            connection,
+            files,
+            applied,
+            applied[-steps:][::-1],
+            reverse=True,
+            fake=fake,
             extension_schema=extension_schema,
         )
-        rolled_back.append(migration_name)
-
-    return rolled_back
 
 
 __all__ = [

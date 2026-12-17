@@ -89,7 +89,7 @@ sway makemigrations
 Output:
 ```
 📦 Loading models from: ['models']
-✅ Created migration: migrations/0001_initial.py
+✅ Created migration: migrations/0001_initial_a4c912.py
 ```
 
 Apply the migration to create tables:
@@ -101,7 +101,7 @@ sway migrate
 Output:
 ```
 📦 Loading models from: ['models']
-🔄 Applying 0001_initial... ✅
+🔄 Applying 0001_initial_a4c912... ✅
 ```
 
 ## 6. Write Your Application

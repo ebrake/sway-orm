@@ -1,7 +1,7 @@
 """Squash migration history into a single initial migration.
 
 Replays all migration files in memory, computes the final schema, and
-replaces the whole history with one ``0001_<name>.py`` written in the
+replaces the whole history with one ``0001_<name>_<suffix>.py`` written in the
 current (ColumnTypeSpec) format. This is the conversion path referenced
 by the legacy-format warning.
 
@@ -13,9 +13,8 @@ Old files are deleted after the new file is generated successfully
 (version control is the backup). The new file is rendered into a temporary
 directory first, so a generation failure cannot lose existing history.
 
-For already-deployed databases the new initial migration must be recorded
-without executing: ``sway migrate --fake``. Orphaned tracker records of
-the old migration names are harmless (pending = files − applied).
+The generated baseline declares the migrations it replaces so an already
+deployed database can adopt it without running its DDL again.
 """
 
 import json
@@ -31,9 +30,9 @@ from sway.migrations.replay import (
     _apply_module_ops,
     _topological_sort_migrations,
 )
+from sway.migrations.tracker import _validated_modules
 from sway.migrations.utils import (
     list_migration_files,
-    load_migration_module,
     op_uses_legacy_fields,
 )
 
@@ -63,15 +62,22 @@ def squash_migrations(
     if not files:
         return SquashResult(new_file=None)
 
+    modules = _validated_modules(_topological_sort_migrations(files))
+
     # Replay history per file, tracking raw-SQL and legacy-format usage
     state = SchemaState(track_retained_sequences=True)
     raw_sql_files: list[str] = []
     legacy_files: list[str] = []
 
-    for file in _topological_sort_migrations(files):
-        module = load_migration_module(file)
+    replaces = [file.stem for file in files]
+    ancestors: dict[str, list[str]] = {}
+    for file, module in modules.items():
         if module is None or not hasattr(module, "upgrade"):
             continue
+        if previous := getattr(module, "replaces", ()):
+            # Oldest first so databases can skip an intermediate squash.
+            ancestors.update(getattr(module, "replaced_squashes", {}))
+            ancestors[file.stem] = list(previous)
         ctx = MigrationContext(mode="collect")
         module.upgrade(ctx)
         if ctx.has_raw_sql:
@@ -94,7 +100,18 @@ def squash_migrations(
     # generation failure cannot lose the existing history.
     with tempfile.TemporaryDirectory() as tmp:
         tmp_file = generate_migration_file(ops, migrations_dir=tmp, name=name)
-        content = tmp_file.read_text()
+        if (
+            tmp_file.stem in replaces
+            or tmp_file.stem in ancestors
+            or any(tmp_file.stem in earlier for earlier in ancestors.values())
+        ):
+            raise ValueError(
+                f"Squash name collision: {tmp_file.name}. Retry the squash."
+            )
+        metadata = f"depends_on = None\nreplaces = {replaces!r}"
+        if ancestors:
+            metadata += f"\nreplaced_squashes = {ancestors!r}"
+        content = tmp_file.read_text().replace("depends_on = None", metadata, 1)
         new_name = tmp_file.name
 
     deleted = [f.name for f in files]

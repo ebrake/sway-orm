@@ -7,6 +7,7 @@ raw-SQL detection, history replacement, idempotency, empty dir.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,22 @@ from sway.migrations.extract import extract_current_schema
 from sway.migrations.generator import generate_migration_file
 from sway.migrations.replay import MigrationReplayError, replay_migrations
 from sway.migrations.squash import squash_migrations
+from sway.migrations.utils import load_migration_module
 from sway.models.registry import unregister_table
+
+
+def test_squash_rejects_reused_historical_name(tmp_path):
+    baseline = tmp_path / "0001_squashed_a4c912.py"
+    baseline.write_text(
+        "replaces = ['0001_initial', '0002_add_email', '0003_drop_email']\n"
+        "def upgrade(ctx): pass\n"
+    )
+    restored = tmp_path / "0002_add_email.py"
+    restored.write_text("def upgrade(ctx): pass\n")
+    before = {path: path.read_bytes() for path in tmp_path.glob("*.py")}
+    with pytest.raises(ValueError, match=r"Rename the new migration file.*0002_add_email"):
+        squash_migrations(tmp_path)
+    assert {path: path.read_bytes() for path in tmp_path.glob("*.py")} == before
 
 
 def test_squash_preserves_replacement_foreign_key(tmp_path):
@@ -208,17 +224,18 @@ class TestSquash:
         result = squash_migrations(tmp_path, name="squashed")
 
         assert result.new_file is not None
-        assert result.new_file.name == "0001_squashed.py"
+        assert re.fullmatch(r"0001_squashed_[0-9a-f]{6}", result.new_file.stem)
         assert sorted(result.deleted_files) == ["0001_users.py", "0002_add_age.py"]
         # Only the new file remains
         remaining = sorted(p.name for p in tmp_path.glob("[0-9]*.py"))
-        assert remaining == ["0001_squashed.py"]
+        assert remaining == [result.new_file.name]
         assert result.table_count == 1
 
     def test_new_file_is_in_spec_format(self, tmp_path):
         _write_legacy_history(tmp_path)
         result = squash_migrations(tmp_path)
 
+        assert result.new_file is not None
         content = result.new_file.read_text()
         assert "column_type" in content
         assert "python_type" not in content
@@ -332,11 +349,16 @@ def upgrade(ctx):
 
     def test_squash_is_idempotent(self, tmp_path):
         _write_legacy_history(tmp_path)
-        squash_migrations(tmp_path)
+        original = squash_migrations(tmp_path).new_file
         first = replay_migrations(str(tmp_path))
 
         result = squash_migrations(tmp_path)
         second = replay_migrations(str(tmp_path))
+        assert original and result.new_file and original != result.new_file
+        module = load_migration_module(result.new_file)
+        assert module is not None
+        assert module.replaces == [original.stem]
+        assert module.replaced_squashes == {original.stem: ["0001_users", "0002_add_age"]}
 
         # Re-squashing the squashed history: no legacy, no raw SQL, same schema
         assert result.legacy_files == []

@@ -9,11 +9,13 @@ Tests cover:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
 from sway.migrations.context import MigrationContext
+from sway.migrations.utils import load_migration_module
 from sway.migrations.executor import (
     _check_migration_dependency,
     _check_rollback_dependency,
@@ -71,7 +73,7 @@ class TestMigrationGenerator:
         )
 
         assert filepath.exists()
-        assert filepath.name == "0001_create_users.py"
+        assert re.fullmatch(r"0001_create_users_[0-9a-f]{6}", filepath.stem)
 
         content = filepath.read_text()
         assert "def upgrade(ctx):" in content
@@ -174,7 +176,7 @@ class TestMigrationGenerator:
         # First migration has no dependency
         assert "depends_on = None" in content1
         # Second migration depends on first
-        assert 'depends_on = "0001_create_t1"' in content2
+        assert f'depends_on = "{filepath1.stem}"' in content2
 
     def test_generate_create_index_migration(self, tmp_path: Path):
         """Test generating migration for create_index operation."""
@@ -437,6 +439,13 @@ class TestMigrationReplay:
 class TestDependencyResolution:
     """Test migration dependency resolution and ordering."""
 
+    def test_dependency_on_replaced_file_sorts_after_baseline(self, tmp_path):
+        baseline = tmp_path / "0001_squashed_a4c912.py"
+        baseline.write_text("replaces = ['0001_posts']\n")
+        feature = tmp_path / "0001_add_slug.py"
+        feature.write_text("depends_on = '0001_posts'\n")
+        assert _topological_sort_migrations([feature, baseline]) == [baseline, feature]
+
     def test_topological_sort_linear(self, tmp_path: Path):
         """Test topological sort for linear dependencies."""
 
@@ -698,6 +707,26 @@ class TestMigrationTracker:
         assert len(files) == 1
         assert files[0].name == "0001_migration.py"
 
+    @pytest.mark.parametrize("applied", [[], ["0001_posts", "0002_tags"]])
+    def test_overlapping_baselines(self, tmp_path, applied):
+        from sway.migrations.tracker import _resolve_history
+
+        files = [tmp_path / f"0001_{branch}.py" for branch in ("left", "right")]
+        for path in files:
+            path.write_text("replaces = ['0001_posts', '0002_tags']\n")
+        message = r"0001_left\.py and 0001_right\.py.*Keep only one squash"
+        with pytest.raises(ValueError, match=message):
+            _resolve_history(files, applied)
+        with pytest.raises(ValueError, match=message):
+            get_pending_migrations(str(tmp_path), applied)
+
+    def test_only_latest_baseline_survives(self, tmp_path):
+        (tmp_path / "0001_latest.py").write_text(
+            "replaces = ['0001_old']\n"
+            "replaced_squashes = {'0001_old': ['0001_posts', '0002_tags']}\n"
+        )
+        assert get_pending_migrations(str(tmp_path), ["0001_posts", "0002_tags"]) == []
+
     def test_get_pending_migrations(self, tmp_path: Path):
         """Test getting pending migrations."""
 
@@ -733,6 +762,22 @@ class TestMigrationTracker:
 class TestExecutorDependencyChecks:
     """Test executor dependency checking logic."""
 
+    @pytest.mark.parametrize("dependency", ["original", "intermediate", "ancestor"])
+    def test_squash_dependencies(self, dependency):
+        from types import SimpleNamespace
+
+        from sway.migrations.replay import _historical_names
+
+        baseline = SimpleNamespace(
+            replaces=["original"], replaced_squashes={"intermediate": ["ancestor"]}
+        )
+        feature = SimpleNamespace(depends_on=dependency)
+        modules = {"baseline": baseline, "feature": feature}
+        aliases = dict.fromkeys(_historical_names(baseline), "baseline")
+        _check_migration_dependency("feature", feature, {"baseline"}, aliases)
+        with pytest.raises(RuntimeError, match="Cannot roll back 'baseline'"):
+            _check_rollback_dependency({"baseline"}, modules, set(modules), aliases)
+
     def test_check_migration_dependency_satisfied(self, tmp_path: Path):
         """Test dependency check passes when dependency is satisfied."""
 
@@ -742,7 +787,7 @@ class TestExecutorDependencyChecks:
         applied = {"0001_first"}
 
         # Should not raise
-        _check_migration_dependency(mig, applied)
+        _check_migration_dependency(mig.stem, load_migration_module(mig), applied, {})
 
     def test_check_migration_dependency_not_satisfied(self, tmp_path: Path):
         """Test dependency check fails when dependency not satisfied."""
@@ -753,7 +798,7 @@ class TestExecutorDependencyChecks:
         applied = set()  # 0001_first not applied
 
         with pytest.raises(RuntimeError, match="depends on"):
-            _check_migration_dependency(mig, applied)
+            _check_migration_dependency(mig.stem, load_migration_module(mig), applied, {})
 
     def test_check_migration_dependency_none(self, tmp_path: Path):
         """Test dependency check passes when no dependency."""
@@ -764,7 +809,7 @@ class TestExecutorDependencyChecks:
         applied = set()
 
         # Should not raise
-        _check_migration_dependency(mig, applied)
+        _check_migration_dependency(mig.stem, load_migration_module(mig), applied, {})
 
     def test_check_rollback_dependency_safe(self, tmp_path: Path):
         """Test rollback check passes when no migration depends on target."""
@@ -777,7 +822,7 @@ class TestExecutorDependencyChecks:
 
         # Rolling back 0002 is safe (nothing depends on it)
         applied = ["0001_first", "0002_second"]
-        _check_rollback_dependency("0002_second", str(tmp_path), applied)
+        _check_rollback_dependency({"0002_second"}, {p.stem: load_migration_module(p) for p in (mig1, mig2)}, set(applied), {})
 
     def test_check_rollback_dependency_blocked(self, tmp_path: Path):
         """Test rollback check fails when another migration depends on target."""
@@ -792,7 +837,7 @@ class TestExecutorDependencyChecks:
         applied = ["0001_first", "0002_second"]
 
         with pytest.raises(RuntimeError, match="depends on it"):
-            _check_rollback_dependency("0001_first", str(tmp_path), applied)
+            _check_rollback_dependency({"0001_first"}, {p.stem: load_migration_module(p) for p in (mig1, mig2)}, set(applied), {})
 
 
 # =============================================================================

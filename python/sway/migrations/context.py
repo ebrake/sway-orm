@@ -1,18 +1,13 @@
 """Migration context for upgrade/downgrade operations."""
 
 import json
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
+from typing import TYPE_CHECKING, Any, LiteralString, cast
 
-from sway._msgpack import msgpack
-from sway.core.ir import build_raw_sql_ir
-from sway.db.pool import _msgpack_encoder
 lazy from sway.core import (
-    begin_transaction,
-    commit_transaction,
-    execute_in_transaction,
     migration_to_sql,
     migration_validate_extension_name,
-    rollback_transaction,
 )
 lazy from sway.migrations.replay import SchemaState, resolve_alter_column
 lazy from sway.migrations.utils import (
@@ -22,12 +17,14 @@ lazy from sway.migrations.utils import (
 )
 
 if TYPE_CHECKING:
+    from psycopg import AsyncConnection
+
     from sway.db.pool import AsyncDatabase as DatabaseConnection
 
 
 def _is_postgres_enum_add_value_sql(sql: str) -> bool:
     """Detect ALTER TYPE ... ADD VALUE in raw SQL — used only for ctx.execute()."""
-    upper = sql.strip().upper()
+    upper = " ".join(sql.upper().split())
     return upper.startswith("ALTER TYPE ") and " ADD VALUE " in upper
 
 
@@ -68,9 +65,9 @@ class MigrationContext:
         self._schema_state = schema_state
         self._extension_schema = extension_schema
         self._operations: list[dict[str, Any]] = []
-        self._raw_sql_seen = False
+        self._raw_sql: dict[int, list[str]] = {}
         self._sql_statements: list[str] = []
-        self._non_transactional_ddl = False
+        self._enum_additions: set[int] = set()
         self._requires_transaction = False
 
     @property
@@ -148,7 +145,7 @@ class MigrationContext:
         if self._mode == "collect":
             self._operations.append(op)
         else:
-            self._non_transactional_ddl = True
+            self._enum_additions.add(len(self._sql_statements))
             self._execute_operation(op)
 
     def alter_enum_type(
@@ -562,16 +559,16 @@ class MigrationContext:
         """
         if self._mode == "execute":
             if self._dialect == "postgres" and _is_postgres_enum_add_value_sql(sql):
-                self._non_transactional_ddl = True
+                self._enum_additions.add(len(self._sql_statements))
             self._execute_raw_sql(sql)
         else:
             # Collect mode: schema-neutral, but squash must know about it
-            self._raw_sql_seen = True
+            self._raw_sql.setdefault(len(self._operations), []).append(sql)
 
     @property
     def has_raw_sql(self) -> bool:
         """True if upgrade() called execute() with manual SQL (collect mode)."""
-        return self._raw_sql_seen
+        return bool(self._raw_sql)
 
     # ========================================================================
     # Internal methods
@@ -631,66 +628,49 @@ class MigrationContext:
         # They will be executed by the executor after upgrade() completes
         self._sql_statements.append(sql)
 
-    async def _execute_collected_sql(self) -> None:
-        """Execute all collected SQL statements wrapped in a transaction.
-
-        This is called by the executor after upgrade() completes.
-
-        Transaction behavior by dialect:
-        - PostgreSQL: DDL is transactional except ALTER TYPE ADD VALUE chains
-
-        IMPORTANT: We use the Rust transaction API (begin_transaction/execute_in_transaction)
-        instead of raw BEGIN/COMMIT SQL because the connection pool may assign different
-        connections to different queries. The Rust transaction API ensures all queries
-        in a transaction use the same connection.
-        """
-        if not self._sql_statements:
-            return
-
-        if self._db_conn is None:
-            raise RuntimeError("Cannot execute SQL: no database connection provided")
-
-        tx_id = None
+    async def _execute_collected_sql(
+        self,
+        connection: AsyncConnection[Any],
+        write_history: Callable[[], Awaitable[None]],
+        *,
+        atomic: bool = True,
+    ) -> None:
+        """Run DDL and its history change on the session holding the lock."""
         try:
-            use_transaction = self._should_use_transaction()
-            if use_transaction:
-                tx_id = await begin_transaction(self._db_conn.name)
-
-            for sql in self._sql_statements:
-                sql_ir = build_raw_sql_ir(sql=sql)
-                if tx_id is not None:
-                    ir_bytes = cast(
-                        bytes, msgpack.packb(sql_ir, default=_msgpack_encoder)
-                    )
-                    await execute_in_transaction(self._db_conn.name, tx_id, ir_bytes)
-                else:
-                    await self._db_conn.execute(sql_ir)
-
-            if tx_id is not None:
-                await commit_transaction(tx_id)
-
-        except Exception:
-            if tx_id is not None:
-                try:
-                    await rollback_transaction(tx_id)
-                except Exception:
-                    pass  # Ignore rollback errors
-            raise
-
-        finally:
-            # Clear collected statements
-            self._sql_statements = []
-            self._non_transactional_ddl = False
-            self._requires_transaction = False
-
-    def _should_use_transaction(self) -> bool:
-        if self._non_transactional_ddl:
-            if self._requires_transaction:
+            if self._requires_transaction and (not atomic or self._enum_additions):
                 raise RuntimeError(
                     "Hypertable changes require an atomic migration. Move ALTER TYPE ADD VALUE to a separate migration."
                 )
-            return False
-        return True
+
+            async def execute(sql: str) -> None:
+                # Migration authors supply SQL directly, including multi-statement
+                # scripts. Never interpret percent signs as placeholders here.
+                await connection.execute(cast(LiteralString, sql), prepare=False)
+
+            # Preserve authored order. Each ADD VALUE is a commit boundary so
+            # the next statement can use the new label. Ordinary contiguous
+            # statements stay atomic, with history in the final transaction.
+            start = 0
+            if atomic:
+                for position in sorted(self._enum_additions):
+                    if start < position:
+                        async with connection.transaction():
+                            for sql in self._sql_statements[start:position]:
+                                await execute(sql)
+                    await execute(self._sql_statements[position])
+                    start = position + 1
+            async with connection.transaction() if atomic else nullcontext():
+                for sql in self._sql_statements[start:]:
+                    await execute(sql)
+                await write_history()
+        finally:
+            self._sql_statements.clear()
+            self._enum_additions.clear()
+            self._requires_transaction = False
+
+    def _should_use_transaction(self) -> bool:
+        """Whether the entire statement list can run in one transaction."""
+        return not self._enum_additions
 
 
 __all__ = ["MigrationContext"]
