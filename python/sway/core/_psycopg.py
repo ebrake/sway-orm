@@ -379,7 +379,9 @@ def _bind(tag: str, value: Any) -> Any:
             return (
                 _null_type(psycopg.adapters.types[name].array_oid)() if name else None
             )
-        return [None if item is None else _bind(element_tag, item) for item in values]
+        if (convert := _BINDERS.get(element_tag)) is not None:
+            return [None if item is None else convert(item) for item in values]
+        return values
     if (convert := _BINDERS.get(tag)) is not None:
         return convert(value)
     if tag == "Unknown":
@@ -607,20 +609,19 @@ async def _query(
     connection: AsyncConnection[Any], ir_bytes: bytes, *, native: bool
 ) -> PostgresResultSet | bytes:
 
-    ir = msgpack.unpackb(ir_bytes, raw=False)
-    operation = ir["op"]
+    # Rust already decoded the IR to compile the statement. Keep the full
+    # payload (including large bulk writes) out of Python's execution metadata.
+    statement, tagged, metadata = wrapper.prepare_postgres(ir_bytes)
+    operation = metadata["op"]
     is_read = operation in {"select", "raw"}
     if native and not is_read:
         raise ValueError("Native row execution requires a SELECT or Raw operation")
-    if (
-        operation == "insert"
-        and (ir.get("on_conflict") or {}).get("action") == "select"
-        and connection.info.server_version < 190_000
-    ):
-        raise wrapper.UnsupportedServerVersionError(
-            "ON CONFLICT DO SELECT requires PostgreSQL 19 or newer"
-        )
-    statement, tagged, metadata = wrapper.prepare_postgres(ir_bytes)
+    if required := metadata["required_server_version"]:
+        version, feature = required
+        if connection.info.server_version < version:
+            raise wrapper.UnsupportedServerVersionError(
+                f"{feature} requires PostgreSQL {version // 10_000} or newer"
+            )
     params = [_bind(tag, value) for tag, value in tagged]
     with _database_errors():
         async with AsyncRawCursor(connection) as cursor:
@@ -630,17 +631,15 @@ async def _query(
             columns = [column.name for column in cursor.description or ()]
             rows = await cursor.fetchall() if cursor.description is not None else []
             if is_read:
-                data = _columnar(
-                    cursor, rows, metadata, typed=ir.get("result_kinds", False)
-                )
+                data = _columnar(cursor, rows, metadata, typed=metadata["result_kinds"])
                 return (
                     PostgresResultSet(data)
                     if native
                     else cast(bytes, msgpack.packb(data))
                 )
             result: dict[str, Any] = {"affected": cursor.rowcount}
-            if ir.get("returning"):
-                specs = ir.get("column_types") or {}
+            if metadata["returning"]:
+                specs = metadata["types"] or {}
                 json_columns = [
                     column.type_code in _JSON_OIDS
                     for column in cursor.description or ()
@@ -675,7 +674,7 @@ async def _query(
                         for row in rows
                     ]
                 result.update(columns=columns, rows=returned)
-            elif operation == "insert" and ir.get("pk_column"):
+            elif operation == "insert" and metadata["has_pk"]:
                 result["inserted_ids"] = [_wire(row[0]) for row in rows]
             return cast(bytes, msgpack.packb(result))
 

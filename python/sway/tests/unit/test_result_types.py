@@ -11,6 +11,7 @@ from pydantic import Json, condecimal
 
 from sway import Avg, Coalesce, F, Field, Greatest, Max, Min, Model, RawSQL, Sum
 from sway.models.registry import register_table
+from sway.queries import _result_set
 from sway.queries._result_types import _RESULT_KINDS, convert_column, convert_rows
 from sway.tests.helpers import StubExecuteClient
 
@@ -28,6 +29,41 @@ CASES = {
     "time": ("13:04:05.000001", time(13, 4, 5, 1)),
     "timedelta": (1.500001, timedelta(seconds=1, microseconds=500001)),
 }
+
+
+def test_nested_join_converts_each_relation_once_per_result(monkeypatch):
+    converted = []
+
+    def record(rows, kinds, **kwargs):
+        converted.append(kinds)
+        convert_rows(rows, kinds, **kwargs)
+
+    monkeypatch.setattr(_result_set, "convert_rows", record)
+
+    def result(day):
+        parent = {
+            "columns": ["day"],
+            "data": {4: [day]},
+            "refs": [4, None, 4],
+            "kinds": ["date"],
+        }
+        child = {
+            "columns": ["cost"],
+            "data": {5: ["1.25"]},
+            "refs": [5, None, 5],
+            "kinds": ["decimal"],
+        }
+        return _result_set.PostgresResultSet([[], [], {"p": parent, "p__c": child}])
+
+    first = result("2026-01-01")
+    assert first.relation("p") == (["day"], [{"day": date(2026, 1, 1)}], [0, None, 0])
+    for _ in range(2):
+        nested = first.nested_relation("p__c", "p")
+        assert nested[:3] == (["cost"], [{"cost": Decimal("1.25")}], [0])
+        assert nested[3].by_root() == [0, None, 0]
+    assert converted == [["date"], ["decimal"]]
+    assert result("2026-01-02").relation("p")[1] == [{"day": date(2026, 1, 2)}]
+    assert converted == [["date"], ["decimal"], ["date"]]
 
 
 def test_pinned_result_kinds():

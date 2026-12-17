@@ -6,7 +6,7 @@ use sea_query::{
     Alias, Expr, InsertStatement, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr,
     TableRef, Value,
 };
-use sway_codec::{ConflictAction, OnConflict, QueryIR};
+use sway_codec::{ConflictAction, OnConflict, QueryIR, WriteValues};
 
 use super::bulk::unnest_expr;
 use crate::error::{QueryError, Result};
@@ -94,7 +94,8 @@ pub fn build_insert(ir: &QueryIR, dialect: Dialect) -> Result<(String, Vec<Value
                     ConflictAction::Update => {
                         let update_columns = on_conflict.update_columns.as_deref().unwrap_or(&[]);
                         let update_values = on_conflict.update_values.as_ref();
-                        if update_columns.is_empty() && update_values.is_none_or(HashMap::is_empty)
+                        if update_columns.is_empty()
+                            && update_values.is_none_or(WriteValues::is_empty)
                         {
                             return Err(QueryError::InvalidQuery(
                                 "ON CONFLICT UPDATE requires nonempty update_columns or update_values"

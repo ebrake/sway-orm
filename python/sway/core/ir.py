@@ -103,7 +103,17 @@ def filter_condition(
 
 def filter_and(*nodes: FilterNode) -> FilterNode:
     """Combine nodes with logical AND."""
-    normalized = [_ensure_filter_node(node) for node in nodes if node]
+    normalized: list[FilterNode] = []
+    for node in nodes:
+        if not node:
+            continue
+        _ensure_filter_node(node)
+        # Chained filter(), exclude() and having() reuse the previous tree.
+        # Keep AND associative without mutating the original query.
+        if node["type"] == "and" and node.get("conditions"):
+            normalized.extend(node["conditions"])
+        else:
+            normalized.append(node)
     if not normalized:
         raise ValueError("filter_and() requires at least one condition")
     if len(normalized) == 1:

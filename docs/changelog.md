@@ -27,7 +27,13 @@
 - Chained slices respect earlier bounds. `last()` rejects sliced queries. `count()` counts rows after slicing, grouping, `distinct()` and unions. It also counts extra rows from set-returning `RawSQL` annotations and takes no row locks. Chained unions retain every operand. Use `annotate()` for per-group aggregates. Terminal aggregates such as `sum()` reject `group_by()`.
 - PostgreSQL lowercases both sides of case-insensitive `LIKE` lookups, supporting nondeterministic collations and indexes on `lower(column)`.
 - `get_or_create()` protects the insert with a savepoint inside Sway transactions. After a unique or exclusion violation, it returns the matching row or re-raises the original error with its constraint details.
-- The Rust core ABI is now 10. Rebuild source checkouts with `make build-core-dev`.
+- The Rust core ABI is now 11. Rebuild source checkouts with `make build-core-dev`.
+
+### Performance and robustness
+
+- INSERT, UPDATE and explicit ON CONFLICT assignments preserve input order so repeated writes can reuse prepared statements.
+- Long AND and OR chains compile as balanced trees. Each WHERE or HAVING clause allows [16,384 conditions and 32 nested groups](guide/filtering.md#combining-q-objects).
+- SQL compilation releases the GIL. The driver uses the compiler's execution metadata, avoids temporary type tags for array elements and reuses converted rows within each joined result.
 
 ## 1.4.1
 

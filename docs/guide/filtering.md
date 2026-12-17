@@ -245,6 +245,11 @@ users = await User.filter(
 ).all()
 ```
 
+Each `WHERE` or `HAVING` clause supports up to 16,384 conditions and 32
+levels of nested boolean groups. A chain of the same operator, such as
+`Q(a=1) | Q(b=2) | Q(c=3)`, uses one level. For many equality checks on one
+field, use `User.filter(id__in=ids)`. The list counts as one condition.
+
 ### Mixing Q and kwargs
 
 ```python

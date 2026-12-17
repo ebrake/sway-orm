@@ -259,6 +259,7 @@ pub(crate) fn build_filter_node_with_scope(
     aggregates: Option<&[Aggregate]>,
     dialect: Dialect,
 ) -> Result<SimpleExpr> {
+    check_filter_size(node, 0, &mut 0)?;
     FilterScope {
         columns: column_scope,
         col_types,
@@ -267,6 +268,36 @@ pub(crate) fn build_filter_node_with_scope(
         dialect,
     }
     .build(node)
+}
+
+// Bound the whole WHERE or HAVING, including groups nested under NOT. Lists
+// passed to IN count as one condition. Keep in sync with queries/q.py.
+const MAX_FILTER_CONDITIONS: usize = 16_384;
+const MAX_FILTER_DEPTH: usize = 32;
+
+fn check_filter_size(node: &FilterNode, depth: usize, count: &mut usize) -> Result<()> {
+    if depth > MAX_FILTER_DEPTH {
+        return Err(QueryError::InvalidQuery(format!(
+            "Filters allow at most {MAX_FILTER_DEPTH} nested boolean groups"
+        )));
+    }
+    match node {
+        FilterNode::Condition(_) => {
+            *count += 1;
+            if *count > MAX_FILTER_CONDITIONS {
+                return Err(QueryError::InvalidQuery(format!(
+                    "Filters allow at most {MAX_FILTER_CONDITIONS} conditions. Use __in for lists of values."
+                )));
+            }
+        }
+        FilterNode::And { conditions } | FilterNode::Or { conditions } => {
+            for child in conditions {
+                check_filter_size(child, depth + 1, count)?;
+            }
+        }
+        FilterNode::Not { condition } => check_filter_size(condition, depth + 1, count)?,
+    }
+    Ok(())
 }
 
 /// When a compiled condition can be NULL, which decides how its negation
@@ -333,29 +364,25 @@ impl FilterScope<'_> {
     /// `conditions` joined with `op`, or their negations joined with the
     /// other operator.
     fn combine(&self, conditions: &[FilterNode], op: &str, negated: bool) -> Result<SimpleExpr> {
-        let Some((first, rest)) = conditions.split_first() else {
-            return Err(QueryError::InvalidQuery(format!(
+        match conditions {
+            [] => Err(QueryError::InvalidQuery(format!(
                 "{op} node must have at least one condition"
-            )));
-        };
-        let part = |node| {
-            if negated {
-                self.build_negated(node)
-            } else {
-                self.build(node)
+            ))),
+            [node] if negated => self.build_negated(node),
+            [node] => self.build(node),
+            _ => {
+                // SeaQuery renders and drops binary expressions recursively.
+                // Splitting in half preserves bind order with logarithmic depth.
+                let (left, right) = conditions.split_at(conditions.len() / 2);
+                let left = self.combine(left, op, negated)?;
+                let right = self.combine(right, op, negated)?;
+                Ok(if (op == "OR") == negated {
+                    left.and(right)
+                } else {
+                    left.or(right)
+                })
             }
-        };
-        let any = (op == "OR") != negated;
-        let mut result = part(first)?;
-        for node in rest {
-            let next = part(node)?;
-            result = if any {
-                result.or(next)
-            } else {
-                result.and(next)
-            };
         }
-        Ok(result)
     }
 
     fn never_null(&self, node: &FilterNode) -> bool {
@@ -597,4 +624,57 @@ fn apply_filter(
     };
 
     Ok(expr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build_sql;
+    use sway_codec::QueryIR;
+
+    fn condition() -> FilterNode {
+        FilterNode::Condition(Filter {
+            field: "n".into(),
+            operator: "=".into(),
+            value: 1.into(),
+            column: None,
+            escape: None,
+            not_null: true,
+        })
+    }
+
+    #[test]
+    fn wide_or_renders_and_drops_at_the_limit() {
+        let ir = QueryIR {
+            table: "numbers".into(),
+            cols: Some(vec!["n".into()]),
+            filter_tree: Some(FilterNode::Or {
+                conditions: vec![condition(); MAX_FILTER_CONDITIONS],
+            }),
+            ..Default::default()
+        };
+        let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
+        assert_eq!(params.len(), MAX_FILTER_CONDITIONS);
+        assert_eq!(sql.matches(" OR ").count(), MAX_FILTER_CONDITIONS - 1);
+    }
+
+    #[test]
+    fn limits_apply_across_mixed_groups_and_negations() {
+        let wide = FilterNode::Or {
+            conditions: vec![condition(); MAX_FILTER_CONDITIONS],
+        };
+        let too_many = FilterNode::And {
+            conditions: vec![wide, condition()],
+        };
+        let mut too_deep = condition();
+        for _ in 0..=MAX_FILTER_DEPTH {
+            too_deep = FilterNode::Not {
+                condition: Box::new(too_deep),
+            };
+        }
+        for node in [too_many, too_deep] {
+            let result = build_filter_node(&node, None, None, None, None, Dialect::Postgres);
+            assert!(matches!(result, Err(QueryError::InvalidQuery(_))));
+        }
+    }
 }

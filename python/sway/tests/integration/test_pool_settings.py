@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import uuid
 from time import time
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from psycopg_pool import AsyncConnectionPool
 
 from sway import AsyncDatabase, PoolSettings, db, disconnect_all
 from sway.core.wrapper import DatabaseError
@@ -65,13 +67,18 @@ class TestPoolSettings:
         assert rows[0]["application_name"] == "sway-test"
 
     @pytest.mark.asyncio
-    async def test_ping_before_acquire(self, pool_db):
-        pool_db.settings = PoolSettings(ping_before_acquire=True)
+    @pytest.mark.parametrize("ping", [None, False, True])
+    async def test_ping_before_acquire(self, pool_db, monkeypatch, ping):
+        check = AsyncMock(wraps=AsyncConnectionPool.check_connection)
+        monkeypatch.setattr(AsyncConnectionPool, "check_connection", check)
+        if ping is not None:
+            pool_db.settings = PoolSettings(ping_before_acquire=ping)
         await pool_db.connect()
 
-        # Verify that a connection is usable with ping_before_acquire enabled.
-        rows = await execute_raw("SELECT 1 AS ok", using=pool_db.name)
-        assert rows[0]["ok"] == 1
+        for _ in range(2):
+            rows = await execute_raw("SELECT 1 AS ok", using=pool_db.name)
+            assert rows[0]["ok"] == 1
+        assert check.await_count == (0 if ping is False else 2)
 
 
 @pytest.mark.asyncio
