@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from unittest.mock import AsyncMock, Mock
 
@@ -202,7 +203,7 @@ def test_generated_migration_names_are_safe_and_skip_extensions(
     tmp_path, ops, expected
 ):
     path = generate_migration_file(ops, migrations_dir=tmp_path)
-    assert path.name == f"0001_{expected}.py"
+    assert re.fullmatch(rf"0001_{expected}_[0-9a-f]{{6}}", path.stem)
     assert load_migration_module(path) is not None
 
 

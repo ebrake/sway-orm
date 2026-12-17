@@ -1,5 +1,6 @@
 """Replay migrations in memory to build schema state."""
 
+import heapq
 import json
 import warnings
 from copy import deepcopy
@@ -237,6 +238,15 @@ def _apply_module_ops(
     state.finish_migration(file.name)
 
 
+def _historical_names(module: Any) -> set[str]:
+    names = set[str](getattr(module, "replaces", ()))
+    if names:
+        for baseline, previous in getattr(module, "replaced_squashes", {}).items():
+            names.add(baseline)
+            names.update(previous)
+    return names
+
+
 def _get_migration_dependency(module: Any) -> str | None:
     """Get the depends_on value from a migration module.
 
@@ -270,33 +280,29 @@ def _topological_sort_migrations(
         if module is not None:
             modules[file.stem] = (file, module)
 
-    # Build adjacency list (name -> depends_on)
-    dependencies: dict[str, str | None] = {}
-    for name, (_, module) in modules.items():
-        dependencies[name] = _get_migration_dependency(module)
-
-    # Topological sort using Kahn's algorithm
-    # Count incoming edges
-    in_degree: dict[str, int] = {name: 0 for name in modules}
-    for name, dep in dependencies.items():
-        if dep is not None and dep in in_degree:
-            in_degree[name] = 1  # Has one dependency
-
-    # Start with nodes that have no dependencies
-    queue = [name for name, degree in in_degree.items() if degree == 0]
+    aliases = {
+        old: name
+        for name, (_, module) in modules.items()
+        for old in _historical_names(module)
+    }
+    # Visit each edge once. The heap preserves numeric and filename tie-breaks.
+    children: dict[str, list[str]] = {}
+    ready = []
+    for name, (path, module) in modules.items():
+        dependency = _get_migration_dependency(module)
+        if dependency is not None and dependency not in modules:
+            dependency = aliases.get(dependency)
+        if dependency is not None and dependency in modules:
+            children.setdefault(dependency, []).append(name)
+        else:
+            ready.append((migration_file_sort_key(path), name))
+    heapq.heapify(ready)
     result: list[Path] = []
-
-    while queue:
-        queue.sort(key=lambda name: migration_file_sort_key(modules[name][0]))
-        current = queue.pop(0)
+    while ready:
+        _, current = heapq.heappop(ready)
         result.append(modules[current][0])
-
-        # Find migrations that depend on current
-        for name, dep in dependencies.items():
-            if dep == current:
-                in_degree[name] -= 1
-                if in_degree[name] == 0:
-                    queue.append(name)
+        for name in children.get(current, ()):
+            heapq.heappush(ready, (migration_file_sort_key(modules[name][0]), name))
 
     # Check for circular dependencies
     if len(result) != len(modules):
@@ -318,6 +324,11 @@ def replay_migrations(migrations_dir: str = "migrations") -> dict[str, Any]:
     Returns:
         Schema snapshot after replaying all migrations
     """
+    return _replay_state(migrations_dir).to_snapshot()
+
+
+def _replay_state(migrations_dir: str) -> SchemaState:
+    """Return a mutable replay for makemigrations to apply confirmed renames."""
     state = SchemaState()
     migration_files = list_migration_files(migrations_dir)
 
@@ -346,7 +357,7 @@ def replay_migrations(migrations_dir: str = "migrations") -> dict[str, Any]:
                 )
             _apply_module_ops(state, file, operations)
 
-    return state.to_snapshot()
+    return state
 
 
 __all__ = [

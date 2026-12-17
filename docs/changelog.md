@@ -5,8 +5,14 @@
 - INSERT and UPDATE bind JSON objects containing `__expr__` as data. Only Sway expressions can supply SQL. The Rust core ABI is now 9. Rebuild source checkouts with `make build-core-dev`.
 - CHECK constraints and `drop_tables()` quote identifiers, including reserved words and mixed-case names. `add_check()` and `drop_check()` accept `schema.table`.
 - Dropping or changing a mixed-case CHECK constraint created by 1.4.1 or earlier falls back to the lowercase name PostgreSQL stored.
-- Generated Python migrations preserve quotes and backslashes in identifiers and CHECK expressions.
+- Generated Python migrations preserve quotes, backslashes and line breaks in identifiers and CHECK expressions.
 - `sway init` hides database URLs when displaying existing settings and reading a new URL.
+
+### Migrations
+
+- Concurrent migration commands wait for the advisory lock and re-read history. Ordinary upgrades and downgrades commit their SQL and history change together. Enum additions commit separately. Set `atomic = False` in a migration file for commands such as `CREATE INDEX CONCURRENTLY`. [Transaction boundaries](guide/migrations.md#schema-replay)
+- `makemigrations` prompts for table and column renames on interactive terminals and warns before generating drops or required columns without defaults. `sqlmigrate` includes raw SQL in execution order.
+- Targeted rollbacks use the applied migration names. `rollback_migrations(steps=0)` does nothing and `migrate zero` replays history once. Squashed migrations record the files they replace so fully migrated databases can adopt a baseline with `sway migrate`. Sway adds random suffixes to generated names and rejects reuse of replaced names and two squashes of the same history.
 
 ## 1.4.1
 

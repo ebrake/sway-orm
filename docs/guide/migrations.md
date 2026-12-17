@@ -29,10 +29,28 @@ state. Snapshots omit legacy metadata and omitted-key provenance. Legacy field
 formats are normalized before replay and can be converted with
 [migration squashing](#squashing-migration-history).
 
-Migration execution acquires a PostgreSQL advisory lock on a dedicated
-connection to prevent concurrent migration runners. Ordinary DDL runs in a
-transaction; see [Enum Migrations](#enum-migrations) for operations that make
-Sway execute a migration without a transaction.
+Sway waits for the PostgreSQL advisory lock, reads the applied history on
+the locked connection, and holds the lock until the command finishes.
+Each upgrade or downgrade commits its DDL and history change together.
+See [Enum Migrations](#enum-migrations) for enum commit boundaries.
+
+For PostgreSQL commands that require autocommit, set `atomic = False` at
+module scope in the migration file. It applies to both directions.
+
+```python
+atomic = False
+
+def upgrade(ctx):
+    ctx.execute("CREATE INDEX CONCURRENTLY idx_posts_slug ON posts (slug)")
+
+def downgrade(ctx):
+    ctx.execute("DROP INDEX CONCURRENTLY idx_posts_slug")
+```
+
+Each statement in such a migration commits separately. If a statement
+fails, inspect the database before retrying. Earlier changes may already
+be visible even though Sway has yet to record the migration. Hypertable
+changes require an atomic migration.
 
 ## Changing a database primary key
 
@@ -100,7 +118,18 @@ sway makemigrations --name "add_user_profile"
 sway makemigrations --dry-run
 ```
 
+Sway appends six random hexadecimal characters to each inferred or custom
+name, for example `0002_add_user_profile_3f9a1c.py`. You can still target
+it with `sway migrate 0002_add_user_profile` if the prefix is unambiguous.
+
 Configuration (migrations directory, dialect) is set in `sway_config.py`.
+
+With an interactive terminal, `makemigrations` asks whether you renamed
+a table or a column of the same type. It replays each confirmed rename
+before calculating remaining changes. Without a terminal, it skips prompts.
+Review warnings for table and column drops before applying the file.
+For a required column without a default on an existing table, add it as
+nullable, backfill the rows with `ctx.execute()`, then set `nullable=False`.
 
 ### migrate
 
@@ -123,6 +152,11 @@ sway migrate 0003_add_posts --fake
 sway migrate --db-alias analytics
 ```
 
+Use the full migration name or its unique number. A target keeps the
+migration itself and rolls back applied files after it in reverse application
+order. Sway rejects an ambiguous target or one that would require both
+directions. The Python API `rollback_migrations(steps=0)` makes no changes.
+
 ### showmigrations
 
 List migration status:
@@ -139,9 +173,9 @@ Output:
 ```
 📋 Migrations status:
 
-  [✓] 0001_initial
-  [✓] 0002_add_profile
-  [ ] 0003_add_tags
+  [✓] 0001_initial_a4c912
+  [✓] 0002_add_profile_3f9a1c
+  [ ] 0003_add_tags_76bf21
 
 Total: 3 migration(s)
 Applied: 2
@@ -155,6 +189,8 @@ Show SQL for a migration without running it:
 ```bash
 sway sqlmigrate 0001_initial
 ```
+
+`sqlmigrate` accepts the name without its random suffix when the prefix matches only one migration.
 
 Operations that cannot be generated automatically produce no SQL; they are printed as a marker instead of silently disappearing:
 
@@ -181,9 +217,9 @@ Migrations are Python files in the `migrations/` directory:
 
 ```
 migrations/
-├── 0001_initial.py
-├── 0002_add_profile.py
-└── 0003_add_tags.py
+├── 0001_initial_a4c912.py
+├── 0002_add_profile_3f9a1c.py
+└── 0003_add_tags_76bf21.py
 ```
 
 ### Migration Structure
@@ -191,7 +227,7 @@ migrations/
 Migration files are normally produced by `sway makemigrations`; hand-editing them (or writing a data migration by hand) follows the same format:
 
 ```python
-# 0001_initial.py
+# 0001_initial_a4c912.py
 """Auto-generated migration.
 
 Created: 2024-01-15 10:30:00
@@ -572,7 +608,7 @@ class User(Model):
 sway makemigrations --name "initial"
 ```
 
-Creates `migrations/0001_initial.py`.
+Example output is `migrations/0001_initial_a4c912.py`.
 
 ### 3. Apply Migration
 
@@ -599,7 +635,7 @@ class User(Model):
 sway makemigrations --name "add_age"
 ```
 
-Creates `migrations/0002_add_age.py`.
+Example output is `migrations/0002_add_age_93bc4f.py`.
 
 ### 6. Apply New Migration
 
@@ -612,7 +648,7 @@ sway migrate
 ### PostgreSQL
 
 - Full ALTER TABLE support
-- Transactional DDL — Sway executes migrations containing `ALTER TYPE ... ADD VALUE` without a transaction (see [Enum Migrations](#enum-migrations))
+- Transactional DDL — Sway commits `ALTER TYPE ... ADD VALUE` separately (see [Enum Migrations](#enum-migrations))
 - Concurrent index creation
 - Type changes emit a `USING "col"::text::<type>` clause, so conversions such as text ↔ enum work
 
@@ -621,13 +657,13 @@ sway migrate
 Dependencies are specified via `depends_on` at the top of the file:
 
 ```python
-# 0003_add_posts.py
+# 0003_add_posts_76bf21.py
 """Auto-generated migration.
 
 Created: 2024-01-15 11:00:00
 """
 
-depends_on = "0002_add_age"
+depends_on = "0002_add_age_93bc4f"
 
 
 def upgrade(ctx):
@@ -717,14 +753,15 @@ def upgrade(ctx):
 |---------|---------------|
 | PostgreSQL | `ALTER TYPE "post_status_enum" ADD VALUE IF NOT EXISTS 'archived'` |
 
-!!! warning "PostgreSQL runs this migration without a transaction"
-    PostgreSQL allows `ALTER TYPE ... ADD VALUE` in a transaction, but the new label cannot be used until that transaction commits ([PostgreSQL documentation](https://www.postgresql.org/docs/18/sql-altertype.html#SQL-ALTERTYPE-NOTES)). When a migration contains such an operation, Sway executes the **entire** migration without a transaction, so a failure halfway through leaves the already-executed statements applied.
-
-    Keep enum value additions in their own migration so the non-transactional window stays as small as possible:
-
-    ```bash
-    sway makemigrations --name "add_archived_status"
-    ```
+!!! warning "Enum additions commit separately"
+    PostgreSQL requires a commit before the next operation can use a new
+    enum label ([PostgreSQL documentation](https://www.postgresql.org/docs/18/sql-altertype.html#SQL-ALTERTYPE-NOTES)).
+    Sway preserves statement order, commits the preceding block, and runs
+    each `ADD VALUE` separately. Subsequent statements start a new transaction
+    that includes the history change. A later failure leaves the enum label
+    and any earlier committed changes in place. Prefer a separate migration
+    for enum additions. Put each raw `ALTER TYPE ... ADD VALUE` statement
+    in its own `ctx.execute()` call.
 
 ### Removing or Reordering Values — Manual
 
@@ -775,7 +812,7 @@ def upgrade(ctx):
 
 ## Squashing Migration History
 
-`sway migrations squash` replays the whole history in memory, computes the final schema, and replaces every migration file with a single `0001_<name>.py` written in the current format:
+`sway migrations squash` replays the whole history in memory, computes the final schema, and replaces every migration file with a single `0001_<name>_<suffix>.py` written in the current format:
 
 ```bash
 sway migrations squash
@@ -783,24 +820,26 @@ sway migrations squash
 
 ```
 Will squash 14 migration file(s) into one:
-  • 0001_initial.py
+  • 0001_initial_a4c912.py
   ...
 
 Delete these files and write a new 0001 migration? [y/N]: y
-✅ Created 0001_squashed.py (9 table(s)), deleted 14 file(s).
+✅ Created 0001_squashed_921bea.py (9 table(s)), deleted 14 file(s).
 ```
 
 What to know before running it:
 
 - **Old files are deleted.** Version control is the backup. The new file is rendered into a temporary directory first, so a generation failure cannot lose the history.
 - **Raw SQL is not carried over.** `ctx.execute()` statements are schema-neutral and are dropped; the affected file names are printed so you can move the logic manually.
-- **Already-deployed databases** must record the new initial migration without executing it:
-
-    ```bash
-    sway migrate --fake      # fresh databases: just `sway migrate`
-    ```
-
-    Tracker records of the old migration names are harmless — pending migrations are computed as files minus applied.
+- **Already-deployed databases** can run `sway migrate`. The baseline's
+  `replaces` list identifies the deleted migrations. Sway replaces a fully
+  applied set of records with a single history row, preserving its position
+  and skipping the baseline DDL. On a fresh database it applies the baseline.
+  If only part of the old history was applied, restore the previous files and
+  finish those migrations first.
+- Each baseline gets a fresh random suffix. Numbering restarts at `0002`
+  after the squash. If a new file reuses a name from the replaced history,
+  Sway refuses to apply it. Rename the new file before migrating.
 
 !!! note "Legacy migration format"
     Migration files written before the `ColumnTypeSpec` format (field dicts with `python_type`) still replay, but emit a `FutureWarning` pointing to this command. Squash converts migration files to the current format.
@@ -936,7 +975,7 @@ sway migrate
 
 # Check status
 sway showmigrations
-#   [✓] 0001_initial
+#   [✓] 0001_initial_a4c912
 ```
 
 ## Next Steps

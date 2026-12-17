@@ -2451,7 +2451,7 @@ async def test_hypertable_add_declared_time_index(timescale_db, tmp_path):
 async def test_hypertable_atomic_ten_table_conversion(timescale_db, tmp_path):
     import json
     from sway.core import migration_compute_diff
-    from sway.migrations.executor import get_applied_migrations
+    from sway.migrations import get_applied_migrations
 
     db = timescale_db
     tables = {}
@@ -2675,3 +2675,149 @@ async def test_identityless_insert_returns_generated_key(empty_db):
         client=db, sensor=reading.sensor, sample=reading.sample
     )
     assert stored.sample == 42
+
+
+@pytest.mark.asyncio
+async def test_concurrent_migrations_wait_and_reread_history(empty_db, tmp_path):
+    import asyncio
+
+    db, _ = empty_db
+    (tmp_path / "0001_contention.py").write_text(
+        'def upgrade(ctx):\n    ctx.execute("SELECT pg_sleep(0.15)")\n'
+        '    ctx.execute("CREATE TABLE only_once(id int)")\n'
+    )
+    results = await asyncio.gather(*(apply_migrations(str(tmp_path), db.name) for _ in range(2)))
+    assert sorted(results) == [[], ["0001_contention"]]
+
+
+@pytest.mark.asyncio
+async def test_history_failure_rolls_back_ddl_both_directions(empty_db, tmp_path, monkeypatch):
+    from sway.migrations import executor, get_applied_migrations
+
+    db, dialect = empty_db
+    (tmp_path / "0001_atomic.py").write_text(
+        'def upgrade(ctx): ctx.execute("CREATE TABLE history_test(id int)")\n'
+        'def downgrade(ctx): ctx.execute("DROP TABLE history_test")\n'
+    )
+    write = executor._write_history
+
+    async def fail_after_write(*args, **kwargs):
+        await write(*args, **kwargs)
+        raise RuntimeError("history failure")
+
+    monkeypatch.setattr(executor, "_write_history", fail_after_write)
+    with pytest.raises(RuntimeError, match="history failure"):
+        await apply_migrations(str(tmp_path), db.name)
+    assert not await _table_exists(db.name, "history_test", dialect)
+    assert await get_applied_migrations(db.name) == []
+    monkeypatch.setattr(executor, "_write_history", write)
+    await apply_migrations(str(tmp_path), db.name)
+    monkeypatch.setattr(executor, "_write_history", fail_after_write)
+    with pytest.raises(RuntimeError, match="history failure"):
+        await rollback_migrations(1, str(tmp_path), db.name)
+    assert await _table_exists(db.name, "history_test", dialect)
+    assert await get_applied_migrations(db.name) == ["0001_atomic"]
+
+
+@pytest.mark.asyncio
+async def test_enum_boundary_and_explicit_nonatomic_index(empty_db, tmp_path):
+    from sway.migrations import get_applied_migrations
+
+    db, dialect = empty_db
+    (tmp_path / "0001_initial.py").write_text(
+        '''def upgrade(ctx):
+    ctx.create_enum_type("demo_status", ["draft"])
+    ctx.execute("CREATE TABLE draft_items(id int)")
+'''
+    )
+    (tmp_path / "0002_index.py").write_text(
+        '''atomic = False
+def upgrade(ctx):
+    ctx.execute("CREATE INDEX CONCURRENTLY idx_demo_id ON draft_items(id)")
+'''
+    )
+    (tmp_path / "0003_value.py").write_text(
+        '''def upgrade(ctx):
+    ctx.add_enum_value("demo_status", "published")
+    ctx.execute("CREATE TABLE published_items(status demo_status DEFAULT 'published')")
+    ctx.execute("SELECT 1/0")
+'''
+    )
+    with pytest.raises(Exception, match="division by zero"):
+        await apply_migrations(str(tmp_path), db.name)
+    assert await _index_exists(db.name, "idx_demo_id", dialect)
+    assert not await _table_exists(db.name, "published_items", dialect)
+    assert await execute_raw("SELECT 'published'::demo_status::text AS status", client=db) == [{"status": "published"}]
+    assert await get_applied_migrations(db.name) == ["0001_initial", "0002_index"]
+
+
+@pytest.mark.asyncio
+async def test_target_rolls_back_only_applied_files_after_target(empty_db, tmp_path):
+    from sway.migrations import get_applied_migrations, record_migration
+    from sway.migrations.executor import migrate_to
+
+    db, _ = empty_db
+    for name in ("0001_a", "0002_b", "0003_c", "0004_d"):
+        (tmp_path / f"{name}.py").write_text("def upgrade(ctx): pass\ndef downgrade(ctx): pass\n")
+    for name in ("0001_a", "0004_d", "0002_b"):
+        await record_migration(name, db.name)
+    assert await migrate_to(str(tmp_path), db.name, "0002", False, None) == ("rollback", ["0004_d"])
+    assert await get_applied_migrations(db.name) == ["0001_a", "0002_b"]
+    assert await migrate_to(str(tmp_path), db.name, "0002", False, None) == ("apply", [])
+
+
+@pytest.mark.asyncio
+async def test_adopt_squash_and_rollback_zero(empty_db, tmp_path):
+    from sway.migrations import get_applied_migrations, record_migration, squash_migrations
+    from sway.migrations.executor import migrate_to
+
+    db, _ = empty_db
+    (tmp_path / "0001_items.py").write_text(
+        "def upgrade(ctx):\n    ctx.create_table('items', [{'name': 'id', "
+        "'column_type': {'kind': 'big_integer'}, 'nullable': False, "
+        "'primary_key': True, 'unique': False}])\n"
+    )
+    await apply_migrations(str(tmp_path), db.name)
+    new = squash_migrations(tmp_path).new_file
+    assert new is not None
+    (tmp_path / "0002_later.py").write_text("def upgrade(ctx): pass\ndef downgrade(ctx): pass\n")
+    await record_migration("0002_later", db.name)
+    await record_migration(new.stem, db.name)
+    assert await apply_migrations(str(tmp_path), db.name) == []
+    assert await get_applied_migrations(db.name) == [new.stem, "0002_later"]
+    (tmp_path / "0003_feature.py").write_text(
+        'depends_on = "0001_items"\ndef upgrade(ctx): pass\ndef downgrade(ctx): pass\n'
+    )
+    assert await apply_migrations(str(tmp_path), db.name) == ["0003_feature"]
+    assert await migrate_to(str(tmp_path), db.name, "zero", False, None) == (
+        "rollback", ["0003_feature", "0002_later", new.stem]
+    )
+    assert await get_applied_migrations(db.name) == []
+
+
+@pytest.mark.asyncio
+async def test_waiting_runner_allows_concurrent_index(empty_db, tmp_path):
+    import asyncio
+
+    import psycopg
+
+    from sway.migrations.executor import MIGRATION_LOCK_KEY
+
+    db, _ = empty_db
+    (tmp_path / "0001_first.py").write_text("def upgrade(ctx): pass\n")
+    async with asyncio.timeout(15), asyncio.TaskGroup() as group:
+        async with await psycopg.AsyncConnection.connect(db.url, autocommit=True) as holder:
+            await holder.execute("CREATE TABLE posts(slug text)")
+            await holder.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
+            runner = group.create_task(apply_migrations(str(tmp_path), db.name))
+            while True:
+                result = await holder.execute(
+                    "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND pid <> pg_backend_pid() AND query LIKE 'SELECT pg%advisory_lock(%'"
+                )
+                if await result.fetchone():
+                    break
+                await asyncio.sleep(0.01)
+            await holder.execute("CREATE INDEX CONCURRENTLY idx_slug ON posts(slug)")
+            assert not runner.done()
+        assert await runner == ["0001_first"]

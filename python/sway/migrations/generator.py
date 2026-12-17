@@ -1,6 +1,7 @@
 """Generate Python migration files from operations."""
 
 import json
+import secrets
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -315,6 +316,10 @@ def _get_previous_migration(migrations_dir: str | Path) -> str | None:
     return existing[-1].stem if existing else None
 
 
+def _migration_suffix() -> str:
+    return secrets.token_hex(3)
+
+
 def generate_migration_file(
     operations: list[dict[str, Any]],
     migrations_dir: str | Path = "migrations",
@@ -341,7 +346,7 @@ def generate_migration_file(
         migration_infer_name(json.dumps(operations)) if name is None else name
     )
     migration_number = _get_next_migration_number(migrations_path)
-    filename = f"{migration_number}_{migration_name}.py"
+    filename = f"{migration_number}_{migration_name}_{_migration_suffix()}.py"
     filepath = migrations_path / filename
 
     # Generate upgrade code

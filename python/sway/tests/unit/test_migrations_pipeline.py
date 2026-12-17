@@ -1661,9 +1661,9 @@ async def test_hypertable_conversion_requires_atomic_batch(enum_first, readings_
     if not enum_first:
         ctx.execute("ALTER TYPE status ADD VALUE 'new'")
     with pytest.raises(RuntimeError, match="separate migration"):
-        await ctx._execute_collected_sql()
+        await ctx._execute_collected_sql(Mock(), Mock())
     assert ctx._sql_statements == []
-    assert not ctx._non_transactional_ddl
+    assert not ctx._enum_additions
     assert not ctx._requires_transaction
 
 
@@ -1683,13 +1683,13 @@ def readings_table():
 
 @pytest.fixture
 def bad_dimension_migrations(tmp_path, readings_table):
-    generate_migration_file(
+    initial = generate_migration_file(
         [{"type": "create_table", "table": readings_table}],
         tmp_path,
         "initial",
     )
     (tmp_path / "0002_bad_dimension.py").write_text(
-        'depends_on = "0001_initial"\n\n'
+        f'depends_on = "{initial.stem}"\n\n'
         "def upgrade(ctx):\n"
         '    ctx.execute("SELECT 1")\n'
         '    ctx.set_hypertable_state("readings", {"time_column": "observed"})\n'
@@ -1744,28 +1744,25 @@ def test_finish_migration_validates_pending_hypertable_state(readings_table, mon
 async def test_apply_migrations_rejects_invalid_hypertable_before_sql(
     bad_dimension_migrations, monkeypatch
 ):
-    from types import SimpleNamespace
+    from contextlib import asynccontextmanager
     from unittest.mock import AsyncMock
 
     from sway.migrations import executor
 
-    connection = SimpleNamespace(url="postgresql://localhost/test")
     release_lock = AsyncMock()
     execute_sql = AsyncMock()
     record = AsyncMock()
-    monkeypatch.setattr(executor, "ensure_migrations_table", AsyncMock())
-    monkeypatch.setattr(
-        executor, "get_applied_migrations", AsyncMock(return_value=["0001_initial"])
-    )
-    monkeypatch.setattr(
-        executor, "_get_connection_async", AsyncMock(return_value=connection)
-    )
-    monkeypatch.setattr(
-        executor, "_acquire_migration_lock", AsyncMock(return_value=(True, 123))
-    )
-    monkeypatch.setattr(executor, "_release_migration_lock", release_lock)
+
+    @asynccontextmanager
+    async def locked_history(db_alias, files):
+        try:
+            yield object(), [files[0].stem]
+        finally:
+            await release_lock()
+
+    monkeypatch.setattr(executor, "_locked_history", locked_history)
     monkeypatch.setattr(MigrationContext, "_execute_collected_sql", execute_sql)
-    monkeypatch.setattr(executor, "record_migration", record)
+    monkeypatch.setattr(executor, "_write_history", record)
 
     with pytest.raises(
         MigrationReplayError,
@@ -1775,7 +1772,7 @@ async def test_apply_migrations_rejects_invalid_hypertable_before_sql(
 
     execute_sql.assert_not_called()
     record.assert_not_called()
-    release_lock.assert_awaited_once_with(connection, "postgres", 123)
+    release_lock.assert_awaited_once_with()
 
 
 def test_hypertable_dimension_change_replays_and_downgrade_restores_original_key(tmp_path):
@@ -1882,7 +1879,7 @@ def test_migration_numbers_roll_over_numerically(tmp_path):
     assert _get_previous_migration(tmp_path) == first.stem
 
     second = generate_migration_file([], tmp_path, "aaa", depends_on=first.stem)
-    assert second.name == "10000_aaa.py"
+    assert second.stem.startswith("10000_aaa_")
     same_number = tmp_path / "10000_zzz.py"
     same_number.write_text("depends_on = None\n")
     assert _get_next_migration_number(tmp_path) == "10001"
@@ -1971,8 +1968,9 @@ def test_makemigrations_splits_enum_additions_from_hypertable_ddl(
     assert "Migration name: aaa_hypertable" in preview.output
     assert list_migration_files(tmp_path) == [initial]
 
-    first = tmp_path / f"10000_{enum_name}.py"
-    second = tmp_path / "10001_aaa_hypertable.py"
+    monkeypatch.setattr(generator, "_migration_suffix", lambda: "abc123")
+    first = tmp_path / f"10000_{enum_name}_abc123.py"
+    second = tmp_path / "10001_aaa_hypertable_abc123.py"
 
     def get_previous(directory):
         assert not first.exists(), "The split must pass the second dependency explicitly"
@@ -2082,3 +2080,41 @@ def test_hypertable_authored_helpers_reject_invalid_wire_types():
     with pytest.raises(ValueError, match="boolean"):
         ctx.set_hypertable_state("reading", {"time_column": "at", "migrate_data": "false"})
     assert ctx.get_collected_operations() == []
+
+
+@pytest.mark.asyncio
+async def test_overlapping_squashes_fail_before_database_access(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from sway.migrations import executor
+
+    for branch in ("left", "right"):
+        (tmp_path / f"0001_{branch}.py").write_text("replaces = ['0001_posts']\n")
+    connect = AsyncMock()
+    monkeypatch.setattr(executor, "_get_connection_async", connect)
+    with pytest.raises(ValueError, match="Keep only one squash"):
+        await executor.apply_migrations(str(tmp_path))
+    connect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_locked_history_polls_until_acquired(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from sway.migrations import executor
+
+    connection = AsyncMock()
+    connection.execute.return_value.fetchone.side_effect = [(False,), (True,)]
+    connection.execute.return_value.fetchall.return_value = [("0001_initial",)]
+    pool = MagicMock()
+    pool.connection.return_value.__aenter__.return_value = connection
+    monkeypatch.setattr(executor, "_get_connection_async", AsyncMock())
+    monkeypatch.setattr(executor, "_pool", lambda _: MagicMock(pool=pool))
+    monkeypatch.setattr(executor, "_LOCK_POLL_INTERVAL", 0)
+
+    async with executor._locked_history("default", []) as (_, history):
+        assert history == ["0001_initial"]
+    statements = [call.args[0] for call in connection.execute.await_args_list]
+    assert statements[:2] == ["SELECT pg_try_advisory_lock(%s)"] * 2
+    assert all("pg_advisory_lock(" not in sql for sql in statements)
+    assert statements[-1] == "SELECT pg_advisory_unlock(%s)"

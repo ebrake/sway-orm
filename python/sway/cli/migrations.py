@@ -1,8 +1,10 @@
 """Migration commands (makemigrations, migrate, showmigrations, sqlmigrate)."""
 
 import json
+import sys
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any
 lazy import asyncio
 
 import typer
@@ -15,8 +17,81 @@ from sway.cli.app import (
     require_databases,
 )
 lazy from sway.migrations.config import import_models
-lazy from sway.migrations.replay import MigrationReplayError
+lazy from sway.migrations.replay import MigrationReplayError, SchemaState, _replay_state
 lazy from sway.migrations.utils import list_migration_files
+
+
+def _confirm_renames(
+    state: SchemaState, current: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Prompt for each candidate. Replay confirmed changes before diffing FKs and indexes."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return []
+    renames: list[dict[str, Any]] = []
+    before = state.tables
+    after = current["tables"]
+    available = after.keys() - before.keys()
+    for old in sorted(before.keys() - after.keys()):
+        for new in sorted(available):
+            if typer.confirm(f"Did you rename table {old} to {new}?", default=False):
+                op = {"type": "rename_table", "old_name": old, "new_name": new}
+                state.apply_operation(op)
+                renames.append(op)
+                available.remove(new)
+                break
+
+    before = state.tables
+    for table in sorted(before.keys() & after.keys()):
+        existing = {f["name"]: f for f in before[table]["fields"]}
+        desired = {f["name"]: f for f in after[table]["fields"]}
+        available = desired.keys() - existing.keys()
+        for old in sorted(existing.keys() - desired.keys()):
+            for new in sorted(available):
+                if existing[old]["column_type"] != desired[new]["column_type"]:
+                    continue
+                if typer.confirm(
+                    f"Did you rename {table}.{old} to {table}.{new}?", default=False
+                ):
+                    op = {
+                        "type": "rename_column",
+                        "table": table,
+                        "old_name": old,
+                        "new_name": new,
+                    }
+                    state.apply_operation(op)
+                    renames.append(op)
+                    available.remove(new)
+                    break
+    return renames
+
+
+def _warn_destructive_changes(operations: list[dict[str, Any]]) -> None:
+    for op in operations:
+        kind = op["type"]
+        if kind in ("drop_table", "drop_column"):
+            target = (
+                op["name"] if kind == "drop_table" else f"{op['table']}.{op['field']}"
+            )
+            typer.secho(
+                f"WARNING: dropping {target} will delete its data. If this is a rename, "
+                "use rename_table or rename_column before applying the migration.",
+                fg=typer.colors.RED,
+                bold=True,
+                err=True,
+            )
+        if kind == "add_column":
+            field = op["field"]
+            if (
+                not field["nullable"]
+                and field.get("default") is None
+                and not field.get("auto_increment")
+            ):
+                typer.secho(
+                    f"WARNING: {op['table']}.{field['name']} is NOT NULL without a default. "
+                    "For a populated table, add it as nullable, backfill existing rows, then set NOT NULL.",
+                    fg=typer.colors.YELLOW,
+                    err=True,
+                )
 
 
 @app.command()
@@ -36,7 +111,6 @@ def makemigrations(
     from sway.migrations import (
         extract_current_schema,
         generate_migration_file,
-        replay_migrations,
     )
 
     # Load config
@@ -75,10 +149,10 @@ def makemigrations(
     migrations_path = ensure_migrations_dir(config.migrations_dir, dry_run=dry_run)
 
     if not migrations_path.exists():
-        old_schema = {"version": 1, "tables": {}}
+        state = SchemaState()
     else:
         try:
-            old_schema = replay_migrations(config.migrations_dir)
+            state = _replay_state(config.migrations_dir)
             migration_count = len(list_migration_files(migrations_path))
             typer.echo(f"   ✅ Replayed {migration_count} migration(s)")
         except MigrationReplayError as e:
@@ -93,10 +167,12 @@ def makemigrations(
     typer.echo()
     typer.echo("3️⃣  Computing diff...")
     try:
+        renames = _confirm_renames(state, current_schema)
         operations_json = migration_compute_diff(
-            json.dumps(old_schema), json.dumps(current_schema)
+            json.dumps(state.to_snapshot()), json.dumps(current_schema)
         )
-        operations = json.loads(operations_json)
+        operations = renames + json.loads(operations_json)
+        _warn_destructive_changes(operations)
 
         if not operations:
             typer.echo()
@@ -120,6 +196,8 @@ def makemigrations(
                 typer.echo(f"      - {op_type} {op['table']} {op['old']}")
             elif op_type == "create_table":
                 typer.echo(f"      - Create table: {op['table']['name']}")
+            elif op_type in ("rename_table", "rename_column"):
+                typer.echo(f"      - {op_type}: {op['old_name']} -> {op['new_name']}")
             elif op_type == "drop_table":
                 typer.echo(f"      - Drop table: {op['name']}")
             elif op_type == "add_column":
@@ -241,11 +319,7 @@ def migrate(
     Runs all migrations that haven't been applied yet.
     Specify migration name to migrate to a specific version.
     """
-    from sway.migrations import (
-        apply_migrations,
-        get_applied_migrations,
-        get_pending_migrations,
-    )
+    from sway.migrations.executor import migrate_to
 
     # Load config
     config = load_config_or_exit()
@@ -261,113 +335,22 @@ def migrate(
         )
         typer.echo()
 
-    async def run_migrate() -> tuple[str | None, list]:
-        from sway.migrations import get_migration_files, rollback_migrations
-
-        # Initialize database connection
+    async def run_migrate() -> tuple[str, list[str]]:
         await init_databases({db_alias: config.databases[db_alias]})
-
-        # Get current state
-        applied = await get_applied_migrations(db_alias)
-        all_migrations = get_migration_files(config.migrations_dir)
-
-        # If target specified, check if we need to rollback
-        if target:
-            # Special case: "zero" means rollback all migrations
-            if target.lower() == "zero":
-                if not applied:
-                    typer.secho("✨ No migrations to roll back", fg=typer.colors.GREEN)
-                    return "rollback", []
-
-                typer.echo(f"Rolling back all {len(applied)} migration(s)...")
-                typer.echo()
-
-                rolled_back = await rollback_migrations(
-                    steps=len(applied),
-                    migrations_dir=config.migrations_dir,
-                    db_alias=db_alias,
-                    fake=fake,
-                    extension_schema=config.extension_schema,
-                )
-                return "rollback", rolled_back
-
-            # Find target migration index
-            target_idx = -1
-            for i, m in enumerate(all_migrations):
-                if m.stem == target or m.stem.startswith(target):
-                    target_idx = i
-                    break
-
-            if target_idx == -1:
-                typer.secho(f"❌ Migration '{target}' not found", fg=typer.colors.RED)
-                return None, []
-
-            # Find current position (last applied migration)
-            current_idx = -1
-            for i, m in enumerate(all_migrations):
-                if m.stem in applied:
-                    current_idx = i
-
-            # If target is before current position, rollback
-            if target_idx < current_idx:
-                steps = current_idx - target_idx
-                typer.echo(f"Rolling back {steps} migration(s) to reach {target}...")
-                typer.echo()
-
-                rolled_back = await rollback_migrations(
-                    steps=steps,
-                    migrations_dir=config.migrations_dir,
-                    db_alias=db_alias,
-                    fake=fake,
-                    extension_schema=config.extension_schema,
-                )
-                return "rollback", rolled_back
-
-        # Forward migration
-        pending = get_pending_migrations(config.migrations_dir, applied)
-
-        if not pending:
-            typer.secho("✨ No pending migrations", fg=typer.colors.GREEN)
-            return "apply", []
-
-        # Filter pending if target specified
-        if target:
-            filtered = []
-            for m in pending:
-                filtered.append(m)
-                if m.stem == target or m.stem.startswith(target):
-                    break
-            pending = filtered
-
-        # Show what will be applied
-        typer.echo(f"Found {len(pending)} pending migration(s):")
-        for migration_path in pending:
-            typer.echo(f"  - {migration_path.stem}")
-
-        typer.echo()
-
-        # Apply migrations
-        if target:
-            typer.echo(f"Migrating to: {target}")
-        else:
-            typer.echo("Migrating to latest...")
-
-        applied_migrations = await apply_migrations(
-            migrations_dir=config.migrations_dir,
-            db_alias=db_alias,
-            target=target,
-            fake=fake,
-            extension_schema=config.extension_schema,
+        return await migrate_to(
+            config.migrations_dir, db_alias, target, fake, config.extension_schema
         )
-
-        return "apply", applied_migrations
 
     try:
         result = asyncio.run(run_migrate())
-        if result is None or result[0] is None:
-            raise typer.Exit(1)
-
         action, migrations = result
+        if not migrations:
+            message = (
+                "No migrations to roll back"
+                if action == "rollback"
+                else "No pending migrations"
+            )
+            typer.secho(f"✨ {message}", fg=typer.colors.GREEN)
 
         if migrations:
             typer.echo()
@@ -402,6 +385,7 @@ def showmigrations(
     Show list of all migrations with their status (applied/pending).
     """
     from sway.migrations import get_applied_migrations, get_migration_files
+    from sway.migrations.tracker import _resolve_history
 
     # Load config
     config = load_config_or_exit()
@@ -410,19 +394,20 @@ def showmigrations(
     typer.echo("📋 Migrations status:")
     typer.echo()
 
-    async def run_show() -> set[str]:
+    async def run_show() -> list[str]:
         # Initialize database connection
         await init_databases({db_alias: config.databases[db_alias]})
 
         # Get applied migrations
-        applied = await get_applied_migrations(db_alias)
-        return set(applied)
+        return await get_applied_migrations(db_alias)
 
     try:
-        applied_set = asyncio.run(run_show())
+        applied = asyncio.run(run_show())
 
         # Get all migration files
         all_migrations = get_migration_files(config.migrations_dir)
+        history, _ = _resolve_history(all_migrations, applied)
+        applied_set = set(history) & {file.stem for file in all_migrations}
 
         if not all_migrations:
             typer.secho("No migrations found", fg=typer.colors.YELLOW)
@@ -458,8 +443,8 @@ def sqlmigrate(
     """
     from sway.core import migration_to_sql
     from sway.migrations.context import MigrationContext
-    from sway.migrations.executor import replay_migrations_up_to
-    from sway.migrations.utils import load_migration_module
+    from sway.migrations.executor import _migration_index, replay_migrations_up_to
+    from sway.migrations.utils import list_migration_files, load_migration_module
 
     # Load config
     config = load_config_or_exit()
@@ -469,10 +454,12 @@ def sqlmigrate(
 
     try:
         # Find migration file
-        migration_path = Path(config.migrations_dir) / f"{name}.py"
-        if not migration_path.exists():
-            typer.secho(f"❌ Migration not found: {name}", fg=typer.colors.RED)
-            raise typer.Exit(1)
+        files = list_migration_files(config.migrations_dir)
+        try:
+            migration_path = files[_migration_index(files, name)]
+        except ValueError as exc:
+            typer.secho(f"❌ {exc}", fg=typer.colors.RED)
+            raise typer.Exit(1) from None
 
         # Import migration module
         module = load_migration_module(migration_path)
@@ -487,7 +474,7 @@ def sqlmigrate(
 
         operations = ctx.get_collected_operations()
 
-        if not operations:
+        if not operations and not ctx.has_raw_sql:
             typer.echo("-- No operations (empty migration)")
             return
 
@@ -537,8 +524,13 @@ def sqlmigrate(
         resolved = [
             with_extension_schema(op, config.extension_schema) for op in resolved
         ]
-        operations_json = json.dumps(resolved)
-        sql_statements = migration_to_sql(operations_json, config.dialect)
+        sql_statements: list[str] = []
+        for index, operation in enumerate(resolved):
+            sql_statements.extend(ctx._raw_sql.get(index, ()))
+            sql_statements.extend(
+                migration_to_sql(json.dumps([operation]), config.dialect)
+            )
+        sql_statements.extend(ctx._raw_sql.get(len(resolved), ()))
 
         # Print SQL
         typer.secho(f"-- Generated SQL ({config.dialect}):", fg=typer.colors.CYAN)
@@ -594,12 +586,11 @@ def squash(
     Squash the whole migration history into a single initial migration.
 
     Replays all migration files in memory, computes the final schema and
-    replaces the history with one 0001_<name>.py in the current format.
+    replaces the history with one 0001_<name>_<suffix>.py in the current format.
     Old files are deleted (version control is your backup). Manual SQL
     (ctx.execute) is NOT carried over — affected files are listed.
 
-    On already-deployed databases run `sway migrate --fake` afterwards to
-    record the new initial migration without executing it.
+    Run `sway migrate` to adopt a squash on a fully migrated database.
     """
     from sway.migrations.squash import squash_migrations
 
@@ -649,8 +640,6 @@ def squash(
             typer.echo(f"  • {fname}")
 
     typer.echo()
-    typer.echo("Next steps:")
-    typer.echo("  • fresh databases:    sway migrate")
     typer.echo(
-        "  • deployed databases: sway migrate --fake   (records 0001 without executing)"
+        "Run sway migrate to apply the baseline or adopt a fully applied history."
     )
