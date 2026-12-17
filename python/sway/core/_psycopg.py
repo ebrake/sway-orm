@@ -804,6 +804,15 @@ async def execute_in_transaction(pool_name: str, tx_id: int, ir_bytes: bytes) ->
         return await _query(connection, ir_bytes, native=False)
 
 
+async def execute_in_savepoint(pool_name: str, tx_id: int, ir_bytes: bytes) -> bytes:
+    # BEGIN has already run. Keep Psycopg's nested transaction (a savepoint)
+    # under the same lock as the statement, even when tasks share a handle.
+    async with _transaction(tx_id, pool_name) as connection:
+        with _database_errors():
+            async with connection.transaction():
+                return await _query(connection, ir_bytes, native=False)
+
+
 async def execute_rows_in_transaction(
     pool_name: str, tx_id: int, ir_bytes: bytes
 ) -> ResultSet:

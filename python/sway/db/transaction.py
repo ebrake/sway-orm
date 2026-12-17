@@ -90,6 +90,7 @@ lazy from sway.core import execute_rows_in_transaction as _execute_rows_in_trans
 lazy from sway.core import release_savepoint as _release_savepoint
 lazy from sway.core import rollback_to_savepoint as _rollback_to_savepoint
 lazy from sway.core import rollback_transaction as _rollback_transaction
+lazy from sway.core._psycopg import execute_in_savepoint as _execute_in_savepoint
 lazy from sway.core.wrapper import DatabaseError
 lazy from sway.queries._result_set import fetch_result
 
@@ -217,6 +218,16 @@ class AsyncTransaction:
                 raise TransactionTimeoutError(f"Transaction {tx_id} exceeded timeout")
         else:
             await _commit_transaction(tx_id)
+
+
+class _SavepointClient:
+    """Execute each statement in its own savepoint on the supplied transaction."""
+
+    def __init__(self, transaction: AsyncTransaction) -> None:
+        self._transaction = transaction
+
+    async def execute(self, ir: dict[str, Any]) -> bytes:
+        return await self._transaction._run(_execute_in_savepoint, ir)
 
 
 class AtomicTransactionContext:

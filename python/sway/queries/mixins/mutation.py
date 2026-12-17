@@ -512,6 +512,7 @@ class MutationMixin(Generic[TModel]):
                 query = query.on_conflict_do_nothing(columns=conflict_columns)
         result = await self._run_mutation(query, exec_client)
 
+        # A trigger can redirect a successful plain INSERT and return no row.
         inserted = inserted_alias is None
         hydrated = None
         owned = False

@@ -25,6 +25,7 @@
 - `update()`, `increment()` and `delete()` reject slices, explicit ordering, grouping and unions. Only filters that reference a related model require a primary key and use a subquery to match every column of the key. Write methods, including `bulk_update()` and `save()`, raise Sway exceptions for database failures.
 - Chained slices respect earlier bounds. `last()` rejects sliced queries. `count()` counts rows after slicing, grouping, `distinct()` and unions. It also counts extra rows from set-returning `RawSQL` annotations and takes no row locks. Chained unions retain every operand. Use `annotate()` for per-group aggregates. Terminal aggregates such as `sum()` reject `group_by()`.
 - PostgreSQL lowercases both sides of case-insensitive `LIKE` lookups, supporting nondeterministic collations and indexes on `lower(column)`.
+- `get_or_create()` protects the insert with a savepoint inside Sway transactions. After a unique or exclusion violation, it returns the matching row or re-raises the original error with its constraint details.
 - The Rust core ABI is now 10. Rebuild source checkouts with `make build-core-dev`.
 
 ## 1.4.1
