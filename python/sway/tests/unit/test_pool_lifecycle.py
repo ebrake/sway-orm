@@ -211,16 +211,19 @@ async def test_failed_rollback_still_closes_pool_and_resets_state(mock_pool):
 @pytest.mark.parametrize("command", ["migrate", "showmigrations"])
 @pytest.mark.parametrize("failed", [False, True])
 def test_cli_closes_pool_before_event_loop_exit(monkeypatch, tmp_path, command, failed):
+    from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
     from typer.testing import CliRunner
 
     import sway.cli.migrations as cli
     import sway.migrations as migrations
+    from sway.migrations import executor
 
     config = SimpleNamespace(
         databases={"cli": "postgresql://localhost/test"},
         migrations_dir=str(tmp_path),
+        extension_schema=None,
     )
     monkeypatch.setattr(cli, "load_config_or_exit", lambda: config)
     monkeypatch.setattr("sway.db.pool._init_pool", AsyncMock())
@@ -231,6 +234,13 @@ def test_cli_closes_pool_before_event_loop_exit(monkeypatch, tmp_path, command, 
     if failed:
         get_applied.side_effect = RuntimeError("history unavailable")
     monkeypatch.setattr(migrations, "get_applied_migrations", get_applied)
+
+    # migrate reads the history under the migration lock instead.
+    @asynccontextmanager
+    async def locked_history(db_alias, files):
+        yield object(), await get_applied(db_alias)
+
+    monkeypatch.setattr(executor, "_locked_history", locked_history)
     result = CliRunner().invoke(cli.app, [command, "--db-alias", "cli"])
     assert result.exit_code == int(failed), result.output
     get_applied.assert_awaited_once_with("cli")
