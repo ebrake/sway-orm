@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 
 use sea_query::ExprTrait;
-use sea_query::{Expr, Func, LikeExpr, SimpleExpr, Value};
+use sea_query::{Expr, LikeExpr, SimpleExpr, Value};
 use sway_codec::{Aggregate, AggregateOp, ColumnTypeSpec, Filter, FilterNode, JoinSpec};
 
 use super::array::{build_array_filter, ArrayOp};
-use super::pg_array::{out_of_range_element, pg_array_type, pg_compare_array};
+use super::pg_array::{is_type_path, out_of_range_element, pg_array_type, pg_compare_array};
 use super::render::{render, render_col};
 use crate::aggregate::build_aggregate_for_table;
 use crate::error::{QueryError, Result};
@@ -168,15 +168,29 @@ fn like_target(col: Expr, spec: &ColumnTypeSpec, dialect: Dialect) -> Expr {
     Expr::expr(render_col(template, &col, dialect))
 }
 
-fn like_expr(filter: &Filter, pattern: String) -> Result<LikeExpr> {
-    let expr = LikeExpr::new(pattern);
+// Only interpolate a complete identifier path, never arbitrary db_type SQL.
+fn pattern_collation(db_type: &str) -> Option<&str> {
+    for (offset, word) in db_type.match_indices(char::is_whitespace) {
+        let suffix = db_type[offset + word.len()..].trim_start();
+        let Some((keyword, name)) = suffix.split_once(char::is_whitespace) else {
+            continue;
+        };
+        if keyword.eq_ignore_ascii_case("collate") {
+            let name = name.trim();
+            return (is_type_path(name) && !name.contains([';', '\0'])).then_some(name);
+        }
+    }
+    None
+}
+
+fn like_escape(filter: &Filter) -> Result<Option<char>> {
     let Some(escape) = filter.escape.as_deref() else {
-        return Ok(expr);
+        return Ok(None);
     };
 
     let mut chars = escape.chars();
     match (chars.next(), chars.next()) {
-        (Some(ch), None) => Ok(expr.escape(ch)),
+        (Some(ch), None) => Ok(Some(ch)),
         _ => Err(QueryError::InvalidQuery(
             "LIKE escape requires a single character".into(),
         )),
@@ -245,82 +259,169 @@ pub(crate) fn build_filter_node_with_scope(
     aggregates: Option<&[Aggregate]>,
     dialect: Dialect,
 ) -> Result<SimpleExpr> {
-    match node {
-        FilterNode::Condition(filter) => apply_filter(
+    FilterScope {
+        columns: column_scope,
+        col_types,
+        db_types,
+        aggregates,
+        dialect,
+    }
+    .build(node)
+}
+
+/// When a compiled condition can be NULL, which decides how its negation
+/// keeps the rows for which it is unknown.
+enum Nulls {
+    /// Never NULL, so plain `NOT` negates it.
+    Never,
+    /// NULL only when this column is NULL, and never TRUE then.
+    WithColumn(SimpleExpr),
+    /// Possibly NULL for other reasons.
+    Unknown,
+}
+
+/// Everything a filter tree compiles against.
+#[derive(Clone, Copy)]
+struct FilterScope<'a> {
+    columns: ColumnScope<'a>,
+    col_types: Option<&'a HashMap<String, ColumnTypeSpec>>,
+    db_types: Option<&'a HashMap<String, String>>,
+    aggregates: Option<&'a [Aggregate]>,
+    dialect: Dialect,
+}
+
+impl FilterScope<'_> {
+    /// SQL that is TRUE exactly when `node` holds.
+    ///
+    /// Filters only reach WHERE and HAVING, where FALSE and NULL both drop
+    /// the row, so only the TRUE set has to be exact.
+    fn build(&self, node: &FilterNode) -> Result<SimpleExpr> {
+        match node {
+            FilterNode::Condition(filter) => self.condition(filter),
+            FilterNode::And { conditions } => self.combine(conditions, "AND", false),
+            FilterNode::Or { conditions } => self.combine(conditions, "OR", false),
+            FilterNode::Not { condition } => self.build_negated(condition),
+        }
+    }
+
+    /// SQL that is TRUE exactly when `node` is FALSE or NULL: an excluded
+    /// condition keeps the rows for which it is unknown.
+    ///
+    /// A subtree that is never NULL keeps a plain `NOT`. Otherwise the
+    /// negation moves down to the conditions (De Morgan), so each one keeps
+    /// an index-friendly form. A negated negation is the inner condition
+    /// itself, since every negation is TRUE or FALSE.
+    fn build_negated(&self, node: &FilterNode) -> Result<SimpleExpr> {
+        if self.never_null(node) {
+            return Ok(self.build(node)?.not());
+        }
+        match node {
+            FilterNode::Condition(filter) => {
+                let predicate = self.condition(filter)?;
+                Ok(match self.nulls(filter) {
+                    Nulls::Never => predicate.not(),
+                    Nulls::WithColumn(column) => predicate.not().or(column.is_null()),
+                    Nulls::Unknown => Expr::cust_with_exprs("(($1) IS NOT TRUE)", [predicate]),
+                })
+            }
+            FilterNode::And { conditions } => self.combine(conditions, "AND", true),
+            FilterNode::Or { conditions } => self.combine(conditions, "OR", true),
+            FilterNode::Not { condition } => self.build(condition),
+        }
+    }
+
+    /// `conditions` joined with `op`, or their negations joined with the
+    /// other operator.
+    fn combine(&self, conditions: &[FilterNode], op: &str, negated: bool) -> Result<SimpleExpr> {
+        let Some((first, rest)) = conditions.split_first() else {
+            return Err(QueryError::InvalidQuery(format!(
+                "{op} node must have at least one condition"
+            )));
+        };
+        let part = |node| {
+            if negated {
+                self.build_negated(node)
+            } else {
+                self.build(node)
+            }
+        };
+        let any = (op == "OR") != negated;
+        let mut result = part(first)?;
+        for node in rest {
+            let next = part(node)?;
+            result = if any {
+                result.or(next)
+            } else {
+                result.and(next)
+            };
+        }
+        Ok(result)
+    }
+
+    fn never_null(&self, node: &FilterNode) -> bool {
+        match node {
+            FilterNode::Condition(filter) => matches!(self.nulls(filter), Nulls::Never),
+            FilterNode::And { conditions } | FilterNode::Or { conditions } => {
+                conditions.iter().all(|node| self.never_null(node))
+            }
+            FilterNode::Not { condition } => self.never_null(condition),
+        }
+    }
+
+    fn condition(&self, filter: &Filter) -> Result<SimpleExpr> {
+        apply_filter(
             filter,
-            column_scope,
-            col_types,
-            db_types,
-            aggregates,
-            dialect,
-        ),
-        FilterNode::And { conditions } => {
-            if conditions.is_empty() {
-                return Err(QueryError::InvalidQuery(
-                    "AND node must have at least one condition".into(),
-                ));
-            }
-            let first = build_filter_node_with_scope(
-                &conditions[0],
-                column_scope,
-                col_types,
-                db_types,
-                aggregates,
-                dialect,
-            )?;
-            let mut result = first;
-            for cond in &conditions[1..] {
-                let next = build_filter_node_with_scope(
-                    cond,
-                    column_scope,
-                    col_types,
-                    db_types,
-                    aggregates,
-                    dialect,
-                )?;
-                result = result.and(next);
-            }
-            Ok(result)
+            self.columns,
+            self.col_types,
+            self.db_types,
+            self.aggregates,
+            self.dialect,
+        )
+    }
+
+    /// How `apply_filter`'s SQL for `filter` can be NULL.
+    ///
+    /// A comparison of the plain column with values that are not NULL is NULL
+    /// only when the column is. Aggregates, array operators and JSON columns
+    /// can be NULL otherwise. A NOT NULL column of the queried table makes the
+    /// comparison never NULL; a joined column can still be NULL from a LEFT
+    /// JOIN.
+    fn nulls(&self, filter: &Filter) -> Nulls {
+        let operator = filter.operator.as_str();
+        if matches!(operator, "IS NULL" | "IS NOT NULL") {
+            return Nulls::Never;
         }
-        FilterNode::Or { conditions } => {
-            if conditions.is_empty() {
-                return Err(QueryError::InvalidQuery(
-                    "OR node must have at least one condition".into(),
-                ));
-            }
-            let first = build_filter_node_with_scope(
-                &conditions[0],
-                column_scope,
-                col_types,
-                db_types,
-                aggregates,
-                dialect,
-            )?;
-            let mut result = first;
-            for cond in &conditions[1..] {
-                let next = build_filter_node_with_scope(
-                    cond,
-                    column_scope,
-                    col_types,
-                    db_types,
-                    aggregates,
-                    dialect,
-                )?;
-                result = result.or(next);
-            }
-            Ok(result)
+        let compares = matches!(
+            operator,
+            "=" | "!=" | ">" | ">=" | "<" | "<=" | "LIKE" | "ILIKE" | "IN" | "BETWEEN"
+        );
+        let col_name = filter.column.as_ref().unwrap_or(&filter.field);
+        let aggregate = self
+            .aggregates
+            .is_some_and(|aggs| aggs.iter().any(|a| a.alias.as_deref() == Some(col_name)));
+        if !compares || aggregate || has_nil(&filter.value) {
+            return Nulls::Unknown;
         }
-        FilterNode::Not { condition } => {
-            let inner = build_filter_node_with_scope(
-                condition,
-                column_scope,
-                col_types,
-                db_types,
-                aggregates,
-                dialect,
-            )?;
-            Ok(inner.not())
+        let column = resolve_column(self.columns.base_table, self.columns.joins, col_name, true);
+        if matches!(
+            column.lookup(self.col_types),
+            Some(ColumnTypeSpec::Json | ColumnTypeSpec::JsonBinary)
+        ) {
+            return Nulls::Unknown;
         }
+        if filter.not_null && column.join.is_none() {
+            return Nulls::Never;
+        }
+        Nulls::WithColumn(Expr::col(column.column_ref(self.columns.table)))
+    }
+}
+
+/// Whether a filter value is NULL or holds a NULL.
+fn has_nil(value: &rmpv::Value) -> bool {
+    match value {
+        rmpv::Value::Nil => true,
+        rmpv::Value::Array(items) => items.iter().any(has_nil),
+        _ => false,
     }
 }
 
@@ -408,15 +509,38 @@ fn apply_filter(
             let text = filter.value.as_str().ok_or_else(|| {
                 QueryError::InvalidQuery("LIKE operator requires string value".into())
             })?;
-            like_target(col, spec, dialect).like(like_expr(filter, text.to_string())?)
+            let mut pattern = LikeExpr::new(text);
+            if let Some(escape) = like_escape(filter)? {
+                pattern = pattern.escape(escape);
+            }
+            like_target(col, spec, dialect).like(pattern)
         }
         "ILIKE" => {
             let text = filter.value.as_str().ok_or_else(|| {
                 QueryError::InvalidQuery("ILIKE operator requires string value".into())
             })?;
-            let lowered = text.to_lowercase();
-            let lower_col = Func::lower(like_target(col, spec, dialect));
-            Expr::expr(lower_col).like(like_expr(filter, lowered)?)
+            // Nondeterministic collations support LIKE but reject ILIKE.
+            // Keep ESCAPE outside LOWER and let PostgreSQL fold both operands.
+            let target = like_target(col, spec, dialect);
+            let pattern = Expr::val(text.to_owned());
+            let pattern = match db_type.and_then(pattern_collation) {
+                Some(name) => {
+                    Expr::cust_with_exprs("$1 COLLATE $2", [pattern, Expr::cust(name.to_owned())])
+                }
+                None => pattern,
+            };
+            match like_escape(filter)? {
+                Some(ch) if ch.to_lowercase().ne([ch]) => {
+                    return Err(QueryError::InvalidQuery(
+                        "ILIKE escape character must not change case".into(),
+                    ));
+                }
+                Some(ch) => Expr::cust_with_exprs(
+                    "LOWER($1) LIKE LOWER($2) ESCAPE $3",
+                    [target, pattern, Expr::Constant(ch.into())],
+                ),
+                None => Expr::cust_with_exprs("LOWER($1) LIKE LOWER($2)", [target, pattern]),
+            }
         }
         "IN" => {
             if let rmpv::Value::Array(arr) = &filter.value {

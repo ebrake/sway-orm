@@ -32,6 +32,7 @@ fn filter(operator: &str, value: rmpv::Value) -> FilterNode {
         value,
         column: None,
         escape: None,
+        not_null: false,
     })
 }
 
@@ -271,6 +272,7 @@ fn joined_columns_use_their_own_db_type() {
                     value: arr(vec![1.into()]),
                     column: Some("a.tags".into()),
                     escape: None,
+                    not_null: false,
                 }),
             ],
         }),
@@ -284,12 +286,65 @@ fn joined_columns_use_their_own_db_type() {
 }
 
 #[test]
+fn ilike_only_collates_patterns_with_valid_identifier_paths() {
+    for (db_type, expected) in [
+        ("text", "$1"),
+        ("text COLLATE ci", "$1 COLLATE ci"),
+        (r#"text cOlLaTe "tr-x-icu""#, r#"$1 COLLATE "tr-x-icu""#),
+        ("text COLLATE ci; DROP TABLE posts", "$1"),
+        ("text COLLATE ci DESC", "$1"),
+        ("text COLLATE a..b", "$1"),
+    ] {
+        let ir = QueryIR {
+            table: "posts".into(),
+            column_db_types: Some(HashMap::from([("tags".into(), db_type.into())])),
+            filter_tree: Some(filter("ILIKE", s("I"))),
+            ..Default::default()
+        };
+        let (sql, _) = build_sql(&ir, Dialect::Postgres).unwrap();
+        assert!(
+            sql.ends_with(&format!(r#"LOWER("tags") LIKE LOWER({expected})"#)),
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn ilike_uses_joined_column_collation() {
+    let mut author = author_join();
+    author.alias = "a".into();
+    let ir = QueryIR {
+        table: "posts".into(),
+        joins: Some(vec![author]),
+        cols: Some(vec!["id".into()]),
+        column_db_types: Some(HashMap::from([(
+            "a.name".into(),
+            r#"text COLLATE pg_catalog."default""#.into(),
+        )])),
+        filter_tree: Some(FilterNode::Condition(Filter {
+            field: "name".into(),
+            operator: "ILIKE".into(),
+            value: s("I"),
+            column: Some("a.name".into()),
+            escape: Some("\\".into()),
+            not_null: false,
+        })),
+        ..Default::default()
+    };
+    let (sql, _) = build_sql(&ir, Dialect::Postgres).unwrap();
+    assert!(
+        sql.contains(r#"LOWER("a"."name") LIKE LOWER($1 COLLATE pg_catalog."default") ESCAPE "#),
+        "{sql}"
+    );
+}
+
+#[test]
 fn having_uses_the_aggregate_not_a_same_named_column() {
     // `tags` is both a JSON array column with an override and the alias of
     // MAX("name"): the HAVING condition is on the aggregate.
     for (operator, expected) in [
         ("LIKE", r#"MAX("name") LIKE $1"#),
-        ("ILIKE", r#"LOWER(MAX("name")) LIKE $1"#),
+        ("ILIKE", r#"LOWER(MAX("name")) LIKE LOWER($1 COLLATE ci)"#),
         ("=", r#"MAX("name") = $1"#),
     ] {
         let ir = QueryIR {
@@ -299,7 +354,10 @@ fn having_uses_the_aggregate_not_a_same_named_column() {
                 "tags".into(),
                 array_of(ColumnTypeSpec::Json),
             )])),
-            column_db_types: Some(HashMap::from([("tags".into(), "JSONB[]".into())])),
+            column_db_types: Some(HashMap::from([
+                ("tags".into(), "JSONB[]".into()),
+                ("name".into(), "text COLLATE ci".into()),
+            ])),
             aggregates: Some(vec![Aggregate {
                 op: AggregateOp::Max,
                 field: Some("name".into()),
@@ -347,6 +405,7 @@ fn having_ir(
             value,
             column: None,
             escape: None,
+            not_null: false,
         })),
         aggregates: Some(vec![agg]),
         ..Default::default()
@@ -388,6 +447,7 @@ fn joined_grouped_aggregate_omits_related_columns() {
         value: s("Alice"),
         column: Some("author.name".into()),
         escape: None,
+        not_null: false,
     }));
     ir.order_by = Some(vec![("n".into(), "DESC".into())]);
 
@@ -1081,6 +1141,7 @@ fn filters_resolve_joined_columns_outside_the_projection() {
             operator: "=".into(),
             value: "active".into(),
             escape: None,
+            not_null: false,
         })),
         ..Default::default()
     };
@@ -1100,6 +1161,7 @@ fn filters_keep_dotted_base_columns_literal() {
             operator: "=".into(),
             value: 2.into(),
             escape: None,
+            not_null: false,
         })),
         ..Default::default()
     };
@@ -1132,6 +1194,7 @@ fn qualified_filters_render_table_and_column() {
             operator: "=".into(),
             value: 2.into(),
             escape: None,
+            not_null: false,
         })),
         ..Default::default()
     };
@@ -1252,6 +1315,7 @@ fn qualified_base_filter_prefers_bare_enum_hint_and_keeps_dotted_columns_literal
                 operator: "=".into(),
                 value: s("draft"),
                 escape: None,
+                not_null: false,
             })),
             ..Default::default()
         };
@@ -1263,4 +1327,127 @@ fn qualified_base_filter_prefers_bare_enum_hint_and_keeps_dotted_columns_literal
             "{sql}"
         );
     }
+}
+
+#[test]
+fn joined_mutations_select_keys_and_bind_the_joined_filter() {
+    for op in [Operation::Update, Operation::Delete] {
+        let mut ir = QueryIR {
+            op,
+            table: "posts".into(),
+            mutation_keys: vec!["post_key".into()],
+            joins: Some(vec![author_join()]),
+            filter_tree: Some(FilterNode::Condition(Filter {
+                field: "status".into(),
+                column: Some("author.status".into()),
+                operator: "=".into(),
+                value: "active".into(),
+                escape: None,
+                not_null: false,
+            })),
+            ..Default::default()
+        };
+        if ir.op == Operation::Update {
+            ir.values = Some(HashMap::from([("views".into(), 5.into())]));
+        }
+        let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
+        assert!(
+            sql.contains(
+                r#"WHERE "post_key" IN (SELECT "posts"."post_key" FROM "posts" LEFT JOIN"#
+            ),
+            "{sql}"
+        );
+        assert!(
+            sql.ends_with(&format!(r#"WHERE "author"."status" = ${})"#, params.len())),
+            "{sql}"
+        );
+        ir.mutation_keys.push("tenant".into());
+        let (sql, _) = build_sql(&ir, Dialect::Postgres).unwrap();
+        assert!(
+            sql.contains(
+                r#"WHERE ("post_key", "tenant") IN (SELECT "posts"."post_key", "posts"."tenant""#
+            ),
+            "{sql}"
+        );
+        ir.mutation_keys.clear();
+        assert!(build_sql(&ir, Dialect::Postgres).is_err());
+        ir.joins = None;
+        ir.limit = Some(1);
+        assert!(build_sql(&ir, Dialect::Postgres).is_err());
+    }
+}
+
+#[test]
+fn count_keeps_mixed_union_order_and_branch_parameters() {
+    let branch = |value| QueryIR {
+        table: "posts".into(),
+        cols: Some(vec!["id".into()]),
+        filter_tree: Some(filter("=", s(value))),
+        ..Default::default()
+    };
+    let ir = QueryIR {
+        count: Some(true),
+        union_query: Some(Box::new(branch("second"))),
+        union_tail: vec![(true, branch("third"))],
+        ..branch("first")
+    };
+    let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
+    assert!(
+        sql.starts_with(r#"SELECT COUNT(*) AS "_count" FROM (SELECT"#),
+        "{sql}"
+    );
+    assert!(sql.find(" UNION ").unwrap() < sql.find(" UNION ALL ").unwrap());
+    assert_eq!(params.len(), 3);
+}
+
+#[test]
+fn counts_lock_no_rows() {
+    let locked = |value| QueryIR {
+        table: "posts".into(),
+        cols: Some(vec!["id".into()]),
+        filter_tree: Some(filter("=", s(value))),
+        lock: Some(LockType::Update),
+        ..Default::default()
+    };
+    let distinct = QueryIR {
+        count: Some(true),
+        distinct: Some(true),
+        ..locked("a")
+    };
+    let sliced = QueryIR {
+        count: Some(true),
+        limit: Some(5),
+        lock: Some(LockType::Share),
+        ..locked("a")
+    };
+    let union = QueryIR {
+        count: Some(true),
+        union_query: Some(Box::new(locked("b"))),
+        union_tail: vec![(true, locked("c"))],
+        ..locked("a")
+    };
+    for ir in [distinct, sliced, union] {
+        let (sql, _) = build_sql(&ir, Dialect::Postgres).unwrap();
+        assert!(
+            sql.starts_with(r#"SELECT COUNT(*) AS "_count" FROM (SELECT"#),
+            "{sql}"
+        );
+        assert!(!sql.contains(" FOR "), "{sql}");
+    }
+    // A plain count keeps its single COUNT(*), as before.
+    let (sql, _) = build_sql(
+        &QueryIR {
+            count: Some(true),
+            ..locked("a")
+        },
+        Dialect::Postgres,
+    )
+    .unwrap();
+    assert_eq!(
+        sql,
+        r#"SELECT COUNT(*) AS "_count" FROM "posts" WHERE "tags" = $1"#
+    );
+    // Selecting the rows keeps the lock.
+    let (sql, _) = build_sql(&locked("a"), Dialect::Postgres).unwrap();
+    assert!(sql.ends_with(" FOR UPDATE"), "{sql}");
 }

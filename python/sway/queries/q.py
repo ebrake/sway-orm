@@ -150,9 +150,15 @@ class Q:
                 value,
                 column_meta,
             )
-            if qualified_column is not None:
-                for cond in field_conditions:
+            # A LEFT JOIN can make a NOT NULL column NULL. A primary key is
+            # NOT NULL even when its annotation allows None.
+            not_null = not resolved.joins and (
+                not column_meta.nullable or column_meta.primary_key
+            )
+            for cond in field_conditions:
+                if qualified_column is not None:
                     cond.column = qualified_column
+                cond.not_null = not_null
             conditions.extend([c.to_ir() for c in field_conditions])
 
         if not conditions:

@@ -21,8 +21,7 @@ class DebugMixin(Generic[TModel]):
 
     # These attributes are defined in the base Query class
     model_class: type[TModel]
-    _union_query: Query | None
-    _union_all: bool
+    _unions: list[tuple[bool, Query]]
 
     def _clone(self) -> Self:
         """Must be implemented by the main Query class."""
@@ -131,8 +130,7 @@ class DebugMixin(Generic[TModel]):
             combined = active.union(premium)
         """
         clone = self._clone()
-        clone._union_query = other_query
-        clone._union_all = False
+        clone._unions.append((False, other_query))
         return clone
 
     def union_all(self, other_query: Query) -> Self:
@@ -148,6 +146,5 @@ class DebugMixin(Generic[TModel]):
             combined = q1.union_all(q2)
         """
         clone = self._clone()
-        clone._union_query = other_query
-        clone._union_all = True
+        clone._unions.append((True, other_query))
         return clone

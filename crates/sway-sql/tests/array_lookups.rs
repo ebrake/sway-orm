@@ -64,6 +64,7 @@ impl Lookup {
                 value: self.value.clone(),
                 column: self.column.map(Into::into),
                 escape: None,
+                not_null: false,
             })),
             ..Default::default()
         }
@@ -422,5 +423,8 @@ fn negation_wraps_the_whole_predicate() {
         condition: Box::new(ir.filter_tree.take().unwrap()),
     });
     let (sql, _) = build_sql(&ir, Dialect::Postgres).unwrap();
-    assert!(sql.contains(r#"NOT (("tags" @> $1::TEXT[]))"#), "{sql}");
+    assert!(
+        sql.contains(r#"(("tags" @> $1::TEXT[])) IS NOT TRUE"#),
+        "{sql}"
+    );
 }

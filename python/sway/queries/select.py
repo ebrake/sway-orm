@@ -51,6 +51,7 @@ Example:
     # {"table": "user", "columns": [...], "col_types": {"id": "int", ...}, ...}
 """
 
+from collections.abc import Iterator
 from typing import Any, Generic, Self, TypeVar
 
 from sway.core import ir
@@ -58,7 +59,7 @@ from sway.models.lookups import _resolve_related_field
 from sway.models.utils import _unwrap_optional
 from sway.queries.base import _model_key
 from sway.queries.expressions import (
-    F,
+    _coerce_expression,
     _is_scalar_annotation,
     _map_expression_columns,
     _resolve_column_name,
@@ -77,6 +78,16 @@ from sway.queries.mixins.joining import _POSTGRES_IDENTIFIER_BYTES
 lazy from sway.models.base import _AGGREGATE_DESTINATION_KINDS, Model
 
 TModel = TypeVar("TModel", bound="Model")
+
+
+def _contains_raw_sql(node: Any) -> bool:
+    if isinstance(node, list):
+        return any(_contains_raw_sql(arg) for arg in node)
+    if not isinstance(node, dict) or node.get("type") == "value":
+        return False
+    return node.get("type") == "raw" or any(
+        _contains_raw_sql(child) for child in node.values()
+    )
 
 
 class Query(
@@ -122,8 +133,7 @@ class Query(
         self._group_by_fields: list[str] = []
         self._having: ir.FilterNode | None = None
         # Union state
-        self._union_query: Query | None = None
-        self._union_all: bool = False
+        self._unions: list[tuple[bool, Query]] = []
         # Locking state (FOR UPDATE / FOR SHARE)
         self._lock_type: str | None = None
         # Shortcut query flags (count / exists)
@@ -153,8 +163,7 @@ class Query(
         clone._group_by_fields = list(self._group_by_fields)
         clone._having = self._having
         # Union
-        clone._union_query = self._union_query
-        clone._union_all = self._union_all
+        clone._unions = list(self._unions)
         # Locking
         clone._lock_type = self._lock_type
         # Shortcut flags
@@ -290,22 +299,25 @@ class Query(
                 self._compute_join_descriptors(path, specs)
         return specs
 
+    def _branches(self) -> Iterator[Query[Any]]:
+        yield self
+        for _, branch in self._unions:
+            yield from branch._branches()
+
     def _union_join_paths(self) -> tuple[str, ...]:
         """Collect shared relation paths in projection order for a UNION."""
         paths: dict[str, None] = {}
-        branch: Query[Any] | None = self
-        while branch is not None:
+        for branch in self._branches():
             if branch.model_class is not self.model_class or branch._is_grouped():
                 return ()
             paths.update(dict.fromkeys(branch._own_join_specs()))
-            branch = branch._union_query
         return tuple(paths)
 
     def _planned_join_specs(
         self, paths: tuple[str, ...] | None = None
     ) -> dict[str, _JoinDescriptor]:
         specs = self._own_join_specs()
-        if paths is None and self._union_query is not None:
+        if paths is None and self._unions:
             paths = self._union_join_paths()
         if not paths:
             return specs
@@ -383,6 +395,57 @@ class Query(
             restored[alias] = label
         return labels, restored
 
+    def _primary_key_columns(self) -> tuple[str, ...]:
+        meta = self.model_class._db_meta
+        return meta.primary_key or ((meta.pk_column,) if meta.pk_column else ())
+
+    def _mutation_scope(self) -> dict[str, Any]:
+        if self._limit_value is not None or self._offset_value is not None:
+            raise ValueError("Cannot mutate a sliced query (limit or offset)")
+        if self._order_by_fields:
+            raise ValueError("Cannot mutate an ordered query")
+        if self._unions or self._is_grouped() or self._having:
+            raise ValueError("Cannot mutate a union or grouped query")
+        if not self._join_specs or not self._filter_tree:
+            return {}
+        aliases: set[str] = set()
+        nodes = [self._filter_tree]
+        while nodes:
+            node = nodes.pop()
+            if node["type"] == "condition":
+                prefix, dot, _ = (
+                    node.get("column") or node.get("field") or ""
+                ).partition(".")
+                if dot:
+                    aliases.add(prefix)
+            elif node["type"] == "not":
+                nodes.append(node["condition"])
+            else:
+                nodes.extend(node["conditions"])
+
+        # Parents precede children, so walk backwards to include each ancestor.
+        paths: set[str] = set()
+        for spec in reversed(self._join_specs):
+            if spec.alias in aliases or spec.path in paths:
+                paths.add(spec.path)
+                if spec.parent_path:
+                    paths.add(spec.parent_path)
+        joins = [spec for spec in self._join_specs if spec.path in paths]
+        if not joins:
+            return {}
+
+        keys = self._primary_key_columns()
+        if not keys:
+            raise ValueError("Joined mutations require a primary key")
+        return {
+            "joins": self._join_specs_to_ir(joins),
+            "project_joins": False,
+            "mutation_keys": list(keys),
+            "column_types": self._column_types_for_query(joins),
+            "bind_types": self._bind_types_for_query(joins),
+            "column_db_types": self._column_db_types_for_query(joins),
+        }
+
     def _column_types_for_query(
         self, join_specs: list[_JoinDescriptor]
     ) -> dict[str, dict] | None:
@@ -453,14 +516,43 @@ class Query(
         """Convert query to IR format for Rust execution."""
         return self._build_ir(for_models=self._result_mode is None)
 
+    def _rows_are_unique(self) -> bool:
+        """Forward FK joins preserve uniqueness when the full base key is selected."""
+        if self._unions or self._is_grouped():
+            return False
+        keys = self._primary_key_columns()
+        if not keys:
+            return False
+        # Set-returning SQL can repeat a base key in the projection.
+        if any(
+            _contains_raw_sql(_coerce_expression(obj)._expr)
+            for alias, obj in self._annotations.items()
+            if self._selected_fields is None or alias in self._selected_fields
+        ):
+            return False
+        if self._selected_fields is None or self._will_append_pk(
+            for_models=self._result_mode is None
+        ):
+            return True
+        columns = {self._column_for_field(field) for field in self._selected_fields}
+        return all(key in columns for key in keys)
+
+    def _will_append_pk(self, *, for_models: bool) -> bool:
+        pk_column = self.model_class._db_meta.pk_column
+        return (
+            for_models
+            and pk_column is not None
+            and self._primary_key_columns() == (pk_column,)
+            and self._can_append_pk(pk_column)
+        )
+
     def _can_append_pk(self, pk_column: str) -> bool:
         """Check whether every UNION branch can add the same key column.
 
         Annotated branches are ineligible: aggregates replace the selected
         columns in SQL, so only some branches would gain the key.
         """
-        branch: Query[Any] | None = self
-        while branch is not None:
+        for branch in self._branches():
             if (
                 branch.model_class is not self.model_class
                 or branch._selected_fields is None
@@ -472,15 +564,13 @@ class Query(
                 )
             ):
                 return False
-            branch = branch._union_query
         return True
 
     def _union_projects_joins(
         self, for_models: bool, *, append_pk: bool = False
     ) -> bool:
         """Check whether every UNION branch can project its joined columns."""
-        branch: Query[Any] | None = self
-        while branch is not None:
+        for branch in self._branches():
             if branch._selected_fields is not None:
                 if not for_models:
                     return False
@@ -495,7 +585,6 @@ class Query(
                     )
                 ):
                     return False
-            branch = branch._union_query
         return True
 
     def _aggregate_annotations(self) -> dict[str, Any]:
@@ -506,11 +595,9 @@ class Query(
         }
 
     def _has_aggregate_annotations(self) -> bool:
-        branch: Query[Any] | None = self
-        while branch is not None:
+        for branch in self._branches():
             if branch._aggregate_annotations():
                 return True
-            branch = branch._union_query
         return False
 
     def _build_ir(
@@ -545,12 +632,10 @@ class Query(
         fields = self._projection_fields()
         pk_column = self.model_class._db_meta.pk_column
         if append_pk is None:
-            append_pk = (
-                for_models and pk_column is not None and self._can_append_pk(pk_column)
-            )
+            append_pk = self._will_append_pk(for_models=for_models)
         if project_joins is None:
             project_joins = self._union_projects_joins(for_models, append_pk=append_pk)
-        if union_join_paths is None and self._union_query is not None:
+        if union_join_paths is None and self._unions:
             union_join_paths = self._union_join_paths() if project_joins else ()
         join_specs = self._planned_join_specs(union_join_paths)
         emitted_annotations = (
@@ -588,11 +673,7 @@ class Query(
                 projected_group_key = field in self._group_by_fields and (
                     bool(aggregate_annotations) or field in fields
                 )
-                if (
-                    not project_joins
-                    and self._union_query is not None
-                    and not projected_group_key
-                ):
+                if not project_joins and self._unions and not projected_group_key:
                     raise ValueError(
                         "ordering a union by a related field needs the default projection"
                     )
@@ -664,7 +745,7 @@ class Query(
             annotations_ir = []
             for alias in emitted_annotations:
                 obj = scalar_annotations[alias]
-                node = obj._expression._expr if isinstance(obj, F) else obj._expr
+                node = _coerce_expression(obj)._expr
                 annotations_ir.append(
                     {
                         "alias": alias,
@@ -709,16 +790,21 @@ class Query(
                 else:
                     destination_kinds[alias] = kind
 
-        # Build union IR recursively
-        union_ir = None
-        if self._union_query is not None:
-            union_ir = self._union_query._build_ir(
-                for_models=for_models,
-                append_pk=append_pk,
-                project_joins=project_joins,
-                union_join_paths=union_join_paths,
-                result_kinds=result_kinds,
+        # Keep chained operations in order. A union supplied as a right-hand
+        # operand remains a nested query with its own ordering and limits.
+        unions = [
+            (
+                all_rows,
+                branch._build_ir(
+                    for_models=for_models,
+                    append_pk=append_pk,
+                    project_joins=project_joins,
+                    union_join_paths=union_join_paths,
+                    result_kinds=result_kinds,
+                ),
             )
+            for all_rows, branch in self._unions
+        ]
 
         return ir.build_select_ir(
             table=table_name,
@@ -750,8 +836,9 @@ class Query(
             annotations=annotations_ir,
             lock=self._lock_type,
             pk_column=pk_column if join_specs else None,
-            union_query=union_ir,
-            union_all=self._union_all or None,
+            union_query=unions[0][1] if unions else None,
+            union_all=True if unions and unions[0][0] else None,
+            union_tail=unions[1:],
             count=self._count or None,
             exists=self._exists or None,
         )

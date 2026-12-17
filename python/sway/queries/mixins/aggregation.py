@@ -45,8 +45,14 @@ class AggregationMixin(Generic[TModel]):
     _offset_value: int | None
     _order_by_fields: list[tuple[str, str]]
     _count: bool
+    _distinct: bool
+    _selected_fields: list[str] | None
 
     def _clone(self) -> Self:
+        """Must be implemented by the main Query class."""
+        raise NotImplementedError
+
+    def _rows_are_unique(self) -> bool:
         """Must be implemented by the main Query class."""
         raise NotImplementedError
 
@@ -203,6 +209,11 @@ class AggregationMixin(Generic[TModel]):
         client: SupportsExecute | None = None,
     ) -> Any:
         """Execute an aggregate query and return the result."""
+        if self._group_by_fields:
+            raise ValueError(
+                "Terminal aggregates cannot follow group_by(). "
+                "Use annotate() to return one result per group."
+            )
         exec_client = await _resolve_execution_client(using, client)
 
         # Build aggregate query (without limit/offset/order)
@@ -307,9 +318,11 @@ class AggregationMixin(Generic[TModel]):
         # Clone query with count flag — goes through to_ir() so col_types
         # and all other IR fields are included automatically.
         clone = self._clone()
+        if clone._distinct and clone._rows_are_unique():
+            clone._distinct = False
+        if clone._group_by_fields and clone._selected_fields is None:
+            clone._selected_fields = list(clone._group_by_fields)
         clone._count = True
-        clone._limit_value = None
-        clone._offset_value = None
         clone._order_by_fields = []
         query_ir = clone.to_ir()
 

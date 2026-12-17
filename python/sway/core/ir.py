@@ -79,8 +79,13 @@ def filter_condition(
     *,
     column: str | None = None,
     escape: str | None = None,
+    not_null: bool = False,
 ) -> FilterNode:
-    """Create a simple condition node."""
+    """Create a simple condition node.
+
+    ``not_null`` marks a NOT NULL column of the queried table, so a negation
+    of the condition needs no NULL check.
+    """
     payload: FilterNode = {
         "type": "condition",
         "field": field,
@@ -91,6 +96,8 @@ def filter_condition(
         payload["column"] = column
     if escape is not None:
         payload["escape"] = escape
+    if not_null:
+        payload["not_null"] = True
     return payload
 
 
@@ -154,6 +161,7 @@ def build_select_ir(
     lock: str | None = None,
     pk_column: str | None = None,
     union_query: dict[str, Any] | None = None,
+    union_tail: Sequence[tuple[bool, dict[str, Any]]] = (),
     union_all: bool | None = None,
 ) -> dict[str, Any]:
     """Build a SELECT query IR payload.
@@ -245,6 +253,8 @@ def build_select_ir(
         payload["pk_column"] = pk_column
     if union_query is not None:
         payload["union_query"] = union_query
+    if union_tail:
+        payload["union_tail"] = list(union_tail)
     if union_all is not None:
         payload["union_all"] = union_all
     return payload

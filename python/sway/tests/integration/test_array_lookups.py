@@ -188,16 +188,16 @@ class TestArrayLookups:
             db, Q(tags__contains=["rust"]) & Q(scores__contains=[2])
         ) == {"full"}
 
-        # SQL NULL arrays stay unknown under negation; non-array JSON is false.
+        # Negation retains SQL NULL arrays and non-matching JSON.
         rows = await ArrayDoc.exclude(tags__contains=["rust"]).all(
             using=db.name
         )
-        assert {row.name for row in rows} == {"empty"}
+        assert {row.name for row in rows} == {"empty", "nulls"}
         rows = await ArrayDoc.exclude(payload__contains=["x"]).all(
             using=db.name
         )
         assert {row.name for row in rows} == {"empty", "nulls", "dupes"}
-        assert await _names(db, ~Q(scores__overlap=[1])) == {"empty"}
+        assert await _names(db, ~Q(scores__overlap=[1])) == {"empty", "nulls"}
 
     @pytest.mark.asyncio
     async def test_count_and_exists(self, db):

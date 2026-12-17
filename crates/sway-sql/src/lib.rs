@@ -185,6 +185,7 @@ mod tests {
             value,
             column: None,
             escape: None,
+            not_null: false,
         })
     }
 
@@ -201,6 +202,7 @@ mod tests {
             value,
             column: Some(column.into()),
             escape: None,
+            not_null: false,
         })
     }
 
@@ -216,6 +218,7 @@ mod tests {
             value,
             column: None,
             escape: Some(escape.into()),
+            not_null: false,
         })
     }
 
@@ -371,15 +374,15 @@ mod tests {
         let ir = QueryIR {
             table: "articles".into(),
             cols: Some(vec!["id".into()]),
-            filter_tree: Some(filter_cond("title", "ILIKE", rmpv_str("%rust%"))),
+            filter_tree: Some(filter_cond("title", "ILIKE", rmpv_str("%İRust%"))),
             ..Default::default()
         };
         let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
-        assert!(sql.to_uppercase().contains("LIKE"));
+        assert!(sql.contains(r#"LOWER("title") LIKE LOWER($1)"#), "{sql}");
         assert!(!sql.contains("ESCAPE"));
         assert_eq!(params.len(), 1);
         match &params[0] {
-            Value::String(Some(val)) => assert_eq!(val.as_str(), "%rust%"),
+            Value::String(Some(val)) => assert_eq!(val.as_str(), "%İRust%"),
             other => panic!("unexpected parameter value {other:?}"),
         }
     }
@@ -1397,6 +1400,41 @@ mod tests {
     }
 
     #[test]
+    fn test_count_scalar_annotations() {
+        use sway_codec::{Annotation, ScalarExpr};
+
+        let count_sql = |expr| {
+            let ir = QueryIR {
+                table: "users".into(),
+                count: Some(true),
+                annotations: Some(vec![Annotation {
+                    alias: "step".into(),
+                    expr,
+                }]),
+                ..Default::default()
+            };
+            build_sql(&ir, Dialect::Postgres).unwrap().0
+        };
+        let raw = ScalarExpr::Raw {
+            sql: "generate_series(1, 2)".into(),
+        };
+        let column = ScalarExpr::Column { name: "id".into() };
+        let nested = ScalarExpr::Func {
+            name: "coalesce".into(),
+            args: vec![raw.clone(), column.clone()],
+        };
+        for expr in [raw, nested] {
+            let sql = count_sql(expr);
+            assert!(sql.contains(" FROM (SELECT "), "{sql}");
+            assert!(sql.ends_with(r#") AS "_rows""#), "{sql}");
+        }
+        assert_eq!(
+            count_sql(column),
+            r#"SELECT COUNT(*) AS "_count" FROM "users""#
+        );
+    }
+
+    #[test]
     fn test_count_without_distinct() {
         let ir = QueryIR {
             table: "users".into(),
@@ -1414,19 +1452,37 @@ mod tests {
 
     #[test]
     fn postgres_string_lookups_preserve_escape() {
+        for (operator, expected) in [
+            ("LIKE", r#""title" LIKE $1 ESCAPE "#),
+            ("ILIKE", r#"LOWER("title") LIKE LOWER($1) ESCAPE "#),
+        ] {
+            let ir = QueryIR {
+                table: "articles".into(),
+                filter_tree: Some(filter_with_escape(
+                    "title",
+                    operator,
+                    rmpv_str(r"%snake\_case%"),
+                    "\\",
+                )),
+                ..Default::default()
+            };
+            let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
+            assert!(sql.contains(expected), "{sql}");
+            assert_eq!(params.len(), 1);
+        }
+    }
+
+    #[test]
+    fn ilike_rejects_case_changing_escape() {
         let ir = QueryIR {
             table: "articles".into(),
-            filter_tree: Some(filter_with_escape(
-                "title",
-                "LIKE",
-                rmpv_str(r"%snake\_case%"),
-                "\\",
-            )),
+            filter_tree: Some(filter_with_escape("title", "ILIKE", rmpv_str("X_"), "X")),
             ..Default::default()
         };
-        let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
-        assert!(sql.contains("LIKE") && sql.contains("ESCAPE"), "{sql}");
-        assert_eq!(params.len(), 1);
+        assert!(matches!(
+            build_sql(&ir, Dialect::Postgres),
+            Err(crate::QueryError::InvalidQuery(message)) if message.contains("must not change case")
+        ));
     }
 
     // ── bind_types: binding-only hints for columns without a column spec ──

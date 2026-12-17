@@ -24,7 +24,7 @@ from pydantic import TypeAdapter
 from typing_extensions import TypeForm  # noqa: UP035
 
 from sway._msgpack import msgpack
-from sway.core import ir
+from sway.core import ir, wrapper
 from sway.core.types import serialize_value
 from sway.exceptions import ManagerError, UnsupportedServerVersionError
 from sway.models.db_schema import (
@@ -67,6 +67,16 @@ if TYPE_CHECKING:
 
 
 TModel = TypeVar("TModel", bound="Model")
+
+
+async def _execute_write(client: SupportsExecute, payload: dict[str, Any]) -> bytes:
+    """Expose the same database errors as create(), preserving client errors."""
+    try:
+        return await client.execute(payload)
+    except UnsupportedServerVersionError:
+        raise
+    except wrapper.DatabaseError as exc:
+        raise (_translate_core_error(exc) or ManagerError(str(exc))) from exc
 
 
 def _hydrate_models(
@@ -196,6 +206,10 @@ class MutationMixin(Generic[TModel]):
         """Must be implemented by FilteringMixin."""
         raise NotImplementedError
 
+    def _mutation_scope(self) -> dict[str, Any]:
+        """Validate the query and return any joins needed by its predicate."""
+        raise NotImplementedError
+
     async def increment(
         self,
         field: str,
@@ -220,6 +234,7 @@ class MutationMixin(Generic[TModel]):
             await Post.filter(id=42).increment("views", by=1)
             await User.filter(is_active=True).increment("login_count")
         """
+        scope = self._mutation_scope()
         exec_client = await _resolve_execution_client(using, client)
         column_types = _build_column_types(self.model_class)
         update_ir = ir.build_update_ir(
@@ -234,7 +249,8 @@ class MutationMixin(Generic[TModel]):
             column_db_types=_build_column_db_types(self.model_class),
             model=_model_key(self.model_class),
         )
-        result_bytes = await exec_client.execute(update_ir)
+        update_ir.update(scope)
+        result_bytes = await _execute_write(exec_client, update_ir)
         result = msgpack.unpackb(result_bytes, raw=False)
         affected: int = result.get("affected", 0)
         return affected
@@ -287,6 +303,7 @@ class MutationMixin(Generic[TModel]):
                 status="published", returning=True
             )
         """
+        scope = self._mutation_scope()
         exec_client = await _resolve_execution_client(using, client)
         model_class = self.model_class
         column_types = _build_column_types(model_class)
@@ -307,7 +324,8 @@ class MutationMixin(Generic[TModel]):
             model=_model_key(model_class),
             returning=returning,
         )
-        result_bytes = await exec_client.execute(update_ir)
+        update_ir.update(scope)
+        result_bytes = await _execute_write(exec_client, update_ir)
         result = msgpack.unpackb(result_bytes, raw=False)
         if returning:
             return _decode_returning_models(model_class, result)
@@ -334,6 +352,7 @@ class MutationMixin(Generic[TModel]):
             await Post.filter(id=42).delete()
             await User.filter(is_active=False).delete()
         """
+        scope = self._mutation_scope()
         exec_client = await _resolve_execution_client(using, client)
         delete_ir = ir.build_delete_ir(
             table=self.model_class.get_table_name(),
@@ -343,7 +362,8 @@ class MutationMixin(Generic[TModel]):
             column_db_types=_build_column_db_types(self.model_class),
             model=_model_key(self.model_class),
         )
-        result_bytes = await exec_client.execute(delete_ir)
+        delete_ir.update(scope)
+        result_bytes = await _execute_write(exec_client, delete_ir)
         result = msgpack.unpackb(result_bytes, raw=False)
         affected: int = result.get("affected", 0)
         return affected
@@ -792,7 +812,7 @@ class MutationMixin(Generic[TModel]):
             model=_model_key(self.model_class),
         )
 
-        result_bytes = await exec_client.execute(update_ir)
+        result_bytes = await _execute_write(exec_client, update_ir)
         result = msgpack.unpackb(result_bytes, raw=False)
         affected = int(result.get("affected", 0))
         if affected == len(bulk_entries):

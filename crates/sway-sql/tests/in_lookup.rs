@@ -32,6 +32,7 @@ fn build_in(
             value,
             column: None,
             escape: None,
+            not_null: false,
         })),
         ..Default::default()
     };

@@ -9,6 +9,7 @@ Attributes:
     value: Comparison value (can be None for IS NULL)
     column: Database column name (may differ from field if db_column set)
     escape: Optional LIKE escape character for pattern filters
+    not_null: The column is NOT NULL and belongs to the queried table
 
 Operators:
     "="        → Equality
@@ -65,12 +66,14 @@ class Condition:
         *,
         column: str | None = None,
         escape: str | None = None,
+        not_null: bool = False,
     ):
         self.field = field
         self.operator = operator
         self.value = value
         self.column = column or field
         self.escape = escape
+        self.not_null = not_null
 
     def to_ir(self) -> FilterNode:
         """Convert to IR format expected by the Rust codec.
@@ -95,6 +98,7 @@ class Condition:
             value=value,
             column=self.column,
             escape=self.escape,
+            not_null=self.not_null,
         )
 
 

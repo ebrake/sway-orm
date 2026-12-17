@@ -512,6 +512,7 @@ fn reads_of_the_updated_table_are_qualified() {
         value: "a".into(),
         column: None,
         escape: None,
+        not_null: false,
     }));
     let (sql, _) = build_sql(&query, Dialect::Postgres).unwrap();
     assert!(

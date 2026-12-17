@@ -424,12 +424,17 @@ class ExecutionMixin(Generic[TModel]):
             return await self.fetch_all(client)
         return await self.fetch_models(client)
 
+    def _take_at_most(self, size: int) -> Self:
+        if self._limit_value is not None:
+            size = min(size, self._limit_value)
+        return self.limit(size)
+
     async def fetch_one(self, client: SupportsExecute) -> Any:
         """Return the first row as a dict, tuple, or bare value in flat list mode.
 
         An empty result returns None.
         """
-        query = self.limit(1)
+        query = self._take_at_most(1)
         results = await query.fetch_all(client)
         return results[0] if results else None
 
@@ -583,7 +588,7 @@ class ExecutionMixin(Generic[TModel]):
             user = await User.filter(is_active=True).first()
         """
         exec_client = await _resolve_execution_client(using, client)
-        query = self.limit(1)
+        query = self._take_at_most(1)
         results = await query._fetch_by_mode(exec_client)
         return results[0] if results else None
 
@@ -605,6 +610,8 @@ class ExecutionMixin(Generic[TModel]):
         Examples:
             user = await User.order_by("created_at").last()
         """
+        if self._limit_value is not None or self._offset_value is not None:
+            raise ValueError("Cannot call last() on a sliced query")
         exec_client = await _resolve_execution_client(using, client)
         query = self._clone()
 
@@ -644,9 +651,8 @@ class ExecutionMixin(Generic[TModel]):
 
         # Clone query with exists flag goes through to_ir() so col_types
         # and all other IR fields are included automatically.
-        clone = self._clone()
+        clone = self._take_at_most(1)
         clone._exists = True
-        clone._limit_value = 1
         query_ir = clone.to_ir()
 
         result_bytes = await exec_client.execute(query_ir)
@@ -693,7 +699,7 @@ class ExecutionMixin(Generic[TModel]):
             user = await User.filter(id=1).get()
         """
         exec_client = await _resolve_execution_client(using, client)
-        query = self.limit(2)
+        query = self._take_at_most(2)
         results = await query._fetch_by_mode(exec_client)
         if not results:
             raise NotFoundError(f"{self.model_class.__name__} matching query not found")

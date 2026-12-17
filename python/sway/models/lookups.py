@@ -49,10 +49,10 @@ SQL Mapping:
     between   → BETWEEN ... AND ...
     isnull    → IS NULL / IS NOT NULL
     contains  → LIKE '%...%'
-    icontains → ILIKE '%...%' (case-insensitive)
+    icontains → LOWER(column) LIKE LOWER('%...%') (case-insensitive)
     startswith → LIKE '...%'
     endswith  → LIKE '%...'
-    iexact    → ILIKE '...'
+    iexact    → LOWER(column) LIKE LOWER('...')
     year/month/day → range conditions on date/datetime
 
     On array and JSON fields, with a list or tuple value:
@@ -63,7 +63,7 @@ SQL Mapping:
 
 Example:
     User.filter(
-        name__icontains="alice",  # ILIKE '%alice%'
+        name__icontains="alice",  # LOWER(column) LIKE LOWER('%alice%')
         age__gte=18,              # >= 18
         status__in=["active", "pending"],
         created_at__year=2024,    # >= '2024-01-01' AND < '2025-01-01'
@@ -434,7 +434,8 @@ def _build_lookup_conditions(
             )
         if not isinstance(value, collections.abc.Iterable):
             raise FieldLookupValueError("Lookup 'in' requires an iterable value")
-        return [Condition(field_name, "IN", list(value), column=db_column)]
+        values = [item for item in value if item is not None]
+        return [Condition(field_name, "IN", values, column=db_column)]
 
     if lookup in ("between", "range"):
         if not isinstance(value, (tuple, list)) or len(value) != 2:
