@@ -14,4 +14,4 @@ ALTER TABLE "post" ADD CONSTRAINT "fk_post_reviewer" FOREIGN KEY ("reviewer_id")
 
 ALTER TABLE "post" ADD CONSTRAINT "fk_post_owner" FOREIGN KEY ("owner_id") REFERENCES "author" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION;
 
-ALTER TABLE post ADD CONSTRAINT chk_post_title_len CHECK (LENGTH(title) > 0)
+ALTER TABLE "post" ADD CONSTRAINT "chk_post_title_len" CHECK (LENGTH(title) > 0)

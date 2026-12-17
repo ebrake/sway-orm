@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from enum import Enum
 
+import msgpack
 import pytest
 
 import sway
@@ -89,11 +90,11 @@ class TestExpressionNodes:
 class TestColumnMapping:
     def test_serialize_maps_db_column(self):
         out = _serialize_value_for_ir(F("stock") + 1, ScalarItem)
-        assert out["__expr__"]["lhs"] == {"type": "column", "name": "stock_qty"}
+        assert msgpack.unpackb(out.data)["lhs"] == {"type": "column", "name": "stock_qty"}
 
     def test_unknown_names_pass_through(self):
         out = _serialize_value_for_ir(F("stock_qty") + 1, ScalarItem)
-        assert out["__expr__"]["lhs"]["name"] == "stock_qty"
+        assert msgpack.unpackb(out.data)["lhs"]["name"] == "stock_qty"
 
     def test_related_names_rejected(self):
         with pytest.raises(ValueError, match="Related-field"):
@@ -101,11 +102,11 @@ class TestColumnMapping:
 
     def test_without_model_names_untouched(self):
         out = _serialize_value_for_ir(F("stock") + 1)
-        assert out["__expr__"]["lhs"]["name"] == "stock"
+        assert msgpack.unpackb(out.data)["lhs"]["name"] == "stock"
 
     def test_nested_in_func_mapped(self):
         out = _serialize_value_for_ir(Coalesce("stock", 0), ScalarItem)
-        assert out["__expr__"]["args"][0]["name"] == "stock_qty"
+        assert msgpack.unpackb(out.data)["args"][0]["name"] == "stock_qty"
 
 
 class TestExpressionEdgeCases:
@@ -124,9 +125,9 @@ class TestExpressionEdgeCases:
 
     def test_insert_query_maps_db_column_in_expressions(self):
         ir = InsertQuery(ScalarItem).values(name=Coalesce("stock", 0)).to_ir()
-        assert ir["values"]["name"]["__expr__"]["args"][0]["name"] == "stock_qty"
+        assert msgpack.unpackb(ir["values"]["name"].data)["args"][0]["name"] == "stock_qty"
         bulk = InsertQuery(ScalarItem).bulk_values([{"name": F("stock") + 1}]).to_ir()
-        assert bulk["bulk_values"][0]["name"]["__expr__"]["lhs"]["name"] == "stock_qty"
+        assert msgpack.unpackb(bulk["bulk_values"][0]["name"].data)["lhs"]["name"] == "stock_qty"
 
 
 class TestToIR:

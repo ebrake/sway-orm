@@ -312,6 +312,71 @@ fn test_migration_create_table_generates_sql() {
 }
 
 #[test]
+fn test_check_table_identifiers() {
+    for (table, target) in [
+        ("event", r#""event""#),
+        ("audit.event", r#""audit"."event""#),
+    ] {
+        let add = MigrationOp::AddCheck {
+            table: table.into(),
+            check: CheckDef {
+                name: "positive".into(),
+                expression: "age > 0".into(),
+            },
+        }
+        .to_sql(Dialect::Postgres)
+        .unwrap();
+        assert_eq!(
+            add,
+            [format!(
+                r#"ALTER TABLE {target} ADD CONSTRAINT "positive" CHECK (age > 0)"#
+            )]
+        );
+        let drop_sql = |name: &str| {
+            MigrationOp::DropCheck {
+                table: table.into(),
+                name: name.into(),
+                check_def: None,
+            }
+            .to_sql(Dialect::Postgres)
+            .unwrap()
+        };
+        let drop = format!(r#"ALTER TABLE {target} DROP CONSTRAINT "positive""#);
+        assert_eq!(drop_sql("positive"), [drop.as_str()]);
+        let sql = &drop_sql("Positive")[0];
+        assert!(sql.contains(&format!("E'{target}'::regclass")));
+        assert!(sql.contains(&format!(
+            r#"ALTER TABLE {target} DROP CONSTRAINT "Positive""#
+        )));
+        assert!(sql.contains(&drop));
+    }
+}
+
+#[test]
+fn test_drop_check_falls_back_to_folded_name() {
+    let render = |name: &str| {
+        MigrationOp::DropCheck {
+            table: "Event".into(),
+            name: name.into(),
+            check_def: None,
+        }
+        .to_sql(Dialect::Postgres)
+        .unwrap()
+    };
+    assert_eq!(
+        render("validdates"),
+        [r#"ALTER TABLE "Event" DROP CONSTRAINT "validdates""#]
+    );
+    let sql = render("validDates");
+    assert_eq!(sql.len(), 1);
+    assert!(sql[0].starts_with("DO $$"));
+    assert!(sql[0].contains("AND contype = 'c'"));
+    assert!(sql[0].contains(r#"conrelid = E'"Event"'::regclass AND conname = E'validDates'::name"#));
+    assert!(sql[0].contains(r#"ALTER TABLE "Event" DROP CONSTRAINT "validDates";"#));
+    assert!(sql[0].contains(r#"ALTER TABLE "Event" DROP CONSTRAINT "validdates";"#));
+}
+
+#[test]
 fn test_migration_preserves_authored_operation_order() {
     let migration = Migration {
         name: "drop_users".into(),
@@ -329,7 +394,7 @@ fn test_migration_preserves_authored_operation_order() {
     };
 
     let sql = migration.to_sql(Dialect::Postgres).unwrap();
-    assert!(sql[0].contains("DROP CONSTRAINT chk_users_id"));
+    assert!(sql[0].contains("DROP CONSTRAINT \"chk_users_id\""));
     assert!(sql[1].starts_with("DROP TABLE"));
 }
 

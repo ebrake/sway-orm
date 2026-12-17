@@ -1548,13 +1548,12 @@ mod tests {
 
     #[test]
     fn test_bind_types_do_not_type_a_null_in_an_update_expression() {
-        let wrapper = rmpv::ext::to_value(serde_json::json!({"__expr__": {
+        let wrapper = crate::utils::value::tests::expr_wrapper(serde_json::json!({
             "type": "func", "name": "coalesce", "args": [
                 {"type": "column", "name": "amount"},
                 {"type": "value", "value": null},
             ],
-        }}))
-        .unwrap();
+        }));
         let ir = QueryIR {
             op: Operation::Update,
             table: "prices".into(),

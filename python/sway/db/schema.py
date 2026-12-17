@@ -59,5 +59,5 @@ async def drop_tables(database: AsyncDatabase) -> None:
     if not table_names:
         return
 
-    tables = ", ".join(table_names)
+    tables = ", ".join('"' + name.replace('"', '""') + '"' for name in table_names)
     await execute_raw(f"DROP TABLE IF EXISTS {tables} CASCADE", client=database)

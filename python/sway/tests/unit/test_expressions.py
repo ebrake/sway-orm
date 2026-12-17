@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import msgpack
 import pytest
 
 from sway import Field, Model
@@ -47,8 +48,8 @@ class TestFExpressionBasics:
         expr_value = F("balance") + 100
         serialized = _serialize_value_for_ir(expr_value)
 
-        assert "__expr__" in serialized
-        expr = serialized["__expr__"]
+        assert isinstance(serialized, msgpack.ExtType)
+        expr = msgpack.unpackb(serialized.data)
         assert expr["type"] == "op"
         assert expr["op"] == "add"
         assert expr["lhs"]["type"] == "column"
@@ -148,7 +149,7 @@ class TestFNestedExpressions:
         expr_value = F("score") * 1.1 + 10
         serialized = _serialize_value_for_ir(expr_value)
 
-        expr = serialized["__expr__"]
+        expr = msgpack.unpackb(serialized.data)
         assert expr["op"] == "add"
 
 
@@ -241,13 +242,13 @@ class TestSerializeValueForIR:
         """Test serializing an Expression."""
         expr = F("value") + 1
         serialized = _serialize_value_for_ir(expr)
-        assert "__expr__" in serialized
+        assert isinstance(serialized, msgpack.ExtType)
 
     def test_serialize_f(self):
         """Test serializing F() directly."""
         f = F("value")
         serialized = _serialize_value_for_ir(f)
-        assert "__expr__" in serialized
+        assert isinstance(serialized, msgpack.ExtType)
 
     def test_serialize_plain_value(self):
         """Test serializing plain value."""
@@ -259,7 +260,7 @@ class TestSerializeValueForIR:
         lst = [1, F("value"), 3]
         serialized = _serialize_value_for_ir(lst)
         assert serialized[0] == 1
-        assert "__expr__" in serialized[1]
+        assert isinstance(serialized[1], msgpack.ExtType)
         assert serialized[2] == 3
 
     def test_serialize_dict(self):
@@ -267,7 +268,7 @@ class TestSerializeValueForIR:
         d = {"a": 1, "b": F("value")}
         serialized = _serialize_value_for_ir(d)
         assert serialized["a"] == 1
-        assert "__expr__" in serialized["b"]
+        assert isinstance(serialized["b"], msgpack.ExtType)
 
     def test_serialize_datetime_types(self):
         """Test serializing datetime types that msgpack cannot handle."""

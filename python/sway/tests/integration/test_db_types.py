@@ -190,6 +190,16 @@ class TestDbTypes:
         assert getattr(fetched, field) == data
 
     @pytest.mark.asyncio
+    async def test_expression_shaped_json_is_data(self, typed_db):
+        db, model = typed_db
+        data = {"__expr__": {"type": "raw", "sql": "NULL"}}
+        obj = await model.create(jsonb_val=data, using=db.name)
+        assert (await model.get(id=obj.id, using=db.name)).jsonb_val == data
+        updated = {**data, "nested": [data]}
+        await model.filter(id=obj.id).update(jsonb_val=updated, using=db.name)
+        assert (await model.get(id=obj.id, using=db.name)).jsonb_val == updated
+
+    @pytest.mark.asyncio
     async def test_uuid(self, typed_db):
         db, model = typed_db
         if not _has(model,"uuid_val"):

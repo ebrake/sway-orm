@@ -23,7 +23,9 @@ def init() -> None:
         typer.echo(f"  MODELS = {existing.models}")
         typer.echo(f"  DIALECT = {existing.dialect}")
         typer.echo(f"  MIGRATIONS_DIR = {existing.migrations_dir}")
-        typer.echo(f"  DATABASES = {existing.databases}")
+        # URLs can contain credentials in both userinfo and query parameters.
+        masked = dict.fromkeys(existing.databases, "***")
+        typer.echo(f"  DATABASES = {masked}")
         typer.echo(f"  EXTENSION_SCHEMA = {existing.extension_schema}")
         typer.echo()
         if not typer.confirm("Overwrite existing configuration?"):
@@ -53,6 +55,7 @@ def init() -> None:
     default_url = typer.prompt(
         "   Database URL",
         default="postgresql://localhost/mydb",
+        hide_input=True,
     )
 
     typer.echo()

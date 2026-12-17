@@ -1147,3 +1147,25 @@ class TestMigrationInvariants:
             }
         )
         assert state.to_snapshot() == baseline
+
+
+@pytest.mark.parametrize("table", ["user", "MixedCase"])
+def test_check_identifiers_are_quoted(table: str) -> None:
+    ctx = MigrationContext(mode="collect", dialect="postgres")
+    ctx.add_check(table, 'Age"Limit', "age >= 18")
+    ctx.drop_check(table, 'Age"Limit')
+    ctx.drop_check(table, "age_limit")
+    assert _render(ctx, "postgres") == [
+        f'ALTER TABLE "{table}" ADD CONSTRAINT "Age""Limit" CHECK (age >= 18)',
+        f"""DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+             WHERE conrelid = E'"{table}"'::regclass AND conname = E'Age"Limit'::name AND contype = 'c') THEN
+    ALTER TABLE "{table}" DROP CONSTRAINT "Age""Limit";
+  ELSE
+    ALTER TABLE "{table}" DROP CONSTRAINT "age""limit";
+  END IF;
+END;
+$$""",
+        f'ALTER TABLE "{table}" DROP CONSTRAINT "age_limit"',
+    ]

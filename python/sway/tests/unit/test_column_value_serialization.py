@@ -118,7 +118,7 @@ def test_write_values_match_python_ir_and_wire_bytes(monkeypatch):
     actual = _serialize_column_values(values, columns, fallback)
 
     assert actual == expected
-    assert actual["column_ref"] == {"__expr__": {"type": "column", "name": "row_id"}}
+    assert actual["column_ref"] == msgpack.ExtType(1, msgpack.packb({"type": "column", "name": "row_id"}))
     assert actual["enum_with_datetime"] is CREATED_AT
     assert actual["str_subclass"] is values["str_subclass"]
     assert msgpack.packb(actual, default=_msgpack_encoder) == msgpack.packb(
@@ -335,7 +335,7 @@ async def test_update_copies_column_named_by_f_enum():
     )
 
     assert client.calls[0]["values"] == {
-        "token": {"__expr__": {"type": "column", "name": "row_id"}}
+        "token": msgpack.ExtType(1, msgpack.packb({"type": "column", "name": "row_id"}))
     }
 
 

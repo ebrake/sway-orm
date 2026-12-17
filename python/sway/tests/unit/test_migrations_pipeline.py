@@ -46,6 +46,31 @@ POSTGRES_DIALECTS = ["postgres"]
 PARTIAL_INDEX_DIALECTS = ["postgres"]
 
 
+def test_generated_migration_preserves_string_literals(tmp_path: Path) -> None:
+    table = r'People"\new'
+    old = r'Age"\old'
+    new = r'Age"\new'
+    check = {"name": r'Age"Limit\test', "expression": r"""age ~ '^\d+\t$'"""}
+    rename = {"type": "rename_column", "table": table, "old_name": old, "new_name": new}
+    add = {"type": "add_check", "table": table, "check": check}
+    drop = {"type": "drop_check", "table": table, "name": check["name"]}
+    path = generate_migration_file(
+        [rename, add, {**drop, "check_def": check}], tmp_path, "escaped_names"
+    )
+    module = load_migration_module(path)
+    assert module is not None
+    up = MigrationContext(mode="collect", dialect="postgres")
+    module.upgrade(up)
+    assert up.get_collected_operations() == [rename, add, drop]
+    down = MigrationContext(mode="collect", dialect="postgres")
+    module.downgrade(down)
+    assert down.get_collected_operations() == [
+        add,
+        drop,
+        {**rename, "old_name": new, "new_name": old},
+    ]
+
+
 class PublishState(Enum):
     DRAFT = "draft"
     PUBLISHED = "published"

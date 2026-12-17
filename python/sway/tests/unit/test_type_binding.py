@@ -486,7 +486,7 @@ def test_f_expression_legacy_ir_without_value_type(dialect):
     }
     update_ir = ir.build_update_ir(
         table=TypeModel.get_table_name(),
-        values={"price": {"__expr__": expr_node}},
+        values={"price": msgpack.ExtType(1, msgpack.packb(expr_node))},
         filter_tree=filter_tree,
         column_types=_build_column_types(TypeModel),
         model=_model_key(TypeModel),

@@ -17,6 +17,16 @@ _EXTENSION_OPS = frozenset(
 )
 
 
+def _literal(value: str) -> str:
+    """Render a double-quoted Python string without changing Unicode characters."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _reverse_todo(operation: str, target: str) -> str:
+    # Keep embedded line breaks in identifiers inside the generated comment.
+    return f"    # TODO: Reverse {operation} for {_literal(target)[1:-1]}"
+
+
 def _python_repr(obj: Any, indent: int = 0, base_indent: int = 4) -> str:
     """Convert Python object to proper Python repr string.
 
@@ -145,7 +155,7 @@ def _operation_to_python(op: dict[str, Any], indent: str = "    ") -> str:
 
         lines = [
             f"{indent}ctx.create_table(",
-            f"{indent}    {json.dumps(tname, ensure_ascii=False)},",
+            f"{indent}    {_literal(tname)},",
         ]
 
         fields_repr = _python_repr(table["fields"], indent=inner_indent)
@@ -171,22 +181,24 @@ def _operation_to_python(op: dict[str, Any], indent: str = "    ") -> str:
         return "\n".join(lines)
 
     elif op_type == "drop_table":
-        return f'{indent}ctx.drop_table("{op["name"]}")'
+        return f"{indent}ctx.drop_table({_literal(op['name'])})"
 
     elif op_type == "rename_table":
-        return f'{indent}ctx.rename_table("{op["old_name"]}", "{op["new_name"]}")'
+        return f"{indent}ctx.rename_table({_literal(op['old_name'])}, {_literal(op['new_name'])})"
 
     elif op_type == "add_column":
         field_repr = _python_repr(op["field"])
         defer = ", defer_primary_key=True" if op.get("defer_primary_key") else ""
-        return f'{indent}ctx.add_column("{op["table"]}", {field_repr}{defer})'
+        return f"{indent}ctx.add_column({_literal(op['table'])}, {field_repr}{defer})"
 
     elif op_type == "drop_column":
-        return f'{indent}ctx.drop_column("{op["table"]}", "{op["field"]}")'
+        return (
+            f"{indent}ctx.drop_column({_literal(op['table'])}, {_literal(op['field'])})"
+        )
 
     elif op_type == "rename_column":
         t, old, new = op["table"], op["old_name"], op["new_name"]
-        return f'{indent}ctx.rename_column("{t}", "{old}", "{new}")'
+        return f"{indent}ctx.rename_column({_literal(t)}, {_literal(old)}, {_literal(new)})"
 
     elif op_type == "alter_column":
         # Handle both formats:
@@ -232,14 +244,16 @@ def _operation_to_python(op: dict[str, Any], indent: str = "    ") -> str:
         if op.get("key_columns") is not None:
             changes = {**changes, "_key_columns": op["key_columns"]}
         ch_repr = ", ".join(f"{k}={_python_repr(v)}" for k, v in changes.items())
-        return f'{indent}ctx.alter_column("{op["table"]}", "{column}", {ch_repr})'
+        return f"{indent}ctx.alter_column({_literal(op['table'])}, {_literal(column)}, {ch_repr})"
 
     elif op_type == "create_index":
         index_repr = _python_repr(op["index"])
-        return f'{indent}ctx.create_index("{op["table"]}", {index_repr})'
+        return f"{indent}ctx.create_index({_literal(op['table'])}, {index_repr})"
 
     elif op_type == "drop_index":
-        return f'{indent}ctx.drop_index("{op["table"]}", "{op["name"]}")'
+        return (
+            f"{indent}ctx.drop_index({_literal(op['table'])}, {_literal(op['name'])})"
+        )
 
     elif op_type == "add_foreign_key":
         fk = op["fk"]
@@ -249,29 +263,29 @@ def _operation_to_python(op: dict[str, Any], indent: str = "    ") -> str:
         on_update = fk.get("on_update") or "NO ACTION"
         return (
             f"{indent}ctx.add_foreign_key(\n"
-            f'{indent}    "{op["table"]}",\n'
-            f'{indent}    "{fk["name"]}",\n'
+            f"{indent}    {_literal(op['table'])},\n"
+            f"{indent}    {_literal(fk['name'])},\n"
             f"{indent}    {columns_repr},\n"
-            f'{indent}    "{fk["ref_table"]}",\n'
+            f"{indent}    {_literal(fk['ref_table'])},\n"
             f"{indent}    {ref_columns_repr},\n"
-            f'{indent}    on_delete="{on_delete}",\n'
-            f'{indent}    on_update="{on_update}",\n'
+            f"{indent}    on_delete={_literal(on_delete)},\n"
+            f"{indent}    on_update={_literal(on_update)},\n"
             f"{indent})"
         )
 
     elif op_type == "drop_foreign_key":
-        return f'{indent}ctx.drop_foreign_key("{op["table"]}", "{op["name"]}")'
+        return f"{indent}ctx.drop_foreign_key({_literal(op['table'])}, {_literal(op['name'])})"
 
     elif op_type == "add_check":
         check = op["check"]
-        # Escape quotes in expression
-        expr = check["expression"].replace('"', '\\"')
-        return f'{indent}ctx.add_check("{op["table"]}", "{check["name"]}", "{expr}")'
+        return f"{indent}ctx.add_check({_literal(op['table'])}, {_literal(check['name'])}, {_literal(check['expression'])})"
 
     elif op_type == "drop_check":
-        return f'{indent}ctx.drop_check("{op["table"]}", "{op["name"]}")'
+        return (
+            f"{indent}ctx.drop_check({_literal(op['table'])}, {_literal(op['name'])})"
+        )
 
-    return f"{indent}# Unknown operation: {op_type}"
+    return f"{indent}# Unknown operation: {_literal(str(op_type))[1:-1]}"
 
 
 def _get_next_migration_number(migrations_dir: str | Path) -> str:
@@ -415,7 +429,7 @@ def generate_migration_file(
             downgrade_lines.append(_operation_to_python(reverse_key))
         elif op_type == "create_table":
             downgrade_lines.append(
-                f"    ctx.drop_table({json.dumps(op['table']['name'], ensure_ascii=False)})"
+                f"    ctx.drop_table({_literal(op['table']['name'])})"
             )
         elif op_type == "drop_table":
             # Reverse drop_table by recreating the table from stored structure
@@ -436,22 +450,20 @@ def generate_migration_file(
                 if indexes:
                     indexes_repr = _python_repr(indexes, indent=8 + 13)
                     downgrade_lines.append(
-                        f'    ctx.create_table(\n        "{tname}",\n'
+                        f"    ctx.create_table(\n        {_literal(tname)},\n"
                         f"        fields={fields_repr},\n"
                         f"        indexes={indexes_repr},\n    )"
                     )
                 else:
                     downgrade_lines.append(
-                        f'    ctx.create_table(\n        "{tname}",\n'
+                        f"    ctx.create_table(\n        {_literal(tname)},\n"
                         f"        fields={fields_repr},\n    )"
                     )
             else:
-                downgrade_lines.append(
-                    f"    # TODO: Reverse drop_table for {op['name']}"
-                )
+                downgrade_lines.append(_reverse_todo("drop_table", op["name"]))
         elif op_type == "add_column":
             downgrade_lines.append(
-                f'    ctx.drop_column("{op["table"]}", "{op["field"]["name"]}")'
+                f"    ctx.drop_column({_literal(op['table'])}, {_literal(op['field']['name'])})"
             )
         elif op_type == "drop_column":
             # Reverse drop_column by adding the column back from stored definition
@@ -462,20 +474,22 @@ def generate_migration_file(
                     ", defer_primary_key=True" if op.get("defer_primary_key") else ""
                 )
                 downgrade_lines.append(
-                    f'    ctx.add_column("{op["table"]}", {field_repr}{defer})'
+                    f"    ctx.add_column({_literal(op['table'])}, {field_repr}{defer})"
                 )
             else:
                 downgrade_lines.append(
-                    f"    # TODO: Reverse drop_column for {op['table']}.{op['field']}"
+                    _reverse_todo("drop_column", f"{op['table']}.{op['field']}")
                 )
         elif op_type == "rename_table":
             downgrade_lines.append(
-                f'    ctx.rename_table("{op["new_name"]}", "{op["old_name"]}")'
+                f"    ctx.rename_table({_literal(op['new_name'])}, {_literal(op['old_name'])})"
             )
             hypertable_position = len(downgrade_lines)
         elif op_type == "rename_column":
             t, new, old = op["table"], op["new_name"], op["old_name"]
-            downgrade_lines.append(f'    ctx.rename_column("{t}", "{new}", "{old}")')
+            downgrade_lines.append(
+                f"    ctx.rename_column({_literal(t)}, {_literal(new)}, {_literal(old)})"
+            )
             hypertable_position = len(downgrade_lines)
         elif op_type == "alter_column":
             old_field, new_field = op.get("old_field"), op.get("new_field")
@@ -489,12 +503,11 @@ def generate_migration_file(
             else:
                 # An op written as column + changes carries no previous value.
                 downgrade_lines.append(
-                    f"    # TODO: Reverse alter_column for "
-                    f"{op['table']}.{op.get('column')}"
+                    _reverse_todo("alter_column", f"{op['table']}.{op.get('column')}")
                 )
         elif op_type == "create_index":
             downgrade_lines.append(
-                f'    ctx.drop_index("{op["table"]}", "{op["index"]["name"]}")'
+                f"    ctx.drop_index({_literal(op['table'])}, {_literal(op['index']['name'])})"
             )
         elif op_type == "drop_index":
             # Reverse drop_index by recreating the index from stored definition
@@ -502,15 +515,15 @@ def generate_migration_file(
             if index_def:
                 index_repr = _python_repr(index_def)
                 downgrade_lines.append(
-                    f'    ctx.create_index("{op["table"]}", {index_repr})'
+                    f"    ctx.create_index({_literal(op['table'])}, {index_repr})"
                 )
             else:
                 downgrade_lines.append(
-                    f"    # TODO: Reverse drop_index for {op['table']}.{op['name']}"
+                    _reverse_todo("drop_index", f"{op['table']}.{op['name']}")
                 )
         elif op_type == "add_foreign_key":
             downgrade_lines.append(
-                f'    ctx.drop_foreign_key("{op["table"]}", "{op["fk"]["name"]}")'
+                f"    ctx.drop_foreign_key({_literal(op['table'])}, {_literal(op['fk']['name'])})"
             )
         elif op_type == "drop_foreign_key":
             # Reverse drop_foreign_key by recreating the FK from stored definition
@@ -523,24 +536,23 @@ def generate_migration_file(
                 )
             else:
                 t, n = op["table"], op["name"]
-                downgrade_lines.append(
-                    f"    # TODO: Reverse drop_foreign_key for {t}.{n}"
-                )
+                downgrade_lines.append(_reverse_todo("drop_foreign_key", f"{t}.{n}"))
         elif op_type == "add_check":
             downgrade_lines.append(
-                f'    ctx.drop_check("{op["table"]}", "{op["check"]["name"]}")'
+                f"    ctx.drop_check({_literal(op['table'])}, {_literal(op['check']['name'])})"
             )
         elif op_type == "drop_check":
             # Reverse drop_check by recreating the check from stored definition
             check_def = op.get("check_def")
             if check_def:
-                # Escape quotes in expression
-                expr = check_def["expression"].replace('"', '\\"')
-                t, name = op["table"], check_def["name"]
-                downgrade_lines.append(f'    ctx.add_check("{t}", "{name}", "{expr}")')
+                downgrade_lines.append(
+                    _operation_to_python(
+                        {"type": "add_check", "table": op["table"], "check": check_def}
+                    )
+                )
             else:
                 downgrade_lines.append(
-                    f"    # TODO: Reverse drop_check for {op['table']}.{op['name']}"
+                    _reverse_todo("drop_check", f"{op['table']}.{op['name']}")
                 )
 
     downgrade_body = "\n".join(downgrade_lines) or "    pass"
@@ -550,7 +562,7 @@ def generate_migration_file(
         _get_previous_migration(migrations_path) if depends_on is None else depends_on
     )
     depends_on_line = (
-        f"depends_on = {json.dumps(previous_migration, ensure_ascii=False)}"
+        f"depends_on = {_literal(previous_migration)}"
         if previous_migration
         else "depends_on = None"
     )

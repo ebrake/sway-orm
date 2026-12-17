@@ -295,6 +295,49 @@ class TestNullsDistinctE2E:
         await assert_null_behavior(not enabled)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("constraint", "with_unique"),
+    [("validDates", False), ('"validDates"', False), ("validDates", True)],
+)
+async def test_drop_mixed_case_check(
+    empty_db: tuple[AsyncDatabase, str], tmp_path: Path, constraint: str, with_unique: bool
+) -> None:
+    database, _ = empty_db
+    table = f"event_{uuid.uuid4().hex[:8]}"
+    await execute_raw(
+        f"CREATE TABLE {table} (start_date date, end_date date)", client=database
+    )
+    await execute_raw(
+        f"ALTER TABLE {table} ADD CONSTRAINT {constraint} CHECK (start_date < end_date)",
+        client=database,
+    )
+    if with_unique:
+        await execute_raw(
+            f'ALTER TABLE {table} ADD CONSTRAINT "validDates" UNIQUE (start_date)',
+            client=database,
+        )
+    (tmp_path / "0001_drop_check.py").write_text(
+        "depends_on = None\n\ndef upgrade(ctx):\n"
+        f"    ctx.drop_check('{table}', 'validDates')\n"
+    )
+    await apply_migrations(str(tmp_path), db_alias=database.name)
+    checks = await execute_raw(
+        "SELECT 1 FROM pg_catalog.pg_constraint "
+        "WHERE conrelid = $1::text::regclass AND contype = 'c'",
+        [table],
+        client=database,
+    )
+    assert not checks
+    if with_unique:
+        assert await execute_raw(
+            "SELECT 1 FROM pg_catalog.pg_constraint "
+            "WHERE conrelid = $1::text::regclass AND contype = 'u' AND conname = 'validDates'",
+            [table],
+            client=database,
+        )
+
+
 class TestCreateTableE2E:
     @pytest.mark.asyncio
     async def test_create_and_drop_table(self, empty_db, tmp_path):
