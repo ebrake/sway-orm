@@ -1,5 +1,7 @@
 """Main CLI application and shared utilities."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import typer
@@ -76,17 +78,18 @@ def require_databases(config: SwayConfig, db_alias: str = "default") -> None:
         raise typer.Exit(1)
 
 
-async def init_databases(databases: dict[str, str]) -> None:
-    """Initialize database connections from config.
-
-    Args:
-        databases: Dict mapping alias to connection URL
-    """
+@asynccontextmanager
+async def cli_database(url: str, *, name: str) -> AsyncGenerator[None]:
+    """Own the command's pool without replacing an existing connection."""
     from sway.db import AsyncDatabase
+    from sway.db.registry import unregister_connection
 
-    for name, url in databases.items():
-        db = AsyncDatabase(url, name=name)
-        await db.connect()
+    database = AsyncDatabase(url, name=name)
+    try:
+        async with database:
+            yield
+    finally:
+        unregister_connection(name)
 
 
 def ensure_migrations_dir(migrations_dir: str | Path, dry_run: bool = False) -> Path:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
@@ -336,7 +336,13 @@ async def test_create_tables_installs_extensions_first_and_drop_preserves_them(
     monkeypatch.setattr("sway.db.schema.execute_raw", execute)
     database = Mock(spec=AsyncDatabase)
     database.url = "postgresql://localhost/test"
+    transaction = MagicMock()
+    monkeypatch.setattr("sway.db.transaction.AsyncTransaction", transaction)
     await create_tables(database, extension_schema=extension_schema)
+    transaction.assert_called_once_with(database)
+    tx = transaction.return_value.__aenter__.return_value
+    assert all(call.kwargs["client"] is tx for call in execute.await_args_list)
+    transaction.return_value.__aexit__.assert_awaited_once_with(None, None, None)
     statements = [call.args[0] for call in execute.await_args_list]
     assert statements[0] == INSTALL_SQL[extension_schema]
     assert statements[1].startswith('CREATE TABLE "extension_docs"')

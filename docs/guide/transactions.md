@@ -83,6 +83,10 @@ async with transaction.atomic() as tx:
     # Transaction will rollback even without exception
 ```
 
+Calling `set_rollback()` on a nested block rolls back and releases that
+block's savepoint. The outer transaction can continue. Each block keeps
+its own rollback flag.
+
 ## Transaction Timeout
 
 Set a timeout for long-running transactions:
@@ -96,6 +100,12 @@ try:
 except TransactionTimeoutError:
     print("Transaction timed out")
 ```
+
+Sway checks the deadline before each query and again on exit. If the deadline
+passes between the last query and exit, the block rolls back and raises
+`TransactionTimeoutError`. A nested block can shorten the deadline for its
+own work. Catch the exception outside that block to continue the outer
+transaction if its deadline still allows it.
 
 ## Specifying Database
 
@@ -210,7 +220,8 @@ async def increment_with_retry(user_id: int, max_retries: int = 3):
 `PoolSettings.transaction_timeout` defaults to `None`, so Sway leaves
 transactions open until they commit or roll back. Set a duration in seconds
 or a `timedelta` to have Sway automatically roll back transactions that
-exceed that age.
+exceed that age. Trying to commit an expired transaction raises
+`TransactionTimeoutError`.
 
 ```python
 from sway import AsyncDatabase, PoolSettings

@@ -49,6 +49,18 @@ class TestAtomic:
 
 class TestNestedTransaction:
     @pytest.mark.asyncio
+    async def test_nested_set_rollback(self, db):
+        async with atomic(using=db.name):
+            await Author.create(name="Outer", email="outer@test.com", using=db.name)
+            async with atomic(using=db.name) as inner:
+                await Author.create(name="Inner", email="inner@test.com", using=db.name)
+                inner.set_rollback()
+            await Author.create(name="After", email="after@test.com", using=db.name)
+
+        rows = await Author.filter(name__in=["Outer", "Inner", "After"]).all(using=db.name)
+        assert {row.name for row in rows} == {"Outer", "After"}
+
+    @pytest.mark.asyncio
     async def test_nested_savepoint(self, db):
         """Inner atomic rolls back to savepoint, outer commits."""
         async with atomic(using=db.name):
@@ -72,6 +84,20 @@ class TestNestedTransaction:
 
 
 class TestRawInTransaction:
+    @pytest.mark.asyncio
+    async def test_create_tables_rolls_back_on_ddl_failure(self, db, monkeypatch):
+        from sway.core.wrapper import DatabaseError
+        from sway.db import schema
+
+        create = "CREATE TABLE partial_schema (id int)"
+        monkeypatch.setattr(schema, "migration_to_sql", lambda *_: [create, create])
+        with pytest.raises(DatabaseError, match="already exists"):
+            await schema.create_tables(db)
+        rows = await execute_raw(
+            "SELECT to_regclass('partial_schema') IS NULL AS absent", using=db.name
+        )
+        assert rows == [{"absent": True}]
+
     @pytest.mark.asyncio
     async def test_execute_raw_in_transaction(self, db):
         """execute_raw participates in the active transaction."""

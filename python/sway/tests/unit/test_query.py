@@ -37,6 +37,10 @@ def atomic_stub_env(monkeypatch: pytest.MonkeyPatch):
 
     class DummyTransaction:
         _next_id = 1
+        _deadline = None
+
+        def _expired(self) -> bool:
+            return False
 
         def __init__(self, database: Any, timeout: float | None = None):
             self.database = database
@@ -1218,7 +1222,11 @@ async def test_transaction_atomic_nested_exception(
                 raise RuntimeError("boom")
 
     assert call_log.count(("enter", "default")) == 1
-    assert call_log.count(("exit", True)) == 1
+    assert call_log[-3:] == [
+        ("rollback_savepoint", "sp_2"),
+        ("release", "sp_2"),
+        ("exit", True),
+    ]
     clear_registry()
 
 
