@@ -53,7 +53,7 @@ Functions:
         Returns 0 outside atomic(), 1 in the outermost block, and 2+ when nested.
 
 ContextVar Storage:
-    _ACTIVE_TRANSACTIONS stores {alias: {transaction, depth, force_rollback, task}}
+    _ACTIVE_TRANSACTIONS stores {alias: {transaction, frames, task}}
     per async context. This allows concurrent requests to have separate
     transaction state. The 'task' field tracks ownership via asyncio.current_task()
     to prevent child tasks from inheriting parent transactions through ContextVar.
@@ -90,6 +90,7 @@ lazy from sway.core import execute_rows_in_transaction as _execute_rows_in_trans
 lazy from sway.core import release_savepoint as _release_savepoint
 lazy from sway.core import rollback_to_savepoint as _rollback_to_savepoint
 lazy from sway.core import rollback_transaction as _rollback_transaction
+lazy from sway.core.wrapper import DatabaseError
 lazy from sway.queries._result_set import fetch_result
 
 if TYPE_CHECKING:
@@ -132,6 +133,7 @@ class AsyncTransaction:
         self._timeout = timeout
         self._deadline: float | None = None
         self._timed_out = False
+        self._rollback_only = False
 
     @property
     def id(self) -> int:
@@ -144,6 +146,10 @@ class AsyncTransaction:
             return None
         loop = asyncio.get_running_loop()
         return self._deadline - loop.time()
+
+    def _expired(self) -> bool:
+        remaining = self._remaining_timeout()
+        return self._timed_out or (remaining is not None and remaining <= 0)
 
     async def execute(self, ir: dict[str, Any]) -> bytes:
         return await self._run(_execute_in_transaction, ir)
@@ -190,19 +196,27 @@ class AsyncTransaction:
 
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         tx_id = self._tx_id
+        expired = self._expired()
+        rollback_only = self._rollback_only
         self._tx_id = None
         self._deadline = None
+        self._timed_out = False
+        self._rollback_only = False
 
         if tx_id is None:
             return
 
-        try:
-            if self._timed_out or exc_type is not None:
-                await _rollback_transaction(tx_id)
-            else:
-                await _commit_transaction(tx_id)
-        finally:
-            self._timed_out = False
+        if expired or rollback_only or exc_type is not None:
+            await _rollback_transaction(tx_id)
+            if exc_type is None:
+                if rollback_only:
+                    raise DatabaseError(
+                        f"Transaction {tx_id} rolled back because a nested "
+                        "savepoint rollback did not complete"
+                    )
+                raise TransactionTimeoutError(f"Transaction {tx_id} exceeded timeout")
+        else:
+            await _commit_transaction(tx_id)
 
 
 class AtomicTransactionContext:
@@ -217,27 +231,34 @@ class AtomicTransactionContext:
         self.using = using
         self.timeout = timeout
         self._database = database
-        self._transaction: AsyncTransaction | None = None
-        self._savepoint_name: str | None = None
 
     async def __aenter__(self) -> AtomicTransactionContext:
-        state = dict(_ACTIVE_TRANSACTIONS.get())
         entry = _get_owned_entry(self.using)
+        frame: dict[str, Any] = {
+            "context": self,
+            "savepoint": None,
+            "outer_deadline": None,
+            "force_rollback": False,
+        }
         if entry:
-            # Nested transaction - create savepoint
-            depth = entry["depth"]
             transaction: AsyncTransaction = entry["transaction"]
-            self._transaction = transaction
+            if transaction._expired():
+                raise TransactionTimeoutError(
+                    f"Transaction {transaction.id} exceeded timeout"
+                )
 
-            # Create savepoint BEFORE incrementing depth —
-            # if this fails, __aexit__ won't be called and depth must stay unchanged
-            self._savepoint_name = f"sp_{depth + 1}"
-            await _create_savepoint(transaction.id, self._savepoint_name)
+            # A failed savepoint must leave the nesting depth unchanged.
+            savepoint = f"sp_{len(entry['frames']) + 1}"
+            await _create_savepoint(transaction.id, savepoint)
 
-            entry["depth"] += 1
-            state[self.using] = entry
-            _ACTIVE_TRANSACTIONS.set(state)
-
+            outer_deadline = transaction._deadline
+            if self.timeout is not None:
+                deadline = asyncio.get_running_loop().time() + self.timeout
+                if outer_deadline is None or deadline < outer_deadline:
+                    transaction._deadline = deadline
+            frame["savepoint"] = savepoint
+            frame["outer_deadline"] = outer_deadline
+            entry["frames"].append(frame)
             return self
 
         # Use provided database instance or get from registry
@@ -248,71 +269,71 @@ class AtomicTransactionContext:
         )
         tx = AsyncTransaction(database, timeout=self.timeout)
         await tx.__aenter__()
+        state = dict(_ACTIVE_TRANSACTIONS.get())
         state[self.using] = {
             "transaction": tx,
-            "depth": 1,
-            "force_rollback": False,
+            "frames": [frame],
             "task": asyncio.current_task(),
         }
         _ACTIVE_TRANSACTIONS.set(state)
-        self._transaction = tx
         return self
 
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        state = dict(_ACTIVE_TRANSACTIONS.get())
         entry = _get_owned_entry(self.using)
-        if entry is None:
+        if (
+            not entry
+            or not entry["frames"]
+            or entry["frames"][-1]["context"] is not self
+        ):
             raise RuntimeError("transaction.atomic context mismatch")
 
-        entry["depth"] -= 1
-        force_rollback = entry.get("force_rollback", False)
-
-        if entry["depth"] == 0:
+        frame = entry["frames"].pop()
+        tx: AsyncTransaction = entry["transaction"]
+        savepoint = frame["savepoint"]
+        if savepoint is None:
+            state = dict(_ACTIVE_TRANSACTIONS.get())
             # Top-level transaction - commit or rollback entire transaction
             state.pop(self.using, None)
             _ACTIVE_TRANSACTIONS.set(state)
-            tx = entry["transaction"]
-            if exc_type is None and force_rollback:
+            if exc_type is None and frame["force_rollback"] and not tx._expired():
                 exc_val = RuntimeError("transaction marked for rollback")
                 exc_type = RuntimeError
             await tx.__aexit__(exc_type, exc_val, exc_tb)
         else:
-            # Nested transaction - handle savepoint
-            if self._savepoint_name:
-                if exc_type:
-                    # Rollback to savepoint - this is the end of this nested transaction
-                    # Don't mark outer transaction for rollback, savepoint handles it
-                    await _rollback_to_savepoint(
-                        entry["transaction"].id, self._savepoint_name
-                    )
-                else:
-                    # Release savepoint - nested transaction succeeded
-                    await _release_savepoint(
-                        entry["transaction"].id, self._savepoint_name
-                    )
-                # Don't modify force_rollback - savepoint already handled the rollback
-            else:
-                # No savepoint (shouldn't happen with correct nesting)
-                if exc_type:
-                    entry["force_rollback"] = True
-
-            state[self.using] = entry
-            _ACTIVE_TRANSACTIONS.set(state)
+            expired = tx._expired()
+            if tx._deadline != frame["outer_deadline"]:
+                # Only the inner block tightened this deadline. The outer
+                # deadline still applies when work resumes after rollback.
+                tx._deadline = frame["outer_deadline"]
+                tx._timed_out = False
+            if exc_type is not None or frame["force_rollback"] or expired:
+                try:
+                    await _rollback_to_savepoint(tx.id, savepoint)
+                except BaseException:
+                    tx._rollback_only = True
+                    raise
+            # ROLLBACK TO retains the named savepoint in PostgreSQL.
+            await _release_savepoint(tx.id, savepoint)
+            if expired and exc_type is None:
+                raise TransactionTimeoutError(f"Transaction {tx.id} exceeded timeout")
 
     def set_rollback(self, rollback: bool = True) -> None:
         entry = _get_owned_entry(self.using)
-        if entry is None:
-            raise RuntimeError("No active transaction to mark for rollback")
-        state = dict(_ACTIVE_TRANSACTIONS.get())
-        entry["force_rollback"] = bool(rollback)
-        state[self.using] = entry
-        _ACTIVE_TRANSACTIONS.set(state)
+        if entry:
+            for frame in reversed(entry["frames"]):
+                if frame["context"] is self:
+                    frame["force_rollback"] = bool(rollback)
+                    return
+        raise RuntimeError("No active transaction to mark for rollback")
 
     @property
     def transaction(self) -> AsyncTransaction:
-        if self._transaction is None:
-            raise RuntimeError("transaction.atomic context not entered")
-        return self._transaction
+        # Explicit handles can use the entry inherited by a child task.
+        entry = _ACTIVE_TRANSACTIONS.get().get(self.using)
+        if entry and any(frame["context"] is self for frame in entry["frames"]):
+            tx: AsyncTransaction = entry["transaction"]
+            return tx
+        raise RuntimeError("transaction.atomic context not entered")
 
     async def execute(self, ir: dict[str, Any]) -> bytes:
         return await self.transaction.execute(ir)
@@ -352,8 +373,7 @@ def get_transaction_depth(using: str = "default") -> int:
     """
     entry = _get_owned_entry(using)
     if entry:
-        depth: int = entry["depth"]
-        return depth
+        return len(entry["frames"])
     return 0
 
 

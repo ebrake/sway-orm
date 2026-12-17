@@ -7,6 +7,11 @@
 - Dropping or changing a mixed-case CHECK constraint created by 1.4.1 or earlier falls back to the lowercase name PostgreSQL stored.
 - Generated Python migrations preserve quotes, backslashes and line breaks in identifiers and CHECK expressions.
 - `sway init` hides database URLs when displaying existing settings and reading a new URL.
+- If a nested block's savepoint rollback is interrupted, the outer transaction rolls back instead of committing.
+- A transaction that exceeds the pool's `transaction_timeout` raises `TransactionTimeoutError` on commit. `atomic(timeout=...)` also checks its deadline on exit, even if no query ran.
+- Calling `set_rollback()` on a nested `atomic()` block rolls back only that block. Sway now releases the savepoint after a rollback.
+- `create_tables()` runs all statements in one transaction so a failed statement rolls back earlier schema changes.
+- `migrate` and `showmigrations` close their connections before exiting. Closing a pool waits for expiry tasks and attempts every rollback even if one fails. `disconnect()` clears the connected flag on failure.
 
 ### Migrations
 

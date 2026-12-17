@@ -11,8 +11,8 @@ import typer
 
 from sway.cli.app import (
     app,
+    cli_database,
     ensure_migrations_dir,
-    init_databases,
     load_config_or_exit,
     require_databases,
 )
@@ -335,8 +335,8 @@ def migrate(
         )
         typer.echo()
 
+    @cli_database(config.databases[db_alias], name=db_alias)
     async def run_migrate() -> tuple[str, list[str]]:
-        await init_databases({db_alias: config.databases[db_alias]})
         return await migrate_to(
             config.migrations_dir, db_alias, target, fake, config.extension_schema
         )
@@ -394,10 +394,8 @@ def showmigrations(
     typer.echo("📋 Migrations status:")
     typer.echo()
 
+    @cli_database(config.databases[db_alias], name=db_alias)
     async def run_show() -> list[str]:
-        # Initialize database connection
-        await init_databases({db_alias: config.databases[db_alias]})
-
         # Get applied migrations
         return await get_applied_migrations(db_alias)
 

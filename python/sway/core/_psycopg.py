@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -42,6 +42,7 @@ from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
 from sway._msgpack import msgpack
 lazy from sway.db.listener import _ListenerFailed
+lazy from sway.db.transaction import TransactionTimeoutError
 lazy from sway.queries._result_set import PostgresResultSet
 
 from . import wrapper
@@ -190,6 +191,13 @@ class _Pool:
     transaction_timeout: float | None
     transactions: set[int] = field(default_factory=set)
     listeners: WeakSet[_Listener] = field(default_factory=WeakSet)
+    expiry_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+
+class _TimedTransactionId(int):
+    """Keep expiry visible to the caller without retaining abandoned IDs."""
+
+    expired = False
 
 
 @dataclass
@@ -334,11 +342,14 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
 
 
 async def _close(pool: _Pool) -> None:
-    for listener in tuple(pool.listeners):
-        await listener.close()
-    for tx_id in tuple(pool.transactions):
-        await rollback_transaction(tx_id)
-    await pool.pool.close()
+    # Unwind every resource even when a listener or a rollback fails.
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(pool.pool.close)
+        cleanup.push_async_callback(_drain_expiry_tasks, pool)
+        for tx_id in pool.transactions:
+            cleanup.push_async_callback(rollback_transaction, tx_id)
+        for listener in pool.listeners:
+            cleanup.push_async_callback(listener.close)
 
 
 async def close_pool(name: str) -> None:
@@ -347,8 +358,9 @@ async def close_pool(name: str) -> None:
 
 
 async def close_all_pools() -> None:
-    for name in tuple(_pools):
-        await close_pool(name)
+    async with AsyncExitStack() as cleanup:
+        for name in _pools:
+            cleanup.push_async_callback(close_pool, name)
 
 
 async def pool_backend(pool_name: str) -> str:
@@ -680,6 +692,30 @@ async def execute_rows(pool_name: str, ir_bytes: bytes) -> ResultSet:
             return await _query(connection, ir_bytes, native=True)
 
 
+async def _expire_transaction(tx_id: _TimedTransactionId) -> None:
+    try:
+        await rollback_transaction(tx_id)
+    except Exception as exc:
+        asyncio.get_running_loop().call_exception_handler(
+            {
+                "message": f"Failed to roll back expired transaction {tx_id}",
+                "exception": exc,
+            }
+        )
+
+
+def _start_expiry(pool: _Pool, tx_id: _TimedTransactionId) -> None:
+    tx_id.expired = True
+    task = asyncio.create_task(_expire_transaction(tx_id))
+    pool.expiry_tasks.add(task)
+    task.add_done_callback(pool.expiry_tasks.discard)
+
+
+async def _drain_expiry_tasks(pool: _Pool) -> None:
+    if pool.expiry_tasks:
+        await asyncio.gather(*pool.expiry_tasks, return_exceptions=True)
+
+
 async def begin_transaction(pool_name: str) -> int:
     pool = _pool(pool_name)
     with _database_errors():
@@ -691,27 +727,34 @@ async def begin_transaction(pool_name: str) -> int:
             raise
     tx_id = next(_transaction_ids)
     transaction = _Transaction(pool_name, pool, connection)
-    _transactions[tx_id] = transaction
-    pool.transactions.add(tx_id)
     if pool.transaction_timeout is not None:
+        tx_id = _TimedTransactionId(tx_id)
         loop = asyncio.get_running_loop()
         transaction.expiry = loop.call_later(
-            pool.transaction_timeout,
-            lambda: loop.create_task(rollback_transaction(tx_id)),
+            pool.transaction_timeout, _start_expiry, pool, tx_id
         )
+    _transactions[tx_id] = transaction
+    pool.transactions.add(tx_id)
     return tx_id
+
+
+def _check_expiry(tx_id: int) -> None:
+    if isinstance(tx_id, _TimedTransactionId) and tx_id.expired:
+        raise TransactionTimeoutError(f"Transaction {tx_id} exceeded pool timeout")
 
 
 @asynccontextmanager
 async def _transaction(
     tx_id: int, pool_name: str | None = None
 ) -> AsyncGenerator[AsyncConnection[Any]]:
+    _check_expiry(tx_id)
     transaction = _transactions.get(tx_id)
     if transaction is None or (
         pool_name is not None and transaction.pool_name != pool_name
     ):
         raise wrapper.DatabaseError(f"Transaction {tx_id} not found")
     async with transaction.lock:
+        _check_expiry(tx_id)
         if tx_id not in _transactions:
             raise wrapper.DatabaseError(f"Transaction {tx_id} not found")
         yield transaction.connection
@@ -720,6 +763,9 @@ async def _transaction(
 async def _finish_transaction(tx_id: int, command: LiteralString) -> None:
     transaction = _transactions.pop(tx_id, None)
     if transaction is None:
+        if command == "COMMIT":
+            _check_expiry(tx_id)
+            raise wrapper.DatabaseError(f"Transaction {tx_id} not found")
         return
     transaction.pool.transactions.discard(tx_id)
     if transaction.expiry is not None:
@@ -727,6 +773,19 @@ async def _finish_transaction(tx_id: int, command: LiteralString) -> None:
     async with transaction.lock:
         with _database_errors():
             try:
+                # The event loop may not have run the timer yet.
+                if (
+                    command == "COMMIT"
+                    and transaction.expiry is not None
+                    and (
+                        asyncio.get_running_loop().time() >= transaction.expiry.when()
+                        or (isinstance(tx_id, _TimedTransactionId) and tx_id.expired)
+                    )
+                ):
+                    await transaction.connection.execute("ROLLBACK")
+                    raise TransactionTimeoutError(
+                        f"Transaction {tx_id} exceeded pool timeout"
+                    )
                 await transaction.connection.execute(command)
             finally:
                 await transaction.pool.pool.putconn(transaction.connection)

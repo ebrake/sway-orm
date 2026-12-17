@@ -355,8 +355,7 @@ def test_cli_reports_replay_errors_without_traceback(tmp_path, monkeypatch, comm
         lambda **kwargs: {"version": 1, "tables": {}},
     )
     monkeypatch.setattr(
-        cli,
-        "init_databases",
+        "sway.db.pool.AsyncDatabase.connect",
         AsyncMock(
             side_effect=MigrationReplayError(
                 "0001_bad.py: operation 1 (add_column): bad field. Edit this historical migration file."

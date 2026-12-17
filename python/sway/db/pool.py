@@ -191,8 +191,10 @@ class AsyncDatabase:
             if not self._connected:
                 return
 
-            await close_pool(self.name)
-            self._connected = False
+            try:
+                await close_pool(self.name)
+            finally:
+                self._connected = False
 
     async def ensure_connected(self) -> None:
         """Connect on demand if not connected yet."""

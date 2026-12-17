@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 from psycopg.errors import ConnectionTimeout
 
 from sway.core import _psycopg
+from sway.db import TransactionTimeoutError
 from sway.db.pool import (
     AsyncDatabase,
     PoolSettings,
@@ -131,6 +132,110 @@ async def test_pool_transaction_timeout(settings, expected):
     async with AsyncDatabase(url, name="transaction_timeout", settings=settings):
         pool = _psycopg._pool("transaction_timeout")
         assert pool.transaction_timeout == expected
+
+
+@pytest.fixture
+def mock_pool(monkeypatch):
+    pool = _psycopg._Pool(AsyncMock(), "postgresql://localhost/test", {}, 30, 0)
+    monkeypatch.setitem(_psycopg._pools, "timed", pool)
+    return pool
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait_for_expiry", [False, True])
+async def test_commit_cannot_succeed_after_timeout(mock_pool, wait_for_expiry):
+    released = asyncio.Event()
+    mock_pool.pool.putconn.side_effect = lambda _: released.set()
+    tx_id = await _psycopg.begin_transaction("timed")
+    if wait_for_expiry:
+        await asyncio.wait_for(released.wait(), 1)
+        assert tx_id not in _psycopg._transactions
+        with pytest.raises(TransactionTimeoutError):
+            await _psycopg.create_savepoint(tx_id, "nested")
+    with pytest.raises(TransactionTimeoutError):
+        await _psycopg.commit_transaction(tx_id)
+    await _psycopg.rollback_transaction(tx_id)
+    connection = mock_pool.pool.getconn.return_value
+    assert connection.execute.await_args_list == [call("BEGIN"), call("ROLLBACK")]
+    mock_pool.pool.putconn.assert_awaited_once_with(connection)
+
+
+@pytest.mark.asyncio
+async def test_close_waits_for_expiry_and_reports_failure(mock_pool, monkeypatch):
+    loop = asyncio.get_running_loop()
+    errors = []
+    monkeypatch.setattr(loop, "call_exception_handler", errors.append)
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def fail_rollback(command):
+        if command == "ROLLBACK":
+            started.set()
+            await resume.wait()
+            raise RuntimeError("failed rollback")
+
+    mock_pool.pool.getconn.return_value.execute.side_effect = fail_rollback
+    tx_id = await _psycopg.begin_transaction("timed")
+    await asyncio.wait_for(started.wait(), 1)
+    assert len(mock_pool.expiry_tasks) == 1
+    closing = asyncio.create_task(_psycopg.close_pool("timed"))
+    await asyncio.sleep(0)
+    mock_pool.pool.close.assert_not_awaited()
+    resume.set()
+    await asyncio.wait_for(closing, 1)
+    assert not mock_pool.expiry_tasks
+    assert len(errors) == 1 and str(errors[0]["exception"]) == "failed rollback"
+    mock_pool.pool.close.assert_awaited_once()
+    with pytest.raises(TransactionTimeoutError):
+        await _psycopg.commit_transaction(tx_id)
+
+
+@pytest.mark.asyncio
+async def test_failed_rollback_still_closes_pool_and_resets_state(mock_pool):
+    mock_pool.transaction_timeout = None
+    db = AsyncDatabase(mock_pool.url, name="timed")
+    db._connected = True
+    ids = [await _psycopg.begin_transaction(db.name) for _ in range(2)]
+    connection = mock_pool.pool.getconn.return_value
+    connection.execute.side_effect = [RuntimeError("failed rollback"), None]
+    with pytest.raises(RuntimeError, match="failed rollback"):
+        await db.disconnect()
+    assert not db.connected
+    assert not mock_pool.transactions
+    assert all(tx_id not in _psycopg._transactions for tx_id in ids)
+    assert connection.execute.await_args_list[-2:] == [call("ROLLBACK")] * 2
+    assert mock_pool.pool.putconn.await_count == 2
+    mock_pool.pool.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("command", ["migrate", "showmigrations"])
+@pytest.mark.parametrize("failed", [False, True])
+def test_cli_closes_pool_before_event_loop_exit(monkeypatch, tmp_path, command, failed):
+    from types import SimpleNamespace
+
+    from typer.testing import CliRunner
+
+    import sway.cli.migrations as cli
+    import sway.migrations as migrations
+
+    config = SimpleNamespace(
+        databases={"cli": "postgresql://localhost/test"},
+        migrations_dir=str(tmp_path),
+    )
+    monkeypatch.setattr(cli, "load_config_or_exit", lambda: config)
+    monkeypatch.setattr("sway.db.pool._init_pool", AsyncMock())
+    monkeypatch.setattr("sway.db.pool._pool_backend", _mock_pool_backend)
+    close = AsyncMock()
+    monkeypatch.setattr("sway.db.pool.close_pool", close)
+    get_applied = AsyncMock(return_value=[])
+    if failed:
+        get_applied.side_effect = RuntimeError("history unavailable")
+    monkeypatch.setattr(migrations, "get_applied_migrations", get_applied)
+    result = CliRunner().invoke(cli.app, [command, "--db-alias", "cli"])
+    assert result.exit_code == int(failed), result.output
+    get_applied.assert_awaited_once_with("cli")
+    close.assert_awaited_once_with("cli")
+    assert "cli" not in _CONNECTIONS
 
 
 @pytest.mark.asyncio

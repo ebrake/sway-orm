@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
-from unittest.mock import AsyncMock
+from typing import Any, cast
+from unittest.mock import AsyncMock, patch
 
 import msgpack
 import pytest
 
 from sway import Field, Model
-from sway.db import atomic, get_transaction_depth, transaction
+from sway.core.wrapper import DatabaseError
+from sway.db import AsyncDatabase, atomic, get_transaction_depth, transaction
 from sway.db.transaction import (
     _ACTIVE_TRANSACTIONS,
     AsyncTransaction,
+    TransactionTimeoutError,
     get_active_transaction,
 )
 from sway.queries._result_set import MsgpackResultSet, fetch_result
@@ -47,6 +49,11 @@ class DummyDatabase:
 
     async def ensure_connected(self):
         pass
+
+
+def dummy_database(name: str = "default") -> AsyncDatabase:
+    """Return a DummyDatabase typed as the AsyncDatabase it stands in for."""
+    return cast(AsyncDatabase, DummyDatabase(name))
 
 
 class MockTransactionModule:
@@ -138,7 +145,7 @@ class TestAsyncTransaction:
     @pytest.mark.asyncio
     async def test_transaction_context_manager(self, mock_tx, mock_get_connection):
         """Test transaction as context manager."""
-        db = DummyDatabase()
+        db = dummy_database()
         async with AsyncTransaction(db) as tx:
             assert tx._tx_id is not None
 
@@ -151,7 +158,7 @@ class TestAsyncTransaction:
         self, mock_tx, mock_get_connection
     ):
         """Test transaction rollback on exception."""
-        db = DummyDatabase()
+        db = dummy_database()
 
         with pytest.raises(ValueError):
             async with AsyncTransaction(db):
@@ -164,7 +171,7 @@ class TestAsyncTransaction:
     @pytest.mark.asyncio
     async def test_transaction_execute(self, mock_tx, mock_get_connection):
         """Test executing query in transaction."""
-        db = DummyDatabase()
+        db = dummy_database()
 
         async with AsyncTransaction(db) as tx:
             await tx.execute({"op": "select", "table": "test"})
@@ -176,6 +183,114 @@ class TestAtomicContext:
     """Test atomic() context manager."""
 
     @pytest.mark.asyncio
+    async def test_explicit_handle_in_child_tasks(self, mock_tx, mock_get_connection):
+        ir = {"op": "select", "table": "test"}
+        async with atomic() as ctx:
+            await asyncio.gather(ctx.execute(ir), ctx.execute(ir))
+
+        assert mock_tx.calls == [
+            ("begin", "default"),
+            ("execute", ("default", 1)),
+            ("execute", ("default", 1)),
+            ("commit", 1),
+        ]
+        with pytest.raises(RuntimeError, match="not entered"):
+            _ = ctx.transaction
+
+    @pytest.mark.asyncio
+    async def test_shared_context_across_tasks(self, mock_tx, mock_get_connection):
+        ctx = atomic()
+        first = asyncio.Event()
+        second = asyncio.Event()
+
+        async def run(own: asyncio.Event, other: asyncio.Event) -> AsyncTransaction:
+            async with ctx:
+                tx = ctx.transaction
+                own.set()
+                await other.wait()
+                assert ctx.transaction is tx
+                assert tx is get_active_transaction()
+                return tx
+
+        left, right = await asyncio.gather(run(first, second), run(second, first))
+        assert left is not right
+        assert sorted(mock_tx.calls) == [
+            ("begin", "default"),
+            ("begin", "default"),
+            ("commit", 1),
+            ("commit", 2),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_reenter_same_context(self, mock_tx, mock_get_connection):
+        ctx = atomic()
+        async with ctx:
+            async with ctx:
+                assert get_transaction_depth() == 2
+            assert get_transaction_depth() == 1
+        assert get_transaction_depth() == 0
+        assert mock_tx.calls == [
+            ("begin", "default"),
+            ("savepoint", (1, "sp_2")),
+            ("release_savepoint", (1, "sp_2")),
+            ("commit", 1),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_reentered_rollback_is_local(self, mock_tx, mock_get_connection):
+        ctx = atomic()
+        async with ctx:
+            async with ctx:
+                ctx.set_rollback()
+        assert mock_tx.calls == [
+            ("begin", "default"),
+            ("savepoint", (1, "sp_2")),
+            ("rollback_savepoint", (1, "sp_2")),
+            ("release_savepoint", (1, "sp_2")),
+            ("commit", 1),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_cancelled_savepoint_rollback(self, mock_tx, mock_get_connection):
+        with pytest.raises(DatabaseError, match="savepoint rollback did not complete"):
+            async with atomic():
+                with (
+                    patch(
+                        "sway.db.transaction._rollback_to_savepoint",
+                        side_effect=asyncio.CancelledError,
+                    ),
+                    pytest.raises(asyncio.CancelledError),
+                ):
+                    async with atomic() as ctx:
+                        ctx.set_rollback()
+
+        assert mock_tx.calls == [
+            ("begin", "default"),
+            ("savepoint", (1, "sp_2")),
+            ("rollback", 1),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_cancelled_release_after_rollback(self, mock_tx, mock_get_connection):
+        async with atomic():
+            with (
+                patch(
+                    "sway.db.transaction._release_savepoint",
+                    side_effect=asyncio.CancelledError,
+                ),
+                pytest.raises(asyncio.CancelledError),
+            ):
+                async with atomic() as ctx:
+                    ctx.set_rollback()
+
+        assert mock_tx.calls == [
+            ("begin", "default"),
+            ("savepoint", (1, "sp_2")),
+            ("rollback_savepoint", (1, "sp_2")),
+            ("commit", 1),
+        ]
+
+    @pytest.mark.asyncio
     async def test_atomic_basic(self, mock_tx, mock_get_connection):
         """Test basic atomic() usage."""
         async with atomic() as ctx:
@@ -183,6 +298,37 @@ class TestAtomicContext:
 
         assert ("begin", "default") in mock_tx.calls
         assert ("commit", 1) in mock_tx.calls
+
+    @pytest.mark.asyncio
+    async def test_timeout_with_set_rollback(self, mock_tx, mock_get_connection):
+        with pytest.raises(TransactionTimeoutError):
+            async with atomic(timeout=0) as ctx:
+                ctx.set_rollback()
+        assert mock_tx.calls == [("begin", "default"), ("rollback", 1)]
+
+    @pytest.mark.asyncio
+    async def test_atomic_timeout_without_query(self, mock_tx, mock_get_connection):
+        with pytest.raises(TransactionTimeoutError):
+            async with atomic(timeout=0):
+                pass
+        assert mock_tx.calls == [("begin", "default"), ("rollback", 1)]
+
+    @pytest.mark.asyncio
+    async def test_caught_query_timeout_still_raises_at_exit(
+        self, mock_tx, mock_get_connection
+    ):
+        with pytest.raises(TransactionTimeoutError):
+            async with atomic(timeout=0) as tx:
+                with pytest.raises(TransactionTimeoutError):
+                    await tx.execute({"op": "select"})
+        assert mock_tx.calls == [("begin", "default"), ("rollback", 1)]
+
+    @pytest.mark.asyncio
+    async def test_timeout_preserves_body_exception(self, mock_tx, mock_get_connection):
+        with pytest.raises(ValueError, match="body"):
+            async with atomic(timeout=0):
+                raise ValueError("body")
+        assert mock_tx.calls == [("begin", "default"), ("rollback", 1)]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("override_execute", [False, True])
@@ -242,6 +388,24 @@ class TestNestedTransactions:
     """Test nested transactions (savepoints)."""
 
     @pytest.mark.asyncio
+    async def test_nested_timeout_restores_outer_deadline(
+        self, mock_tx, mock_get_connection
+    ):
+        async with atomic(timeout=60) as outer:
+            deadline = outer.transaction._deadline
+            with pytest.raises(TransactionTimeoutError):
+                async with atomic(timeout=0):
+                    pass
+            assert outer.transaction._deadline == deadline
+            await outer.execute({"op": "select"})
+        assert mock_tx.calls[-4:] == [
+            ("rollback_savepoint", (1, "sp_2")),
+            ("release_savepoint", (1, "sp_2")),
+            ("execute", ("default", 1)),
+            ("commit", 1),
+        ]
+
+    @pytest.mark.asyncio
     async def test_nested_creates_savepoint(self, mock_tx, mock_get_connection):
         """Test nested atomic() creates savepoint."""
         async with atomic():
@@ -276,8 +440,26 @@ class TestNestedTransactions:
             except ValueError:
                 pass
 
-        rollback_sp_calls = [c for c in mock_tx.calls if c[0] == "rollback_savepoint"]
-        assert len(rollback_sp_calls) == 1
+        assert mock_tx.calls == [
+            ("begin", "default"),
+            ("savepoint", (1, "sp_2")),
+            ("rollback_savepoint", (1, "sp_2")),
+            ("release_savepoint", (1, "sp_2")),
+            ("commit", 1),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_inner_rollback_flag_does_not_clear_outer(
+        self, mock_tx, mock_get_connection
+    ):
+        async with atomic() as outer:
+            outer.set_rollback()
+            async with atomic() as inner:
+                inner.set_rollback(False)
+        assert mock_tx.calls[-2:] == [
+            ("release_savepoint", (1, "sp_2")),
+            ("rollback", 1),
+        ]
 
     @pytest.mark.asyncio
     async def test_deeply_nested_transactions(self, mock_tx, mock_get_connection):
@@ -417,7 +599,11 @@ class TestTransactionDepth:
             assert get_transaction_depth() == 1
 
         assert get_transaction_depth() == 0
-        assert ("rollback", 1) in mock_tx.calls
+        assert mock_tx.calls[-3:] == [
+            ("rollback_savepoint", (1, "sp_2")),
+            ("release_savepoint", (1, "sp_2")),
+            ("commit", 1),
+        ]
 
     @pytest.mark.asyncio
     async def test_failed_begin_leaves_zero_depth(
@@ -564,9 +750,7 @@ class TestTransactionIsolation:
         assert child_saw_tx is None
 
     @pytest.mark.asyncio
-    async def test_child_task_gets_own_transaction(
-        self, mock_tx, mock_get_connection
-    ):
+    async def test_child_task_gets_own_transaction(self, mock_tx, mock_get_connection):
         """Test that child task opens its own independent transaction."""
         child_tx_id = None
 
@@ -604,7 +788,7 @@ class TestTransactionExecute:
     @pytest.mark.asyncio
     async def test_execute_after_exit_raises(self, mock_tx, mock_get_connection):
         """Test executing after transaction exit raises error."""
-        db = DummyDatabase()
+        db = dummy_database()
         tx = AsyncTransaction(db)
 
         async with tx:
