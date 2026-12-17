@@ -12,6 +12,13 @@ fn ident(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
 
+fn check_table_ident(table: &str) -> String {
+    match table.split_once('.') {
+        Some((schema, name)) => format!("{}.{}", ident(schema), ident(name)),
+        None => ident(table),
+    }
+}
+
 fn literal(value: &str) -> String {
     format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
 }
@@ -327,7 +334,9 @@ impl MigrationOpExt for MigrationOp {
                     for check in &table.checks {
                         sql.push(format!(
                             "ALTER TABLE {} ADD CONSTRAINT {} CHECK ({})",
-                            table.name, check.name, check.expression
+                            ident(&table.name),
+                            ident(&check.name),
+                            check.expression
                         ));
                     }
                 }
@@ -607,7 +616,9 @@ BEGIN
 
             MigrationOp::AddCheck { table, check } => Ok(vec![format!(
                 "ALTER TABLE {} ADD CONSTRAINT {} CHECK ({})",
-                table, check.name, check.expression
+                check_table_ident(table),
+                ident(&check.name),
+                check.expression
             )]),
 
             MigrationOp::DropCheck {
@@ -616,7 +627,27 @@ BEGIN
                 check_def: _,
             } => Ok(match dialect {
                 Dialect::Postgres => {
-                    vec![format!("ALTER TABLE {} DROP CONSTRAINT {}", table, name)]
+                    let qualified = check_table_ident(table);
+                    let drop = format!("ALTER TABLE {qualified} DROP CONSTRAINT {}", ident(name));
+                    // Older releases left check names unquoted, so Postgres folded them.
+                    let folded = name.to_ascii_lowercase();
+                    if *name == folded {
+                        vec![drop]
+                    } else {
+                        vec![do_block(&format!(
+                            "BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+             WHERE conrelid = {}::regclass AND conname = {}::name AND contype = 'c') THEN
+    {drop};
+  ELSE
+    ALTER TABLE {qualified} DROP CONSTRAINT {};
+  END IF;
+END;",
+                            literal(&qualified),
+                            literal(name),
+                            ident(&folded)
+                        ))]
+                    }
                 }
             }),
         }

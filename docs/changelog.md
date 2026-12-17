@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- INSERT and UPDATE bind JSON objects containing `__expr__` as data. Only Sway expressions can supply SQL. The Rust core ABI is now 9. Rebuild source checkouts with `make build-core-dev`.
+- CHECK constraints and `drop_tables()` quote identifiers, including reserved words and mixed-case names. `add_check()` and `drop_check()` accept `schema.table`.
+- Dropping or changing a mixed-case CHECK constraint created by 1.4.1 or earlier falls back to the lowercase name PostgreSQL stored.
+- Generated Python migrations preserve quotes and backslashes in identifiers and CHECK expressions.
+- `sway init` hides database URLs when displaying existing settings and reading a new URL.
+
 ## 1.4.1
 
 - A table model that nests another table, through a foreign key or any other field, reuses the related model's compiled validator and serializer instead of compiling the related model's schema into its own. Each model used to compile its whole graph of related tables. In an application with 465 related tables, memory after importing the models fell from 665 MiB to 271 MiB per process.

@@ -343,5 +343,21 @@ async def test_create_tables_installs_extensions_first_and_drop_preserves_them(
     execute.reset_mock()
     await drop_tables(database)
     execute.assert_awaited_once_with(
-        "DROP TABLE IF EXISTS extension_docs CASCADE", client=database
+        'DROP TABLE IF EXISTS "extension_docs" CASCADE', client=database
+    )
+
+
+@pytest.mark.asyncio
+async def test_drop_tables_quotes_each_identifier(monkeypatch):
+    execute = AsyncMock()
+    monkeypatch.setattr("sway.db.schema.execute_raw", execute)
+    monkeypatch.setattr(
+        "sway.db.schema.extract_current_schema",
+        lambda **kwargs: {"tables": {"user": {}, 'Mixed"Case': {}}},
+    )
+    database = Mock(spec=AsyncDatabase)
+    database.url = "postgresql://localhost/test"
+    await drop_tables(database)
+    execute.assert_awaited_once_with(
+        'DROP TABLE IF EXISTS "user", "Mixed""Case" CASCADE', client=database
     )

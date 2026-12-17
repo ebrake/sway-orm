@@ -762,7 +762,7 @@ def test_f_expression_serialization() -> None:
 
     # Test F expression serialization directly
     serialized = _serialize_value_for_ir(F("value") + 1)
-    expr = serialized["__expr__"]
+    expr = msgpack.unpackb(serialized.data)
     assert expr["type"] == "op"
     assert expr["op"] == "add"
     assert expr["lhs"]["type"] == "column"

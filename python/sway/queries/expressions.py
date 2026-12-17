@@ -57,7 +57,7 @@ Internal Structure:
             "rhs": {"type": "value", "value": 5}
         })
 
-    _serialize_value_for_ir() wraps expressions in {"__expr__": ...}
+    _serialize_value_for_ir() encodes expressions as MessagePack extensions
     for the Rust IR parser to recognize them. Literal nodes carry an
     optional value_type ColumnTypeSpec dict ({"kind": "decimal"}).
 """
@@ -66,6 +66,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from sway._msgpack import msgpack
 from sway.core.column_types import spec_for_literal
 from sway.core.types import serialize_value as _serialize_type_value
 from sway.models.metadata import db_column_for
@@ -328,7 +329,8 @@ def _serialize_value_for_ir(value: Any, model_class: type[Model] | None = None) 
             expr = _map_expression_columns(
                 expr, lambda name: _resolve_column_name(name, model_class)
             )
-        return {"__expr__": expr}
+        # Only expression objects get this wire type. JSON maps are always data.
+        return msgpack.ExtType(1, msgpack.packb(expr, default=_serialize_type_value))
     if isinstance(value, list):
         return [_serialize_value_for_ir(item, model_class) for item in value]
     if isinstance(value, dict):

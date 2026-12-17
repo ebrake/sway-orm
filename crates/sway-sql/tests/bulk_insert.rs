@@ -168,24 +168,12 @@ fn values_that_cannot_form_one_array_take_values() {
         ]),
     ];
     // An expression.
+    let mut bytes = Vec::new();
+    let node = rmpv::ext::to_value(serde_json::json!({"type": "value", "value": "a"})).unwrap();
+    rmpv::encode::write_value(&mut bytes, &node).unwrap();
     let expression = vec![HashMap::from([
         ("id".to_string(), 1.into()),
-        (
-            "name".to_string(),
-            rmpv::Value::Map(vec![(
-                rmpv::Value::String("__expr__".into()),
-                rmpv::Value::Map(vec![
-                    (
-                        rmpv::Value::String("type".into()),
-                        rmpv::Value::String("value".into()),
-                    ),
-                    (
-                        rmpv::Value::String("value".into()),
-                        rmpv::Value::String("a".into()),
-                    ),
-                ]),
-            )]),
-        ),
+        ("name".to_string(), rmpv::Value::Ext(1, bytes)),
     ])];
     let mut hinted = ir(vec![untyped(1), untyped(2)]);
     hinted.bind_types = Some(HashMap::from([(

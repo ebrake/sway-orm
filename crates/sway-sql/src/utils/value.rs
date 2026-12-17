@@ -1,4 +1,4 @@
-//! Scalar expression compilation (`ScalarExpr` / `__expr__` IR nodes) and rmpv→JSON conversion.
+//! Scalar expression compilation (`ScalarExpr` IR nodes) and rmpv→JSON conversion.
 //!
 //! Value binding lives in `bind.rs` (`bind_value`, spec-driven). This module
 //! compiles expression trees produced by Python's `F()` / `Coalesce` / `Greatest` and converts
@@ -121,17 +121,21 @@ fn key_without_json_text(key: &rmpv::Value) -> String {
     }
 }
 
-/// Whether `value` is a `{"__expr__": <node>}` wrapper rather than a value.
+// Reserved wire type emitted by Python's _serialize_value_for_ir. Never
+// interpret keys in an ordinary map as instructions to the SQL compiler.
+const EXPR_EXT: i8 = 1;
+
 pub(crate) fn is_expr_wrapper(value: &rmpv::Value) -> bool {
-    map_get(value, "__expr__").is_some()
+    matches!(value, rmpv::Value::Ext(EXPR_EXT, _))
 }
 
-/// Decode a `{"__expr__": <node>}` wrapper. `Ok(None)` when `value` is not one.
 fn decode_expr_wrapper(value: &rmpv::Value) -> Result<Option<ScalarExpr>> {
-    let Some(expr) = map_get(value, "__expr__") else {
+    let rmpv::Value::Ext(EXPR_EXT, bytes) = value else {
         return Ok(None);
     };
-    rmpv::ext::from_value(expr.clone())
+    let expr = rmpv::decode::read_value(&mut bytes.as_slice())
+        .map_err(|e| QueryError::InvalidQuery(format!("Invalid expression payload: {e}")))?;
+    rmpv::ext::from_value(expr)
         .map(Some)
         .map_err(|e| QueryError::InvalidQuery(format!("Invalid expression node: {e}")))
 }
@@ -196,14 +200,14 @@ impl<'a> ExprTypes<'a> {
 /// Build the SQL expression for a value assigned to `column` in
 /// INSERT / UPDATE / ON CONFLICT:
 ///
-/// * `{"__expr__": <literal node>}` (a bare `Value(...)`) is a plain literal
+/// * a literal expression (a bare `Value(...)`) is a plain literal
 ///   for the target column. It is *cast* by the column's spec like any raw
 ///   value (an enum column gets its `::enum` cast, a text-backed enum does
 ///   not). It is *bound* by the column's spec too, except when that spec is
 ///   `Unknown` (e.g. MONEY, CITEXT): then the literal's own type hint (Decimal,
 ///   UUID, ...) decides the binding. An enum hint never applies there, since
 ///   it names a Python enum, not the column's type;
-/// * any other `{"__expr__": ...}` compiles as a scalar expression, with the
+/// * any other expression compiles as a scalar expression, with the
 ///   target column's type (if it has a real one) inherited by the literals
 ///   inside `coalesce`/`greatest` that [`retypes_to`] lets take it;
 /// * everything else binds by the column's spec.
@@ -539,24 +543,8 @@ fn sibling_where<'a>(
     }
 }
 
-// ── rmpv map helpers ──────────────────────────────────────────────────
-
-/// Get a value from an rmpv Map by string key.
-fn map_get<'a>(map: &'a rmpv::Value, key: &str) -> Option<&'a rmpv::Value> {
-    match map {
-        rmpv::Value::Map(pairs) => pairs.iter().find_map(|(k, v)| {
-            if k.as_str() == Some(key) {
-                Some(v)
-            } else {
-                None
-            }
-        }),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rust_decimal::Decimal;
     use std::str::FromStr;
@@ -937,10 +925,7 @@ mod tests {
 
     #[test]
     fn test_assignment_expr_binds_root_literal_by_column_spec() {
-        let node = rmpv::Value::Map(vec![(
-            rmpv::Value::String("__expr__".into()),
-            build_value_node(rmpv::Value::String("draft".into()), Some("string")),
-        )]);
+        let node = expr_wrapper(serde_json::json!({"type": "value", "value": "draft"}));
         let spec = ColumnTypeSpec::Enum {
             name: "status_enum".into(),
             values: vec!["draft".into()],
@@ -959,9 +944,11 @@ mod tests {
         }
     }
 
-    fn expr_wrapper(node: serde_json::Value) -> rmpv::Value {
+    pub(crate) fn expr_wrapper(node: serde_json::Value) -> rmpv::Value {
         let node: rmpv::Value = rmpv::ext::to_value(node).unwrap();
-        rmpv::Value::Map(vec![(rmpv::Value::String("__expr__".into()), node)])
+        let mut bytes = Vec::new();
+        rmpv::encode::write_value(&mut bytes, &node).unwrap();
+        rmpv::Value::Ext(EXPR_EXT, bytes)
     }
 
     /// `assignment_expr` for a target column holding `spec`, next to `others`.

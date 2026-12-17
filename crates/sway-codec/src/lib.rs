@@ -240,8 +240,8 @@ where
 
 /// Scalar (non-aggregate) expression tree.
 ///
-/// Shared by F-expressions in UPDATE/INSERT values (wire-wrapped as
-/// `{"__expr__": ...}`) and by SELECT annotations. Internally tagged by `type`.
+/// Shared by F-expressions in UPDATE/INSERT values (encoded as
+/// MessagePack extension 1) and by SELECT annotations. Internally tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScalarExpr {
