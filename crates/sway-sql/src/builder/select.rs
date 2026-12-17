@@ -5,7 +5,7 @@ use sea_query::{
     Alias, Asterisk, ColumnRef, Expr, Func, IntoColumnRef, IntoTableRef, JoinType,
     LockType as SeaLockType, Order, PostgresQueryBuilder, Query, SelectStatement, UnionType, Value,
 };
-use sway_codec::{JoinSpec, LockType as SwayLockType, QueryIR};
+use sway_codec::{JoinSpec, LockType as SwayLockType, QueryIR, ScalarExpr};
 
 use crate::aggregate::build_aggregate_for_table;
 use crate::error::{QueryError, Result};
@@ -16,7 +16,10 @@ use crate::Dialect;
 
 /// Build a `SelectStatement` from QueryIR (without serializing to string).
 /// Used recursively for UNION sub-queries.
-fn build_select_statement(ir: &QueryIR, dialect: Dialect) -> Result<SelectStatement> {
+///
+/// `locks` keeps the row locks of the query and its UNION operands; a count
+/// drops them all, as counting locks no rows.
+fn build_select_statement(ir: &QueryIR, dialect: Dialect, locks: bool) -> Result<SelectStatement> {
     let table = TableIdent(ir.table.clone());
     let mut query = Query::select();
     query.from(table.clone());
@@ -40,7 +43,10 @@ fn build_select_statement(ir: &QueryIR, dialect: Dialect) -> Result<SelectStatem
     // EXISTS can omit related columns unless they are part of the UNION
     // projection. Both UNION operands need to keep their normal row shape.
     let project_joins = ir.projects_join_columns()
-        || (exists && ir.union_query.is_some() && !grouped && ir.project_joins != Some(false));
+        || ((exists || ir.count == Some(true))
+            && ir.union_query.is_some()
+            && !grouped
+            && ir.project_joins != Some(false));
     if project_joins && joins.iter().any(|join| join.target_default_collation) {
         return Err(QueryError::InvalidQuery(
             "target_default_collation requires non-projected joins (project_joins=false)".into(),
@@ -190,9 +196,15 @@ fn build_select_statement(ir: &QueryIR, dialect: Dialect) -> Result<SelectStatem
     }
 
     // UNION via sea-query (recursive)
-    if let Some(union_query_ir) = &ir.union_query {
-        let union_stmt = build_select_statement(union_query_ir, dialect)?;
-        let union_type = if ir.union_all.unwrap_or(false) {
+    let branches = ir
+        .union_query
+        .as_deref()
+        .map(|branch| (ir.union_all.unwrap_or(false), branch))
+        .into_iter()
+        .chain(ir.union_tail.iter().map(|(all, branch)| (*all, branch)));
+    for (all, branch) in branches {
+        let union_stmt = build_select_statement(branch, dialect, locks)?;
+        let union_type = if all {
             UnionType::All
         } else {
             UnionType::Distinct
@@ -252,7 +264,7 @@ fn build_select_statement(ir: &QueryIR, dialect: Dialect) -> Result<SelectStatem
         query.offset(u64::try_from(offset).unwrap_or(0));
     }
 
-    if let Some(lock_type) = &ir.lock {
+    if let Some(lock_type) = ir.lock.as_ref().filter(|_| locks) {
         let lock = match lock_type {
             SwayLockType::Update => SeaLockType::Update,
             SwayLockType::Share => SeaLockType::Share,
@@ -267,6 +279,61 @@ fn build_select_statement(ir: &QueryIR, dialect: Dialect) -> Result<SelectStatem
     Ok(query)
 }
 
+/// Evaluate the entire predicate against joined rows, including any base
+/// conditions in the same OR. Keep the write itself on the base table.
+pub(super) fn mutation_filter(ir: &QueryIR, dialect: Dialect) -> Result<Option<Expr>> {
+    if ir.limit.is_some() || ir.offset.is_some() || ir.order_by.is_some() {
+        return Err(QueryError::InvalidQuery(
+            "Cannot mutate a sliced or ordered query".into(),
+        ));
+    }
+    let Some(filter) = &ir.filter_tree else {
+        return Ok(None);
+    };
+    let joins = ir.joins.as_deref().unwrap_or_default();
+    let scope = if joins.is_empty() {
+        ColumnScope::unqualified(&ir.table)
+    } else {
+        ColumnScope {
+            base_table: Some(&ir.table),
+            table: Some(&ir.table),
+            joins,
+        }
+    };
+    let predicate = build_filter_node_with_scope(
+        filter,
+        scope,
+        ir.column_types.as_ref(),
+        ir.column_db_types.as_ref(),
+        None,
+        dialect,
+    )?;
+    if joins.is_empty() {
+        return Ok(Some(predicate));
+    }
+    let table = TableIdent(ir.table.clone());
+    let mut keys = Query::select();
+    for name in &ir.mutation_keys {
+        keys.column((table.clone(), ColumnIdent(name.clone())));
+    }
+    keys.from(table.clone()).and_where(predicate);
+    apply_joins_only(&mut keys, joins, &table);
+    let key = match ir.mutation_keys.as_slice() {
+        [] => {
+            return Err(QueryError::InvalidQuery(
+                "Joined mutations require a primary key".into(),
+            ))
+        }
+        [name] => Expr::col(ColumnIdent(name.clone())),
+        names => Expr::tuple(
+            names
+                .iter()
+                .map(|name| Expr::col(ColumnIdent(name.clone()))),
+        ),
+    };
+    Ok(Some(key.in_subquery(keys)))
+}
+
 /// Helper to build SQL string from a `SelectStatement` for the given dialect.
 fn build_query_string(query: &SelectStatement, dialect: Dialect) -> (String, Vec<Value>) {
     let (sql, values) = match dialect {
@@ -275,14 +342,44 @@ fn build_query_string(query: &SelectStatement, dialect: Dialect) -> (String, Vec
     (sql, values.0)
 }
 
+fn contains_raw_sql(expr: &ScalarExpr) -> bool {
+    match expr {
+        ScalarExpr::Raw { .. } => true,
+        ScalarExpr::Op { lhs, rhs, .. } => contains_raw_sql(lhs) || contains_raw_sql(rhs),
+        ScalarExpr::Neg { expr } => contains_raw_sql(expr),
+        ScalarExpr::Func { args, .. } => args.iter().any(contains_raw_sql),
+        ScalarExpr::Column { .. } | ScalarExpr::Value { .. } => false,
+    }
+}
+
 /// Build SELECT query from QueryIR
 pub fn build_select(ir: &QueryIR, dialect: Dialect) -> Result<(String, Vec<Value>)> {
-    // COUNT(*) — separate minimal query
     if ir.count.unwrap_or(false) {
-        let table = TableIdent(ir.table.clone());
         let mut count_query = Query::select();
-        count_query.from(table.clone());
         count_query.expr_as(Func::count(Expr::col(Asterisk)), Alias::new("_count"));
+        // Count the projected rows when their cardinality differs from the
+        // source table. Ordinary filters can keep the minimal COUNT(*) plan.
+        if ir.distinct == Some(true)
+            || ir.group_by.is_some()
+            || ir.aggregates.is_some()
+            || ir.having.is_some()
+            || ir.union_query.is_some()
+            || ir.limit.is_some()
+            || ir.offset.is_some()
+            || ir
+                .annotations
+                .as_ref()
+                .is_some_and(|annotations| annotations.iter().any(|a| contains_raw_sql(&a.expr)))
+        {
+            count_query.from_subquery(
+                build_select_statement(ir, dialect, false)?,
+                Alias::new("_rows"),
+            );
+            return Ok(build_query_string(&count_query, dialect));
+        }
+
+        let table = TableIdent(ir.table.clone());
+        count_query.from(table.clone());
 
         let joins = ir.joins.as_deref().unwrap_or_default();
         if let Some(filter_tree) = &ir.filter_tree {
@@ -307,7 +404,7 @@ pub fn build_select(ir: &QueryIR, dialect: Dialect) -> Result<(String, Vec<Value
     }
 
     let exists = ir.exists.unwrap_or(false);
-    let query = build_select_statement(ir, dialect)?;
+    let query = build_select_statement(ir, dialect, true)?;
     let (sql, values) = build_query_string(&query, dialect);
 
     if exists {

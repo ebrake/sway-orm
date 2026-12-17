@@ -278,7 +278,7 @@ class TestDbTypes:
         # Values the column type cannot hold equal no stored value.
         assert await count(int_arr=[2**31]) == 0
         assert await count(int_arr__in=[[1, 2], [2**31]]) == 1
-        assert await count(~Q(int_arr=[2**31])) == 1
+        assert await count(~Q(int_arr=[2**31])) == 2
         assert await count(real_arr=[1e300]) == 0
 
     @pytest.mark.asyncio

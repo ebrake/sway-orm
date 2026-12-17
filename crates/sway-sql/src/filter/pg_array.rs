@@ -111,7 +111,7 @@ fn pg_array_base(db_type: &str) -> Option<String> {
 
 /// A type name such as `int4`, `app.status` or `"App"."Status"`:
 /// dot-separated identifiers, each bare or double-quoted.
-fn is_type_path(name: &str) -> bool {
+pub(super) fn is_type_path(name: &str) -> bool {
     let mut rest = name;
     loop {
         rest = if let Some(quoted) = rest.strip_prefix('"') {

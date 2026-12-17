@@ -22,7 +22,7 @@ mod serialize;
 use pyo3::prelude::*;
 
 /// ABI version for compatibility checking
-const ABI_VERSION: u32 = 9;
+const ABI_VERSION: u32 = 10;
 
 /// Python module definition
 #[pymodule(name = "_sway_core", gil_used = false)]

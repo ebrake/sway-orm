@@ -187,10 +187,9 @@ class TestTypedLists:
         assert [r.id for r in rows] == [row.id]
 
     @pytest.mark.asyncio
-    async def test_null_elements_keep_sql_semantics(self, db):
+    async def test_null_elements_ignored_under_exclusion(self, db):
         # posts.category_id: two seeded posts have no category.
         with_category = await Post.filter(category_id=1).count(using=db.name)
-        without = await Post.filter(category_id__isnull=True).count(using=db.name)
         total = await Post.count(using=db.name)
 
         # NULL in the list never matches a NULL column.
@@ -198,14 +197,14 @@ class TestTypedLists:
             await Post.filter(category_id__in=[1, None]).count(using=db.name)
             == with_category
         )
-        # And NOT IN with a NULL in the list matches nothing.
+        # Both exclusions keep NULL columns and ignore None in the list.
         assert (
-            await Post.exclude(category_id__in=[1, None]).count(using=db.name) == 0
+            await Post.exclude(category_id__in=[1, None]).count(using=db.name)
+            == total - with_category
         )
-        # Without the NULL, NOT IN still skips NULL columns.
         assert (
             await Post.exclude(category_id__in=[1]).count(using=db.name)
-            == total - with_category - without
+            == total - with_category
         )
 
     @pytest.mark.asyncio

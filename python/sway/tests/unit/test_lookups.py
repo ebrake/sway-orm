@@ -559,6 +559,7 @@ class TestArrayLookups:
             "field": "title",
             "operator": "LIKE",
             "value": "%x%",
+            "not_null": True,
         }
 
     @pytest.mark.parametrize("value", ["rust", b"rust", {"a": 1}, {"rust"}, 5, None])

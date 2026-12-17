@@ -82,7 +82,7 @@ class TestUuidFilters:
         rows = await AllTypes.exclude(
             uuid_val__between=(UUID_LOW, UUID_MID)
         ).all(using=db.name)
-        assert {row.uuid_val for row in rows} == {UUID_HIGH}
+        assert {row.uuid_val for row in rows} == {UUID_HIGH, None}
 
 
 class TestBasicFilters:

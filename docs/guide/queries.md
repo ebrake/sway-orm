@@ -157,6 +157,10 @@ users = await User.limit(10).all()
 users = await User.offset(20).limit(10).all()
 ```
 
+Slicing a query again narrows the existing page. For example,
+`User.order_by("id")[10:20][3:15]` returns rows 14 through 20.
+Calling `last()` after a slice, limit or offset raises `ValueError`.
+
 ### Selecting Fields
 
 #### values()
@@ -235,6 +239,9 @@ count = await User.count()
 count = await User.filter(status="active").count()
 ```
 
+`count()` counts the rows returned by the query, including the effects of
+`distinct()`, grouping, unions, limits and offsets.
+
 #### sum() / avg() / max() / min()
 
 ```python
@@ -244,7 +251,8 @@ highest = await Product.max("price")
 lowest = await Product.min("price")
 ```
 
-See [Aggregation](aggregation.md) for GROUP BY and HAVING.
+For a grouped query use [annotate()](aggregation.md) to calculate a value for
+each group. The four scalar methods above raise `ValueError` after `group_by()`.
 
 ### Existence Check
 
@@ -364,6 +372,14 @@ else:
 Uses the normal ORM create/save path, including aliased fields and save hooks.
 
 ### Updating Records
+
+`update()`, `increment()` and `delete()` support filters across foreign keys.
+Sway requires a primary key and selects matching keys in a subquery only
+when a filter references a related model. The subquery includes every column
+of a composite key. Joins used only for eager loading have no effect on writes.
+These methods raise `ValueError` for queries with slicing,
+ordering, grouping or unions. To update a page, select the keys first and
+filter a new query with `__in`.
 
 #### update()
 

@@ -217,7 +217,13 @@ fn result_encodings(ir: &QueryIR) -> HashMap<String, ResultEncoding> {
 }
 
 fn union_branches(ir: &QueryIR) -> impl Iterator<Item = &QueryIR> {
-    std::iter::successors(Some(ir), |branch| branch.union_query.as_deref())
+    let mut pending = vec![ir];
+    std::iter::from_fn(move || {
+        let branch = pending.pop()?;
+        pending.extend(branch.union_tail.iter().rev().map(|(_, query)| query));
+        pending.extend(branch.union_query.as_deref());
+        Some(branch)
+    })
 }
 
 fn projection_labels(ir: &QueryIR) -> Vec<Option<String>> {

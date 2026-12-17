@@ -65,12 +65,12 @@ users = await User.filter(age__range=[18, 65]).all()
 | Lookup | SQL | Case Sensitive |
 |--------|-----|----------------|
 | `contains` | `LIKE '%...%'` | Yes |
-| `icontains` | `ILIKE '%...%'` | No |
+| `icontains` | `LOWER(column) LIKE LOWER('%...%')` | No |
 | `startswith` | `LIKE '...%'` | Yes |
-| `istartswith` | `ILIKE '...%'` | No |
+| `istartswith` | `LOWER(column) LIKE LOWER('...%')` | No |
 | `endswith` | `LIKE '%...'` | Yes |
-| `iendswith` | `ILIKE '%...'` | No |
-| `iexact` | `LOWER(...) = LOWER(...)` | No |
+| `iendswith` | `LOWER(column) LIKE LOWER('%...')` | No |
+| `iexact` | `LOWER(column) LIKE LOWER('...')` | No |
 
 ```python
 # Contains (case-sensitive)
@@ -88,6 +88,11 @@ users = await User.filter(email__endswith="@example.com").all()
 # Exact (case-insensitive)
 users = await User.filter(email__iexact="JOHN@EXAMPLE.COM").all()
 ```
+
+Case-insensitive lookups lowercase the pattern using the collation declared in
+`db_type`, for example `db_type='text COLLATE "tr-x-icu"'`. If the collation
+comes from a domain or a manual `ALTER TABLE` and is absent from `db_type`,
+PostgreSQL lowercases the pattern using the database default.
 
 !!! note "Wildcard escaping"
     SQL wildcards (`%`, `_`, `\`) in filter values are automatically escaped as literal characters. For example, `filter(name__contains="50%")` matches the literal string `50%`, not "50 followed by anything". This applies to all LIKE-based lookups including `iexact`.
@@ -174,7 +179,7 @@ How elements are compared:
 - `None` in the list matches a null element.
 - An empty list: `contains=[]` matches every array, `overlap=[]` matches
   none, and `contained_by=[]` matches only empty arrays.
-- A NULL column never matches, nor does its negation (SQL NULL semantics).
+- A NULL column does not match an array lookup, so its negation includes it.
   A JSON value that is not an array (an object, a string, JSON `null`) does not
   match, so `exclude(...)` includes it.
 
@@ -251,6 +256,18 @@ users = await User.filter(
 ```
 
 ## exclude()
+
+`exclude()` and `~Q(...)` keep rows where the whole predicate evaluates to
+false or SQL NULL. For example, `exclude(status="banned")` also returns rows
+with no status. Add `filter(status__isnull=False)` to omit them.
+An `__in` list ignores `None` entries. Use `__isnull` to match NULL explicitly.
+Every negation is true or false, so `~~Q(status="banned")` matches only rows
+whose status is `"banned"`.
+
+A comparison on a NOT NULL column of the queried model, or on its primary
+key, negates with a plain `NOT`. A comparison on a nullable column adds
+`OR column IS NULL`. Both keep using indexes and partition pruning. Array and
+JSON lookups, and comparisons with `None`, negate with `IS NOT TRUE`.
 
 Negate conditions:
 

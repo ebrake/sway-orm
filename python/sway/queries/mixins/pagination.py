@@ -131,11 +131,16 @@ class PaginationMixin(Generic[TModel]):
                 raise ValueError("Slicing a Query requires an end index")
             if start < 0 or stop < 0:
                 raise ValueError("Negative slicing is not supported")
-            clone = self.offset(start)
-            length = max(0, stop - start)
-            return clone.limit(length)
+            if key.step not in (None, 1):
+                raise ValueError("Slice steps are not supported")
+            if self._limit_value is not None:
+                start = min(start, self._limit_value)
+                stop = min(stop, self._limit_value)
+            return self.offset((self._offset_value or 0) + start).limit(
+                max(0, stop - start)
+            )
         if isinstance(key, int):
             if key < 0:
                 raise ValueError("Negative indexing is not supported")
-            return self.offset(key).limit(1)
+            return self[key : key + 1]
         raise TypeError("Invalid argument type for slicing Query")

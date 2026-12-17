@@ -173,6 +173,10 @@ pub struct Filter {
     pub column: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub escape: Option<String>,
+    /// The column is declared NOT NULL and comes from the queried table, not
+    /// a join. Negation then needs no NULL check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_null: bool,
 }
 
 /// Filter node for complex logical expressions (Q-expressions)
@@ -510,6 +514,10 @@ pub struct QueryIR {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub union_all: Option<bool>,
 
+    // Further (UNION ALL, right operand) pairs in left-to-right order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub union_tail: Vec<(bool, QueryIR)>,
+
     // Raw SQL query (for operation = Raw)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sql: Option<String>,
@@ -527,6 +535,10 @@ pub struct QueryIR {
     /// msgpack type alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub param_types: Option<Vec<Option<ColumnTypeSpec>>>,
+
+    /// All physical key columns projected by a joined UPDATE/DELETE subquery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutation_keys: Vec<String>,
 
     // Primary key column name for INSERT RETURNING
     // Used to generate proper RETURNING clause instead of hardcoded "id"
@@ -585,9 +597,11 @@ impl Default for QueryIR {
             lock: None,
             union_query: None,
             union_all: None,
+            union_tail: Vec::new(),
             sql: None,
             params: None,
             param_types: None,
+            mutation_keys: Vec::new(),
             pk_column: None,
         }
     }
@@ -621,7 +635,13 @@ impl QueryIR {
             .as_deref()
             .and_then(QueryIR::with_binding_types);
         let has_hints = self.bind_types.as_ref().is_some_and(|h| !h.is_empty());
-        if !has_hints && folded_union.is_none() {
+        let folded_tail: Vec<_> = self
+            .union_tail
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (_, branch))| branch.with_binding_types().map(|ir| (index, ir)))
+            .collect();
+        if !has_hints && folded_union.is_none() && folded_tail.is_empty() {
             return None;
         }
         let mut ir = self.clone();
@@ -635,6 +655,9 @@ impl QueryIR {
         }
         if let Some(union_query) = folded_union {
             ir.union_query = Some(Box::new(union_query));
+        }
+        for (index, branch) in folded_tail {
+            ir.union_tail[index].1 = branch;
         }
         Some(ir)
     }
