@@ -50,7 +50,7 @@ lazy from sway.queries._result_set import PostgresResultSet
 lazy from sway.queries._result_types import convert_rows
 
 from . import wrapper
-from ._parameters import UUID_SAMPLE, PackedQuery, UUIDQuery
+from ._parameters import PackedQuery, UUIDQuery
 
 if TYPE_CHECKING:
     from sway.queries._result_set import ResultSet
@@ -475,6 +475,8 @@ def _bind(tag: str, value: Any) -> Any:
         return values
     if (convert := _BINDERS.get(tag)) is not None:
         return convert(value)
+    if tag == "UuidArraySlot":
+        raise ValueError("UUID array bind requires a parameter snapshot")
     if tag == "Unknown":
         raise ValueError(f"Unsupported PostgreSQL parameter: {value}")
     return value
@@ -787,20 +789,23 @@ def _bind_params(query: PackedQuery, tagged: list[tuple[str, Any]]) -> list[Any]
     if not isinstance(query, UUIDQuery):
         return [_bind(tag, value) for tag, value in tagged]
 
-    # Never infer bind order from SQL text. Verify the compiler's complete
-    # array signature before handing the original objects to Psycopg.
+    # Slots index the snapshot, while the compiler chooses placeholder order.
     params: list[Any] = []
-    found = False
+    seen: set[int] = set()
     for tag, value in tagged:
-        if tag != "Array":
+        if tag != "UuidArraySlot":
             params.append(_bind(tag, value))
-        elif not found and value == ("Uuid", [UUID_SAMPLE]):
-            params.append(list(query.values))
-            found = True
+        elif (
+            type(value) is not int
+            or not 0 <= value < len(query.arrays)
+            or value in seen
+        ):
+            raise ValueError("Invalid UUID array bind slot")
         else:
-            raise ValueError("Unexpected array bind in UUID query")
-    if not found:
-        raise ValueError("Missing UUID array bind")
+            seen.add(value)
+            params.append(list(query.arrays[value]))
+    if len(seen) != len(query.arrays):
+        raise ValueError("Missing UUID array bind slot")
     return params
 
 

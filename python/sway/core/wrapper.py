@@ -212,6 +212,15 @@ serialize_bulk_insert = _exports["serialize_bulk_insert"]
 serialize_bulk_update = _exports["serialize_bulk_update"]
 
 
+# Older compilers still accept the full IN list.
+try:
+    _uuid_array_operator: str | None = importlib.import_module(
+        "sway._sway_core"
+    )._uuid_array_operator
+except ImportError, AttributeError:
+    _uuid_array_operator = None
+
+
 # The Python backend uses these exception types to report PostgreSQL errors.
 try:
     from sway._sway_core import (  # type: ignore[import-untyped, import-not-found, unused-ignore]

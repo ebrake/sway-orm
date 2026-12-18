@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Native UUID filters and MessagePack
+
+Sway can pass multiple UUID lists directly to Psycopg in SELECT filters, including nested `AND`, `OR` and `NOT` conditions. This extends [#59](https://github.com/ebrake/sway-orm/pull/59) to compound queries. For each eligible `__in` list, the SQL compiler receives a slot number and Psycopg receives every UUID. Mixed lists and custom serializers keep the full payload.
+
+In a local PostgreSQL 18 benchmark, `filter(id__in=left).exclude(id__in=right).count()` used 10,000 UUIDs on the left and 5,000 on the right. Compiler input shrank from **570,256 to 274 bytes**. Median preparation time fell from 11.77 to 1.54 ms, and end-to-end count time fell **34%**, from 28.02 to 18.44 ms. These are medians of six warmed trials alternating full payloads and slots on the same release build.
+
+Built-in model reads, [`execute_raw()` results](https://github.com/ebrake/sway-orm/pull/53) and [mutation results](https://github.com/ebrake/sway-orm/pull/55) skip MessagePack encoding. Sway still uses MessagePack for query structure, most parameters and results returned through `execute()`, including `count()`, `exists()` and terminal aggregates. See [where Sway uses MessagePack](docs/advanced/internals.md#where-sway-uses-messagepack).
+
 ### PostgreSQL reads
 
 Sway converts mixed rows and timestamp arrays in Rust. It reuses driver tuples when values are ready to use and copies rows that need conversion or deferred decoding. The core ABI advances from 9 to 10. Rebuild source checkouts with `make build-core`.

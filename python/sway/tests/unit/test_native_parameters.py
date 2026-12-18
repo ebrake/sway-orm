@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from sway import Field, Model
+from sway import Field, Model, Q
 from sway._msgpack import msgpack
 from sway.core import wrapper
 from sway.core._parameters import UUIDQuery, pack_query
@@ -108,11 +108,57 @@ def test_other_shapes_keep_complete_wire_values():
         Record.filter(id__in=[]),
         Record.filter(id__in=[ids[0], str(ids[1])]),
         Record.filter(text__in=ids),
-        base.filter(text="other"),
         base.union(Record.filter(id__in=ids[::-1])),
     ):
         ir = query.to_ir()
         assert pack_query(ir) == msgpack.packb(ir)
+
+
+def test_compound_filters_keep_slots_distinct_from_ordinary_arrays():
+    first, last = UUID(int=1), UUID(int=2)
+    query = (
+        Record.filter(text="before")
+        .filter(Q(id__in=[first]) | ~Q(id__in=[last]))
+        .filter(text__in=["a", "b"])
+        .filter(id__in=[str(UUID(int=0))])
+        .limit(3)
+        .offset(1)
+    )
+    ir = query.to_ir()
+    full = msgpack.packb(ir)
+    packed = pack_query(ir)
+    assert isinstance(packed, UUIDQuery)
+    assert msgpack.packb(ir) == full
+    assert _prepare(packed) == _prepare(full)
+    _, tags, _ = wrapper.prepare_postgres(packed.shape)
+    assert [tag for tag in tags if tag[0] == "UuidArraySlot"] == [
+        ("UuidArraySlot", 0),
+        ("UuidArraySlot", 1),
+    ]
+    assert ("Array", ("Uuid", [str(UUID(int=0))])) in tags
+    assert packed.arrays[0][0] is first
+    assert packed.arrays[1][0] is last
+    # Slot IDs belong to the input. SQL placeholder order belongs to Rust.
+    assert _bind_params(
+        packed, [("UuidArraySlot", 1), ("String", "x"), ("UuidArraySlot", 0)]
+    ) == [[last], "x", [first]]
+
+
+def test_edited_array_falls_back_independently():
+    ids = [UUID(int=1), UUID(int=2)]
+    ir = Record.filter(id__in=ids).filter(id__in=ids).to_ir()
+    ir["filter_tree"]["conditions"][0]["value"].reverse()
+    packed = pack_query(ir)
+    assert isinstance(packed, UUIDQuery)
+    assert packed.arrays == (tuple(ids),)
+    assert _prepare(packed) == _prepare(msgpack.packb(ir))
+    assert _prepare(packed)[1] == [ids[::-1], ids]
+
+
+def test_older_compiler_gets_complete_values(monkeypatch):
+    monkeypatch.setattr("sway.core._parameters._uuid_array_operator", None)
+    ir = Record.filter(id__in=[UUID(int=1)]).to_ir()
+    assert pack_query(ir) == msgpack.packb(ir)
 
 
 def test_uuid_serializer_override(monkeypatch):
@@ -132,3 +178,18 @@ def test_unexpected_array_layout_fails_before_execution(count):
     _, tagged, _ = wrapper.prepare_postgres(packed.shape)
     with pytest.raises(ValueError, match="array bind"):
         _bind_params(packed, tagged * count)
+
+
+@pytest.mark.parametrize("slot", [-1, 1, True, "0"])
+def test_invalid_slot_rejected(slot):
+    packed = pack_query(Record.filter(id__in=[UUID(int=1)]).to_ir())
+    assert isinstance(packed, UUIDQuery)
+    with pytest.raises(ValueError, match="array bind"):
+        _bind_params(packed, [("UuidArraySlot", slot)])
+
+
+def test_slot_without_snapshot_rejected():
+    packed = pack_query(Record.filter(id__in=[UUID(int=1)]).to_ir())
+    assert isinstance(packed, UUIDQuery)
+    with pytest.raises(ValueError, match="snapshot"):
+        _prepare(packed.shape)

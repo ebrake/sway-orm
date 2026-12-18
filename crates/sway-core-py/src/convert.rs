@@ -64,7 +64,9 @@ pub(crate) fn values_to_py_tagged<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     let list = PyList::empty(py);
     for value in values {
-        if let QueryValue::Array(kind, items) = value {
+        if let Some(slot) = sway_sql::filter::expression::uuid_array_slot(value) {
+            list.append(("UuidArraySlot", slot))?;
+        } else if let QueryValue::Array(kind, items) = value {
             // PostgreSQL arrays carry one element type. Only materialize the
             // scalar payloads, without allocating a Python tag and tuple for each.
             let elements = items

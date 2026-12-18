@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use sea_query::ExprTrait;
-use sea_query::{Expr, LikeExpr, SimpleExpr, Value};
+use sea_query::{ArrayType, Expr, LikeExpr, SimpleExpr, Value};
 use sway_codec::{Aggregate, AggregateOp, ColumnTypeSpec, Filter, FilterNode, JoinSpec};
 
 use super::array::{build_array_filter, ArrayOp};
@@ -107,6 +107,37 @@ fn filter_value_expr(
         // An override that cannot be read only fails a filter that needs it.
         (Some(Err(err)), Value::Array(..)) => Err(err.clone()),
         _ => Ok(typed_value_expr(value, spec, dialect)),
+    }
+}
+
+/// Private execution operator advertised by compilers that support UUID slots.
+pub const UUID_ARRAY_OPERATOR: &str = "IN_UUID_PARAM";
+
+// SeaQuery collects Values in final SQL placeholder order. Reserve its unsigned
+// array variant for execution slots. Sway has no unsigned array column type
+// and binds all ordinary integer lists as BigInt, including raw parameters.
+fn uuid_array_parameter(value: &rmpv::Value, spec: &ColumnTypeSpec) -> Result<Value> {
+    let slot = value.as_u64().and_then(|n| u32::try_from(n).ok());
+    let (Some(slot), ColumnTypeSpec::Uuid) = (slot, spec) else {
+        return Err(QueryError::InvalidQuery(
+            "A UUID array parameter requires a UUID column and an unsigned slot".into(),
+        ));
+    };
+    Ok(Value::Array(
+        ArrayType::Unsigned,
+        Some(Box::new(vec![Value::Unsigned(Some(slot))])),
+    ))
+}
+
+/// Read a UUID array reference after SeaQuery has ordered the parameters.
+#[must_use]
+pub fn uuid_array_slot(value: &Value) -> Option<u32> {
+    let Value::Array(ArrayType::Unsigned, Some(items)) = value else {
+        return None;
+    };
+    match items.as_slice() {
+        [Value::Unsigned(slot)] => *slot,
+        _ => None,
     }
 }
 
@@ -420,7 +451,16 @@ impl FilterScope<'_> {
         }
         let compares = matches!(
             operator,
-            "=" | "!=" | ">" | ">=" | "<" | "<=" | "LIKE" | "ILIKE" | "IN" | "BETWEEN"
+            "=" | "!="
+                | ">"
+                | ">="
+                | "<"
+                | "<="
+                | "LIKE"
+                | "ILIKE"
+                | "IN"
+                | UUID_ARRAY_OPERATOR
+                | "BETWEEN"
         );
         let col_name = filter.column.as_ref().unwrap_or(&filter.field);
         let aggregate = self
@@ -569,6 +609,12 @@ fn apply_filter(
                 None => Expr::cust_with_exprs("LOWER($1) LIKE LOWER($2)", [target, pattern]),
             }
         }
+        UUID_ARRAY_OPERATOR => render(
+            "({col} = ANY({arg}::UUID[]))",
+            &col,
+            &uuid_array_parameter(&filter.value, spec)?,
+            dialect,
+        ),
         "IN" => {
             if let rmpv::Value::Array(arr) = &filter.value {
                 // Values the column's array type cannot hold match nothing.
@@ -641,6 +687,41 @@ mod tests {
             escape: None,
             not_null: true,
         })
+    }
+
+    #[test]
+    fn uuid_slots_follow_sql_parameters_and_check_the_column_type() {
+        let slot = |index: i32| {
+            FilterNode::Condition(Filter {
+                field: "id".into(),
+                operator: "IN_UUID_PARAM".into(),
+                value: index.into(),
+                column: None,
+                escape: None,
+                not_null: false,
+            })
+        };
+        let mut ir = QueryIR {
+            table: "records".into(),
+            cols: Some(vec!["id".into()]),
+            column_types: Some(HashMap::from([("id".into(), ColumnTypeSpec::Uuid)])),
+            filter_tree: Some(FilterNode::And {
+                conditions: vec![slot(1), condition(), slot(0)],
+            }),
+            ..Default::default()
+        };
+        let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
+        assert!(sql.contains("ANY($1::UUID[])"));
+        assert!(sql.contains("ANY($3::UUID[])"));
+        assert_eq!(
+            params.iter().map(uuid_array_slot).collect::<Vec<_>>(),
+            [Some(1), None, Some(0)]
+        );
+        ir.filter_tree = Some(slot(-1));
+        assert!(build_sql(&ir, Dialect::Postgres).is_err());
+        ir.filter_tree = Some(slot(0));
+        ir.column_types = None;
+        assert!(build_sql(&ir, Dialect::Postgres).is_err());
     }
 
     #[test]
