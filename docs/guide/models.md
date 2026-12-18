@@ -33,6 +33,9 @@ under a distinct name. For other outer names, pass the type into
 the factory or use an unquoted annotation that Python can resolve. Sway does
 not search the call stack.
 
+If a table annotation still cannot resolve on the first query or when you run
+`makemigrations`, Sway raises an error identifying the unresolved reference.
+
 Table registration uses the module and qualified class name. **The latest
 registration wins**, even when a factory returns a function that you call
 later. For example, suppose `make_app(prefix)` defines an `Item` table and

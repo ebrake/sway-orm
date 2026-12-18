@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 lazy from sway.core import migration_compute_diff, migration_to_sql
 lazy from sway.migrations.extract import extract_current_schema
 lazy from sway.migrations.utils import detect_dialect, with_extension_schema
+lazy from sway.models.registry import iter_tables
 lazy from sway.queries.raw import execute_raw
 
 if TYPE_CHECKING:
@@ -48,9 +49,7 @@ async def drop_tables(database: AsyncDatabase) -> None:
     Args:
         database: Connected AsyncDatabase instance.
     """
-    dialect = detect_dialect(database.url)
-    current = extract_current_schema(dialect=dialect)
-    table_names = list(current.get("tables", {}).keys())
+    table_names = dict.fromkeys(model.get_table_name() for model in iter_tables())
 
     if not table_names:
         return

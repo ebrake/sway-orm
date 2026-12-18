@@ -34,6 +34,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from sway.core.column_types import raw_param_types
 from sway.models.db_schema import _validate_loaded_rows
+from sway.models.registry import ensure_finalized
 from sway.models.utils import _LoadedFieldsSet
 from sway.queries._result_set import (
     MsgpackResultSet,
@@ -151,6 +152,8 @@ async def execute_raw(
         # BAD - SQL injection risk!
         await execute_raw(f"SELECT * FROM users WHERE email = '{email}'")
     """
+    if model is not None and issubclass(model, Model):
+        ensure_finalized(model)
     execution_client = await _resolve_execution_client(using, client)
 
     ir: dict[str, Any] = {
