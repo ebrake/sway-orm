@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 import psycopg2
 import pytest
@@ -63,7 +63,7 @@ def proxy_url(postgres_url: str, port: int, *, plaintext: bool = False) -> str:
     if plaintext:
         query.append(("sslmode", "disable"))
     return url._replace(
-        netloc=f"{userinfo}{at_sign}{host}:{port}", query=urlencode(query)
+        netloc=f"{userinfo}{at_sign}{host}:{port}", query=urlencode(query, quote_via=quote)
     ).geturl()
 
 
@@ -85,6 +85,7 @@ def upstream_endpoint(postgres_url: str, *, plaintext: bool) -> tuple[str, int]:
 @dataclass
 class ProxyConnection:
     sent_listen: bool = False
+    stall_completion: bool = False
     client_closed: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -96,6 +97,9 @@ class PostgresProxy:
     stall_listen: bool = False
     drop_after_listen: bool = False
     drop_insert_response: bool = False
+    drop_select_responses: int = 0
+    select_count: int = 0
+    ping_count: int = 0
     inject_on_listen: str | None = None
     connections: list[ProxyConnection] = field(default_factory=list)
 
@@ -192,10 +196,24 @@ async def run_postgres_proxy(
                     await forward(upstream_reader, writer)
                     return
 
+                stalled = False
                 listen_completed = False
                 with suppress(ConnectionError, asyncio.IncompleteReadError):
                     while True:
                         kind, length, body = await read_frame(upstream_reader)
+                        if kind == b"I":
+                            proxy.ping_count += 1
+                        if kind == b"C" and body.startswith(b"SELECT "):
+                            proxy.select_count += 1
+                            if proxy.drop_select_responses:
+                                proxy.drop_select_responses -= 1
+                                return
+                        # Let prepared statements finish Parse before
+                        # withholding the completion and subsequent replies.
+                        if connection.stall_completion and kind in (b"C", b"I"):
+                            stalled = True
+                        if stalled:
+                            continue
                         if (
                             proxy.drop_insert_response
                             and kind == b"C"

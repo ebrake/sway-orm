@@ -135,11 +135,12 @@ settings = PoolSettings(
     # Timeouts
     acquire_timeout=30.0,         # Max wait for connection (seconds)
     connect_timeout=10,           # Max wait per new connection address (seconds)
+    query_timeout=None,           # Optional client-side statement timeout
     idle_timeout=600.0,           # Close idle connections after (seconds)
     max_lifetime=1800.0,          # Max connection age (seconds)
 
     # Health check
-    ping_before_acquire=None,     # Check the idle socket locally (default)
+    ping_before_acquire=None,     # Conditional ping (default)
 
     # Transaction cleanup
     transaction_timeout=None,     # No pool-level transaction age limit
@@ -148,19 +149,39 @@ settings = PoolSettings(
 
 | `ping_before_acquire` | What happens at checkout |
 | --- | --- |
-| `None` (default) | Check the socket without waiting. Ping if it has pending events or cannot be inspected. |
+| `None` (default) | Ping after 30 idle seconds. Otherwise inspect the socket locally and ping only on pending events or if inspection fails. |
 | `True` | Ping every time, as in 2.0.0. Use this if a proxy silently drops idle connections. |
 | `False` | Skip both checks. The first statement can fail even after an ordinary server disconnect. |
 
-If a ping fails, the pool can replace the connection before sending your SQL.
-The local check detects a disconnect once it reaches the socket. A proxy can
-silently drop an idle connection while the socket still looks healthy. An
-unconditional ping can catch that failure before your first statement.
+Idle time starts when a connection opens or returns to the pool. If a ping
+fails, the pool can replace the connection before sending your SQL. Each ping
+uses the remaining `acquire_timeout` budget, capped by `query_timeout` if set.
+A proxy can silently drop a connection while its local socket looks healthy.
+Even a successful ping cannot guarantee the next statement will succeed.
 
-Even after a successful ping, a connection can fail before the statement runs
-or after PostgreSQL commits a write. Sway reports the failure without replaying
-your statement or transaction. If you lose the response to a write, check
-whether it committed before retrying.
+### Read recovery and query timeouts
+
+For a query you know is safe to repeat, opt in to one retry after a confirmed
+connection loss. Sway returns the broken connection to the pool for disposal
+before acquiring another one.
+
+```python
+user = await User.filter(id=42).retry_safe().first()
+```
+
+Only mark reads without side effects. A `SELECT` can call a function that
+writes data, and the retry can see newer data. The flag applies to the
+selected query. Separate prefetch queries do not inherit it. Sway skips
+retries for raw SQL, row locks, writes, transactions, timeouts and ordinary
+SQL errors.
+
+Set `PoolSettings(query_timeout=5)` to bound each statement's network wait,
+including inside transactions. Use a positive number of seconds or a
+`timedelta`. The default is `None`. The limit applies separately to each
+attempt and excludes pool acquisition and Python result processing.
+On expiry Sway closes the connection and reports a database error. Exit
+any active transaction. The server may still finish the statement. If you
+lose a write or commit response, verify the outcome before retrying.
 
 Set `transaction_timeout` to a duration in seconds or a `timedelta` to enable
 [automatic rollback of long-running transactions](transactions.md#pool-level-transaction-cleanup).

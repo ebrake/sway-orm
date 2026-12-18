@@ -7,6 +7,7 @@ per-connection prepared statement cache.
 
 from dataclasses import dataclass
 from datetime import timedelta
+from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 lazy import asyncio
 
@@ -58,9 +59,10 @@ def _validate_url_scheme(url: str) -> None:
 class PoolSettings:
     """Configuration for a named PostgreSQL pool.
 
-    With ping_before_acquire=None (default), the pool pings when the idle
-    socket has pending events or cannot be inspected. True always pings
-    and False skips checkout checks.
+    With ping_before_acquire=None (default), the pool pings after 30 idle
+    seconds, on pending socket events or if inspection fails. True always
+    pings and False skips checkout checks. query_timeout limits each SQL
+    statement's network wait, including statements in transactions.
     """
 
     max_connections: int | None = None
@@ -88,6 +90,7 @@ class PoolSettings:
     pg_application_name: str | None = None  # Visible in pg_stat_activity
     pg_statement_cache_capacity: int | None = None  # Prepared statement cache size
     connect_timeout: float | int | timedelta | None = None
+    query_timeout: float | int | timedelta | None = None
 
     def to_payload(self) -> dict[str, Any] | None:
         payload: dict[str, Any] = {}
@@ -102,6 +105,10 @@ class PoolSettings:
             payload["acquire_timeout"] = value
         if (value := _normalize_duration(self.connect_timeout)) is not None:
             payload["connect_timeout"] = value
+        if (value := _normalize_duration(self.query_timeout)) is not None:
+            if not isfinite(value) or value == 0:
+                raise ValueError("query_timeout must be finite and positive")
+            payload["query_timeout"] = value
         if (value := _normalize_duration(self.max_lifetime)) is not None:
             payload["max_lifetime"] = value
         if self.ping_before_acquire is not None:

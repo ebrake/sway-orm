@@ -54,7 +54,9 @@ async def test_idle_check_pings_on_pending_input_without_consuming_it(monkeypatc
     client, server = socket.socketpair()
     with client, server:
         client.setblocking(False)
-        connection = Mock(closed=False, fileno=client.fileno)
+        connection = Mock(
+            closed=False, fileno=client.fileno, idle_since=_psycopg.monotonic()
+        )
         await _psycopg._check_idle_connection(connection)
         check.assert_not_awaited()
         server.sendall(b"notice")
@@ -67,7 +69,7 @@ async def test_idle_check_pings_on_pending_input_without_consuming_it(monkeypatc
 async def test_unavailable_socket_check_falls_back_to_ping(monkeypatch):
     check = AsyncMock()
     monkeypatch.setattr(_psycopg.AsyncConnectionPool, "check_connection", check)
-    connection = Mock(closed=False)
+    connection = Mock(closed=False, idle_since=_psycopg.monotonic())
     connection.fileno.side_effect = OSError("socket unavailable")
     await _psycopg._check_idle_connection(connection)
     check.assert_awaited_once_with(connection)
@@ -84,6 +86,12 @@ class TestPoolSettings:
         assert settings.min_connections is None
         assert settings.connect_timeout is None
         assert settings.transaction_timeout is None
+        assert settings.query_timeout is None
+
+    @pytest.mark.parametrize("invalid", [0, -1, float("inf"), float("nan")])
+    def test_invalid_query_timeout(self, invalid):
+        with pytest.raises(ValueError):
+            PoolSettings(query_timeout=invalid).to_payload()
 
     def test_custom_settings(self):
         """Test PoolSettings with custom values."""
@@ -128,6 +136,7 @@ class TestPoolSettings:
         settings = PoolSettings(
             acquire_timeout=timedelta(seconds=5),
             connect_timeout=timedelta(seconds=2.5),
+            query_timeout=timedelta(milliseconds=250),
             idle_timeout=timedelta(minutes=5),
         )
         payload = settings.to_payload()
@@ -135,6 +144,7 @@ class TestPoolSettings:
         assert payload is not None
         assert payload["acquire_timeout"] == 5.0
         assert payload["connect_timeout"] == 2.5
+        assert payload["query_timeout"] == 0.25
         assert payload["idle_timeout"] == 300.0
 
     def test_to_payload_transaction_settings(self):
@@ -145,6 +155,7 @@ class TestPoolSettings:
         )
         payload = settings.to_payload()
 
+        assert payload is not None
         assert payload["transaction_timeout"] == 600.0
         assert payload["transaction_cleanup_interval"] == 120.0
 
@@ -163,7 +174,9 @@ async def test_pool_transaction_timeout(settings, expected):
 
 @pytest.fixture
 def mock_pool(monkeypatch):
-    pool = _psycopg._Pool(AsyncMock(), "postgresql://localhost/test", {}, 30, 0)
+    connections = AsyncMock()
+    connections.getconn.return_value.closed = False
+    pool = _psycopg._Pool(connections, "postgresql://localhost/test", {}, 30, 0)
     monkeypatch.setitem(_psycopg._pools, "timed", pool)
     return pool
 

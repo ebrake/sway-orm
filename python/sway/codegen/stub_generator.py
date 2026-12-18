@@ -1101,6 +1101,10 @@ class {query_name}(Query[{model_name}]):
         \"\"\"Prefetch related objects (separate queries).\"\"\"
         ...
 
+    def retry_safe(self) -> {query_name}:
+        \"\"\"Allow one disconnect retry for a side-effect-free SELECT.\"\"\"
+        ...
+
     def for_update(self) -> {query_name}:
         \"\"\"Add FOR UPDATE lock to query.\"\"\"
         ...

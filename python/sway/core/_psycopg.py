@@ -4,12 +4,14 @@ import asyncio
 import select
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from functools import cache
 from itertools import count
 from math import ceil
+from time import monotonic
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -25,7 +27,7 @@ from weakref import WeakSet
 
 import psycopg
 from psycopg import AsyncConnection, AsyncRawCursor, sql
-from psycopg.abc import AdaptContext
+from psycopg.abc import AdaptContext, PQGen
 from psycopg.adapt import Dumper, Loader
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.array import ArrayLoader
@@ -184,9 +186,52 @@ def _database_errors() -> Generator[None]:
         raise wrapper.DatabaseError(message) from error
 
 
+_IDLE_PING_SECONDS = 30.0
+_checkout_deadline: ContextVar[float | None] = ContextVar(
+    "sway_checkout_deadline", default=None
+)
+
+
+class _PooledConnection(AsyncConnection[Any]):
+    idle_since: float
+    query_timeout: float | None = None
+
+    async def wait[T](
+        self, gen: PQGen[T], interval: float = 0.1, timeout: float | None = None
+    ) -> T:
+        # Bound the driver wait itself. Cancelling a stalled statement would
+        # otherwise require more network I/O to cancel it and drain the reply.
+        deadline = _checkout_deadline.get()
+        limit = self.query_timeout
+        if deadline is not None:
+            remaining = max(0.0, deadline - monotonic())
+            limit = remaining if limit is None else min(remaining, limit)
+        if limit is None or (timeout is not None and timeout <= limit):
+            return await super().wait(gen, interval, timeout)
+        try:
+            return await super().wait(gen, interval, limit)
+        except psycopg.errors._WaitTimeout as error:
+            await self.close()
+            if deadline is not None:
+                raise PoolTimeout("Checkout ping timed out") from error
+            raise wrapper.DatabaseError("Query timed out") from error
+
+
+class _ConnectionPool(AsyncConnectionPool[_PooledConnection]):
+    async def getconn(self, timeout: float | None = None) -> _PooledConnection:
+        # Psycopg's pool timeout alone doesn't interrupt a stalled check.
+        budget = self.timeout if timeout is None else timeout
+        with _checkout_deadline.set(monotonic() + budget):
+            return await super().getconn(timeout)
+
+    async def putconn(self, conn: _PooledConnection) -> None:
+        conn.idle_since = monotonic()
+        await super().putconn(conn)
+
+
 @dataclass
 class _Pool:
-    pool: AsyncConnectionPool
+    pool: _ConnectionPool
     url: str
     connect_options: dict[str, Any]
     acquire_timeout: float
@@ -206,7 +251,7 @@ class _TimedTransactionId(int):
 class _Transaction:
     pool_name: str
     pool: _Pool
-    connection: AsyncConnection[Any]
+    connection: _PooledConnection
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     expiry: asyncio.TimerHandle | None = None
     # Set when an EXPLAIN savepoint rollback did not complete.
@@ -244,11 +289,14 @@ def _socket_needs_ping(fd: int) -> bool:
     return bool(readable or exceptional)
 
 
-async def _check_idle_connection(connection: AsyncConnection[Any]) -> None:
+async def _check_idle_connection(connection: _PooledConnection) -> None:
     if connection.closed:
         raise psycopg.OperationalError("Pooled connection is closed")
     try:
-        if not _socket_needs_ping(connection.fileno()):
+        if (
+            monotonic() - connection.idle_since < _IDLE_PING_SECONDS
+            and not _socket_needs_ping(connection.fileno())
+        ):
             return
     except OSError, ValueError, OverflowError, psycopg.Error:
         # Fall back to the full check if we can't inspect the socket.
@@ -285,7 +333,9 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
     if min_size > max_size:
         raise wrapper.DatabaseError("min_connections cannot exceed max_connections")
 
-    async def configure(connection: AsyncConnection[Any]) -> None:
+    async def configure(connection: _PooledConnection) -> None:
+        connection.idle_since = monotonic()
+        connection.query_timeout = settings.get("query_timeout")
         connection.prepared_max = cache_capacity
         connection.adapters.register_dumper(str, StrDumper)
         connection.adapters.register_dumper(_TypedNull, _NullDumper)
@@ -294,7 +344,7 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
 
     with _database_errors():
         url_options = conninfo_to_dict(url)
-        connection_class: type[AsyncConnection[Any]] = AsyncConnection
+        connection_class: type[_PooledConnection] = _PooledConnection
         if "connect_timeout" in settings:
             options["connect_timeout"] = ceil(settings["connect_timeout"])
         elif "connect_timeout" not in url_options:
@@ -303,7 +353,7 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
             if max(2, connect_timeout) > timeout:
                 # The pool's checkout deadline does not cancel its worker.
                 # Enforce the budget here if Psycopg's integer timeout is longer.
-                class BoundedConnection(AsyncConnection[Any]):
+                class BoundedConnection(_PooledConnection):
                     @classmethod
                     async def connect(cls, conninfo: str = "", **kwargs: Any) -> Self:
                         try:
@@ -336,12 +386,12 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
                 f"PostgreSQL 18 or newer is required; server_version_num is {version}"
             )
         ping = settings.get("ping_before_acquire")
-        check: Callable[[AsyncConnection[Any]], Awaitable[None]] | None
+        check: Callable[[_PooledConnection], Awaitable[None]] | None
         if ping is None:
             check = _check_idle_connection
         else:
             check = AsyncConnectionPool.check_connection if ping else None
-        pool = AsyncConnectionPool(
+        pool = _ConnectionPool(
             url,
             connection_class=connection_class,
             kwargs=options,
@@ -714,20 +764,46 @@ def _columnar(
     return [names, data]
 
 
+class _RetryRead(Exception):
+    """Return the broken connection before acquiring another one."""
+
+
 @overload
 async def _query(
-    connection: AsyncConnection[Any], ir_bytes: bytes, *, native: Literal[True]
+    connection: AsyncConnection[Any],
+    ir_bytes: bytes,
+    *,
+    native: Literal[True],
+    allow_retry: bool = False,
 ) -> PostgresResultSet: ...
 
 
 @overload
 async def _query(
-    connection: AsyncConnection[Any], ir_bytes: bytes, *, native: Literal[False]
+    connection: AsyncConnection[Any],
+    ir_bytes: bytes,
+    *,
+    native: Literal[False],
+    allow_retry: bool = False,
 ) -> bytes: ...
 
 
+@overload
 async def _query(
-    connection: AsyncConnection[Any], ir_bytes: bytes, *, native: bool
+    connection: AsyncConnection[Any],
+    ir_bytes: bytes,
+    *,
+    native: bool,
+    allow_retry: bool = False,
+) -> PostgresResultSet | bytes: ...
+
+
+async def _query(
+    connection: AsyncConnection[Any],
+    ir_bytes: bytes,
+    *,
+    native: bool,
+    allow_retry: bool = False,
 ) -> PostgresResultSet | bytes:
 
     # Rust already decoded the IR to compile the statement. Keep the full
@@ -746,9 +822,18 @@ async def _query(
     params = [_bind(tag, value) for tag, value in tagged]
     with _database_errors():
         async with AsyncRawCursor(connection) as cursor:
-            await cursor.execute(
-                statement, params or None, prepare=False if not params else None
-            )
+            try:
+                await cursor.execute(
+                    statement, params or None, prepare=False if not params else None
+                )
+            except psycopg.OperationalError as error:
+                # Only decode the opt-in on a failed SELECT. Raw SQL can
+                # perform writes even when it produces a result set.
+                if allow_retry and operation == "select" and connection.broken:
+                    ir = msgpack.unpackb(ir_bytes, raw=False, strict_map_key=False)
+                    if ir.get("retry_safe") is True and not ir.get("lock"):
+                        raise _RetryRead from error
+                raise
             columns = [column.name for column in cursor.description or ()]
             rows = await cursor.fetchall() if cursor.description is not None else []
             if is_read:
@@ -806,16 +891,28 @@ async def _query(
             return cast(bytes, msgpack.packb(result))
 
 
-async def execute(pool_name: str, ir_bytes: bytes) -> bytes:
+async def _pooled_query(
+    pool_name: str, ir_bytes: bytes, *, native: bool
+) -> PostgresResultSet | bytes:
+    pool = _pool(pool_name).pool
     with _database_errors():
-        async with _pool(pool_name).pool.connection() as connection:
-            return await _query(connection, ir_bytes, native=False)
+        try:
+            async with pool.connection() as connection:
+                return await _query(
+                    connection, ir_bytes, native=native, allow_retry=True
+                )
+        except _RetryRead:
+            pass
+        async with pool.connection() as connection:
+            return await _query(connection, ir_bytes, native=native)
+
+
+async def execute(pool_name: str, ir_bytes: bytes) -> bytes:
+    return cast(bytes, await _pooled_query(pool_name, ir_bytes, native=False))
 
 
 async def execute_rows(pool_name: str, ir_bytes: bytes) -> ResultSet:
-    with _database_errors():
-        async with _pool(pool_name).pool.connection() as connection:
-            return await _query(connection, ir_bytes, native=True)
+    return cast("ResultSet", await _pooled_query(pool_name, ir_bytes, native=True))
 
 
 async def _expire_transaction(tx_id: _TimedTransactionId) -> None:
@@ -918,7 +1015,10 @@ async def _finish_transaction(tx_id: int, command: LiteralString) -> None:
                         f"Transaction {tx_id} rolled back because an EXPLAIN "
                         "savepoint rollback did not complete"
                     )
-                await transaction.connection.execute(command)
+                # A query deadline closes the socket. PostgreSQL rolls back
+                # on disconnect, and cleanup must preserve the original error.
+                if command != "ROLLBACK" or not transaction.connection.closed:
+                    await transaction.connection.execute(command)
             finally:
                 await transaction.pool.pool.putconn(transaction.connection)
 

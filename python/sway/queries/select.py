@@ -139,6 +139,7 @@ class Query(
         self._unions: list[tuple[bool, Query]] = []
         # Locking state (FOR UPDATE / FOR SHARE)
         self._lock_type: str | None = None
+        self._retry_safe = False
         # Shortcut query flags (count / exists)
         self._count: bool = False
         self._exists: bool = False
@@ -169,6 +170,7 @@ class Query(
         clone._unions = list(self._unions)
         # Locking
         clone._lock_type = self._lock_type
+        clone._retry_safe = self._retry_safe
         # Shortcut flags
         clone._count = self._count
         clone._exists = self._exists
@@ -180,6 +182,16 @@ class Query(
             raise ValueError("select() requires at least one column name")
         clone = self._clone()
         clone._selected_fields = list(fields)
+        return clone
+
+    def retry_safe(self) -> Self:
+        """Allow one retry on disconnect for this side-effect-free SELECT.
+
+        The caller must ensure the entire query is safe to repeat. Sway
+        skips retries for row locks, writes and transactional execution.
+        """
+        clone = self._clone()
+        clone._retry_safe = True
         return clone
 
     def for_update(self) -> Self:
@@ -809,7 +821,7 @@ class Query(
             for all_rows, branch in self._unions
         ]
 
-        return ir.build_select_ir(
+        payload = ir.build_select_ir(
             table=table_name,
             columns=db_columns,
             column_types=self._column_types_for_query(descriptors),
@@ -845,6 +857,9 @@ class Query(
             count=self._count or None,
             exists=self._exists or None,
         )
+        if self._retry_safe and not any(q._lock_type for q in self._branches()):
+            payload["retry_safe"] = True
+        return payload
 
 
 __all__ = ["Query"]

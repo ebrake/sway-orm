@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1
+
+- **Lower checkout latency**. Sway skips the network ping on fresh and recently used connections with quiet sockets. By default, it pings after 30 seconds idle, when the socket has pending events or when local inspection fails. Set `ping_before_acquire=True` to ping every time or `False` to skip both checks.
+- **Read recovery**. Mark a side-effect-free query with `.retry_safe()` to retry it once on another pooled connection after a confirmed disconnect. Sway never retries raw SQL, writes, locking reads or statements in a transaction.
+- **Client-side timeouts**. Set `PoolSettings(query_timeout=5)` to limit a statement's network wait to five seconds. The default leaves query duration unrestricted. Checkout pings now respect the remaining acquisition budget. See [pool settings](docs/guide/connections.md#pool-settings).
+
 ## 2.0.1b1
 
 - **Lower checkout latency**. By default, Sway checks the idle PostgreSQL socket locally. It pings the server only when the socket has pending events or the local check is unavailable. A healthy, quiet connection saves one round trip per checkout.

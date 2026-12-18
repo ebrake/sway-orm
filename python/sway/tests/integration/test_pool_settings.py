@@ -15,9 +15,10 @@ from psycopg_pool import AsyncConnectionPool
 from sway import AsyncDatabase, PoolSettings, db, disconnect_all
 from sway.core import _psycopg
 from sway.core.wrapper import DatabaseError
+from sway.exceptions import ManagerError
 from sway.queries.raw import execute_raw
 
-from .conftest import _DIALECTS
+from .conftest import _DIALECTS, Post
 from .test_listen import run_postgres_proxy
 
 
@@ -173,3 +174,148 @@ async def test_stalled_connection_times_out_and_pool_recovers(postgres_url, capl
             proxy.stall_startup = False
             rows = await execute_raw("SELECT 1 AS ok", client=database)
             assert rows[0]["ok"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ping, expected", [(None, 1), (False, 0), (True, 3)])
+async def test_idle_ping_resets_on_return(postgres_url, ping, expected):
+    settings = PoolSettings(max_connections=1, ping_before_acquire=ping)
+    name = f"idle_ping_{uuid.uuid4().hex}"
+    async with (
+        run_postgres_proxy(postgres_url, plaintext=True) as proxy,
+        db.connect(proxy.url, name=name, settings=settings) as database,
+    ):
+        pool = _psycopg._pool(name).pool
+        async with pool.connection() as connection:
+            pass
+        connection.idle_since -= 31
+        for _ in range(2):
+            await execute_raw("SELECT 1", client=database)
+        assert proxy.ping_count == expected
+
+
+@pytest.mark.asyncio
+async def test_silent_idle_loss_replaced_before_checkout(postgres_url):
+    settings = PoolSettings(max_connections=1, acquire_timeout=3, query_timeout=0.3)
+    name = f"silent_{uuid.uuid4().hex}"
+    async with (
+        run_postgres_proxy(postgres_url, plaintext=True) as proxy,
+        db.connect(proxy.url, name=name, settings=settings) as database,
+    ):
+        async with _psycopg._pool(name).pool.connection() as connection:
+            pass
+        connection.idle_since -= 31
+        proxy.connections[-1].stall_completion = True
+        async with asyncio.timeout(5):
+            assert await execute_raw("SELECT 1 AS ok", client=database) == [{"ok": 1}]
+        assert connection.closed
+        assert proxy.ping_count == 1
+        assert proxy.select_count == 1
+
+
+@pytest.mark.asyncio
+async def test_stalled_ping_obeys_acquire_budget(postgres_url):
+    settings = PoolSettings(max_connections=1, acquire_timeout=0.5)
+    name = f"stalled_ping_{uuid.uuid4().hex}"
+    async with (
+        run_postgres_proxy(postgres_url, plaintext=True) as proxy,
+        db.connect(proxy.url, name=name, settings=settings) as database,
+    ):
+        async with _psycopg._pool(name).pool.connection() as connection:
+            pass
+        connection.idle_since -= 31
+        proxy.connections[-1].stall_completion = True
+        async with asyncio.timeout(2):
+            with pytest.raises(DatabaseError, match="pool timed out"):
+                await execute_raw("SELECT 1", client=database)
+        assert proxy.select_count == 0
+        assert connection.closed
+        assert await execute_raw("SELECT 1 AS ok", client=database) == [{"ok": 1}]
+
+
+@pytest_asyncio.fixture
+async def read_proxy(postgres_database_url):
+    name = f"retry_{uuid.uuid4().hex}"
+    settings = PoolSettings(max_connections=1, query_timeout=0.5)
+    async with (
+        run_postgres_proxy(postgres_database_url, plaintext=True) as proxy,
+        db.connect(proxy.url, name=name, settings=settings) as database,
+    ):
+        await execute_raw(
+            "CREATE TABLE posts (id integer PRIMARY KEY, views integer DEFAULT 0)",
+            client=database,
+        )
+        await execute_raw("INSERT INTO posts (id) VALUES (1)", client=database)
+        yield proxy, database
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("native", [True, False])
+async def test_marked_select_retries_on_another_connection(read_proxy, native):
+    proxy, database = read_proxy
+    original = Post.filter(id=1)
+    query = original.retry_safe().limit(1).values("id")
+    assert "retry_safe" not in original.to_ir()
+    proxy.drop_select_responses = 1
+    initial = len(proxy.connections)
+    if native:
+        assert await query.all(client=database) == [{"id": 1}]
+    else:
+        assert await database.execute(query.to_ir())
+    assert proxy.select_count == 2
+    assert len(proxy.connections) == initial + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["unmarked", "locked", "transaction", "raw", "twice"])
+async def test_retry_limits(read_proxy, case):
+    proxy, database = read_proxy
+    proxy.drop_select_responses = 3
+    query = Post.filter(id=1)
+    if case != "unmarked":
+        query = query.retry_safe()
+    if case == "locked":
+        query = query.for_update()
+    with pytest.raises(DatabaseError):
+        if case == "transaction":
+            async with db.atomic(using=database.name):
+                await query.values("id").all(using=database.name)
+        elif case == "raw":
+            await execute_raw("SELECT 1", client=database)
+        else:
+            await query.values("id").all(client=database)
+    assert proxy.select_count == (2 if case == "twice" else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transaction", [True, False])
+async def test_stalled_query_discards_connection_without_retry(read_proxy, transaction):
+    proxy, database = read_proxy
+    stalled = proxy.connections[-1]
+    query = Post.filter(id=1).retry_safe().values("id")
+
+    async def stall():
+        stalled.stall_completion = True
+        await query.all(using=database.name)
+
+    async with asyncio.timeout(3):
+        with pytest.raises(DatabaseError, match="Query timed out"):
+            if transaction:
+                async with db.atomic(using=database.name):
+                    await stall()
+            else:
+                await stall()
+        assert proxy.select_count == 1
+        assert await query.all(client=database) == [{"id": 1}]
+        assert proxy.connections[-1] is not stalled
+
+
+@pytest.mark.asyncio
+async def test_marked_query_does_not_replay_timed_out_increment(read_proxy):
+    proxy, database = read_proxy
+    proxy.connections[-1].stall_completion = True
+    async with asyncio.timeout(3):
+        with pytest.raises(ManagerError, match="Query timed out"):
+            await Post.filter(id=1).retry_safe().increment("views", client=database)
+        rows = await execute_raw("SELECT views FROM posts", client=database)
+    assert rows == [{"views": 1}]
