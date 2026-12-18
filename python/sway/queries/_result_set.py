@@ -4,6 +4,7 @@ from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from sway._msgpack import msgpack
+from sway.core import wrapper
 from sway.queries._result_types import _RESULT_KINDS, convert_column, convert_rows
 
 if TYPE_CHECKING:
@@ -150,17 +151,26 @@ class MsgpackResultSet:
         if self._relations is None or (relation := self._relations.get(prefix)) is None:
             return None
         columns, data, refs = relation["columns"], relation["data"], relation["refs"]
-        positions = {pk: index for index, pk in enumerate(data)}
         values = list(data.values())
         if (kinds := relation.get("kinds")) is not None and values:
             convert_rows(values, kinds, standard_tz=True)
-        result: RelationResult = (
+        result = self._project_relation(columns, values, data, refs)
+        self._relation_cache[prefix] = result
+        return result
+
+    def _project_relation(
+        self,
+        columns: list[str],
+        values: list[list[Any]],
+        data: dict[Any, Any],
+        refs: list[Any],
+    ) -> RelationResult:
+        positions = {pk: index for index, pk in enumerate(data)}
+        return (
             columns,
             [dict(zip(columns, row)) for row in values],
             [positions.get(pk) if pk is not None else None for pk in refs],
         )
-        self._relation_cache[prefix] = result
-        return result
 
     def _convert_rows(self) -> None:
         if self._kinds is not None and self._rows:
@@ -179,14 +189,53 @@ class _RootRefs:
 class PostgresResultSet(MsgpackResultSet):
     """Projected PostgreSQL rows and their deduplicated relations."""
 
+    def dicts(self, keys: list[str]) -> list[dict[str, Any]]:
+        self._convert_rows()
+        rows: list[dict[str, Any]] = wrapper._project_dicts(
+            self._rows, keys[: len(self.columns)]
+        )
+        return rows
+
     def project_dicts(self, keys: list[str | None]) -> list[dict[str, Any]]:
         if len(keys) != len(self.columns):
             raise ValueError("projection width must match result columns")
         self._convert_rows()
-        if None not in keys:
-            return self.dicts([key for key in keys if key is not None])
-        selected = [(i, key) for i, key in enumerate(keys) if key is not None]
-        return [{key: row[i] for i, key in selected} for row in self._rows]
+        rows: list[dict[str, Any]] = wrapper._project_dicts(self._rows, keys)
+        return rows
+
+    def tuples(self, indices: list[int | None]) -> list[tuple[Any, ...]]:
+        self._convert_rows()
+        rows: list[tuple[Any, ...]] = wrapper._project_tuples(self._rows, indices)
+        return rows
+
+    def column(self, index: int) -> list[Any]:
+        values: list[Any] = wrapper._project_column(self._rows, index)
+        if self._kinds is not None and (kind := self._kinds[index]) is not None:
+            return convert_column(kind, values, standard_tz=True)
+        return values
+
+    def _project_relation(
+        self,
+        columns: list[str],
+        values: list[list[Any]],
+        data: dict[Any, Any],
+        refs: list[Any],
+    ) -> RelationResult:
+        return (
+            columns,
+            wrapper._project_dicts(values, columns),
+            wrapper._join_positions(data, refs),
+        )
+
+    def joined_dicts(self, keys: list[str]) -> list[dict[str, Any]]:
+        rows = self.dicts(keys)
+        for prefix in self.relation_prefixes:
+            relation = self.relation(prefix)
+            if relation is not None:
+                columns, related, refs = relation
+                labels = [f"{prefix}__{column}" for column in columns]
+                wrapper._merge_join(rows, labels, columns, related, refs)
+        return rows
 
     def nested_relation(
         self, prefix: str, parent_prefix: str
@@ -197,19 +246,10 @@ class PostgresResultSet(MsgpackResultSet):
             return None
         columns, rows, root_refs = child
         _, parent_rows, parent_refs = parent
-        by_parent: dict[int, int | None] = {}
-        for parent_ref, child_ref in zip(parent_refs, root_refs, strict=True):
-            if parent_ref is not None:
-                # If a parent appeared with two different targets, retain
-                # root-by-root attachment and its original order.
-                if by_parent.setdefault(parent_ref, child_ref) != child_ref:
-                    return None
-        return (
-            columns,
-            rows,
-            [by_parent.get(i) for i in range(len(parent_rows))],
-            _RootRefs(root_refs),
-        )
+        compact = wrapper._compact_refs(parent_refs, root_refs, parent_rows)
+        if compact is None:
+            return None
+        return columns, rows, compact, _RootRefs(root_refs)
 
 
 def _supports_capability(client: SupportsExecute, name: str) -> bool:

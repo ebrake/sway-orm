@@ -12,6 +12,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+mod batch;
 mod convert;
 mod errors;
 mod execute;
@@ -36,6 +37,8 @@ fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(serialize::serialize_filter_list, m)?)?;
     m.add_function(wrap_pyfunction!(execute::render_sql_debug, m)?)?;
     m.add_function(wrap_pyfunction!(execute::prepare_postgres, m)?)?;
+
+    batch::register(m)?;
 
     // Migration functions
     m.add_class::<migration::SchemaReplay>()?;

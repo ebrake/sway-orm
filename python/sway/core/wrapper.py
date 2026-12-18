@@ -88,6 +88,14 @@ _FUNCTIONS = (
     "serialize_column_values",
     "render_sql_debug",
     "prepare_postgres",
+    "_split_join_rows",
+    "_project_dicts",
+    "_project_tuples",
+    "_project_column",
+    "_join_positions",
+    "_compact_refs",
+    "_merge_join",
+    "_attach_join",
     "ModelKeys",
     "SchemaReplay",
     "migration_compute_diff",
@@ -173,6 +181,14 @@ migration_to_sql = _exports["migration_to_sql"]
 migration_validate_schema = _exports["migration_validate_schema"]
 migration_validate_extension_name = _exports["migration_validate_extension_name"]
 migration_infer_name = _exports["migration_infer_name"]
+_split_join_rows = _exports["_split_join_rows"]
+_project_dicts = _exports["_project_dicts"]
+_project_tuples = _exports["_project_tuples"]
+_project_column = _exports["_project_column"]
+_join_positions = _exports["_join_positions"]
+_compact_refs = _exports["_compact_refs"]
+_merge_join = _exports["_merge_join"]
+_attach_join = _exports["_attach_join"]
 ModelKeys = _exports["ModelKeys"]
 SchemaReplay = _exports["SchemaReplay"]
 serialize_filter_list = _exports.get("serialize_filter_list")

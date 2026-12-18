@@ -13,7 +13,7 @@ from uuid import UUID
 from pydantic import AliasChoices, AliasPath, TypeAdapter
 
 from sway._msgpack import msgpack
-from sway.core import ir
+from sway.core import ir, wrapper
 from sway.core.wrapper import _prefetch_distinct, _prefetch_many, _prefetch_reverse
 from sway.exceptions import FieldLookupError, MultipleObjectsReturned, NotFoundError
 from sway.models.db_schema import (
@@ -28,6 +28,7 @@ from sway.models.utils import _AggregateFieldsSet, _LoadedFieldsSet, _unwrap_opt
 from sway.queries._result_set import (
     JoinRelationResult,
     MsgpackResultSet,
+    PostgresResultSet,
     ResultSet,
     _remap_columns,
     _supports_execute_rows,
@@ -523,6 +524,7 @@ class ExecutionMixin(Generic[TModel]):
             )
             for spec in join_specs.values()
         }
+        native = isinstance(result, PostgresResultSet)
         del result
 
         has_aggregates = self._has_aggregate_annotations()
@@ -543,6 +545,7 @@ class ExecutionMixin(Generic[TModel]):
                 models,
                 relations,
                 list(join_specs.values()),
+                native=native,
                 compact=(
                     len(models) == row_count and _can_attach_compact_join(model_class)
                 ),
@@ -765,6 +768,7 @@ class ExecutionMixin(Generic[TModel]):
         relations: Mapping[str, JoinRelationResult | None],
         join_specs: Sequence[_JoinDescriptor],
         *,
+        native: bool,
         compact: bool,
     ) -> None:
         """Hydrate each unique joined row once, then attach it by index."""
@@ -789,11 +793,14 @@ class ExecutionMixin(Generic[TModel]):
             if len(relation) == 4:
                 parents = instances_by_path.get(spec.parent_path or "")
                 if compact and parents is not None:
-                    for joined_parent, ref in zip(parents, refs, strict=True):
-                        joined_parent.__dict__[spec.attr_name] = (  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
-                            instances[ref] if ref is not None else None
-                        )
-                        joined_parent.__pydantic_fields_set__.add(spec.attr_name)
+                    if native:
+                        wrapper._attach_join(parents, spec.attr_name, instances, refs)
+                    else:
+                        for joined_parent, ref in zip(parents, refs, strict=True):
+                            joined_parent.__dict__[spec.attr_name] = (  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
+                                instances[ref] if ref is not None else None
+                            )
+                            joined_parent.__pydantic_fields_set__.add(spec.attr_name)
                     compact = _can_attach_compact_join(spec.target_model)
                     continue
                 refs = relation[3].by_root()
@@ -803,6 +810,9 @@ class ExecutionMixin(Generic[TModel]):
                 # Row-by-row attachment can replace an earlier target on the
                 # same parent. Descendants must follow the attached objects.
                 compact = False
+            if native and compact:
+                wrapper._attach_join(models, spec.attr_name, instances, refs)
+                continue
             for model, ref in zip(models, refs):
                 parent = self._resolve_join_parent(model, spec.parent_path)
                 if parent is None:
