@@ -21,7 +21,7 @@ Immutability:
     users = base.filter(role="user")    # base is unchanged
 
 State Attributes:
-    _filter_tree: FilterNode tree for WHERE clause
+    _filter_chain: Immutable chain of WHERE filters
     _limit_value: LIMIT value
     _offset_value: OFFSET value
     _order_by_fields: List of (field, direction) tuples
@@ -76,6 +76,7 @@ from sway.queries.mixins import (
     PaginationMixin,
 )
 from sway.queries.mixins.joining import _POSTGRES_IDENTIFIER_BYTES
+from sway.queries.q import FilterChain, finish_filter
 lazy from sway.models.base import _AGGREGATE_DESTINATION_KINDS, Model
 
 TModel = TypeVar("TModel", bound="Model")
@@ -118,7 +119,7 @@ class Query(
         ensure_finalized(model_class)
         self.model_class = model_class
         # Filtering state
-        self._filter_tree: ir.FilterNode | None = None
+        self._filter_chain: FilterChain | None = None
         # Pagination state
         self._limit_value: int | None = None
         self._offset_value: int | None = None
@@ -133,7 +134,7 @@ class Query(
         # Aggregation state
         self._annotations: dict[str, Any] = {}
         self._group_by_fields: list[str] = []
-        self._having: ir.FilterNode | None = None
+        self._having: FilterChain | None = None
         # Union state
         self._unions: list[tuple[bool, Query]] = []
         # Locking state (FOR UPDATE / FOR SHARE)
@@ -146,7 +147,7 @@ class Query(
         """Create a copy of this query."""
         clone = self.__class__(self.model_class)
         # Filtering
-        clone._filter_tree = self._filter_tree
+        clone._filter_chain = self._filter_chain
         # Pagination
         clone._limit_value = self._limit_value
         clone._offset_value = self._offset_value
@@ -408,10 +409,10 @@ class Query(
             raise ValueError("Cannot mutate an ordered query")
         if self._unions or self._is_grouped() or self._having:
             raise ValueError("Cannot mutate a union or grouped query")
-        if not self._join_specs or not self._filter_tree:
+        if not self._join_specs or (tree := self._build_filter_tree()) is None:
             return {}
         aliases: set[str] = set()
-        nodes = [self._filter_tree]
+        nodes = [tree]
         while nodes:
             node = nodes.pop()
             if node["type"] == "condition":
@@ -833,7 +834,7 @@ class Query(
             joins=self._join_specs_to_ir(descriptors) or None,
             project_joins=False if join_specs and not project_joins else None,
             group_by=group_by_columns or None,
-            having=self._having,
+            having=finish_filter(self._having),
             aggregates=aggregates_ir,
             annotations=annotations_ir,
             lock=self._lock_type,

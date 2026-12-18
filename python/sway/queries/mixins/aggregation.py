@@ -13,7 +13,7 @@ from sway.queries._result_types import convert_column
 from sway.queries.aggregates import Avg, Max, Min, Sum
 from sway.queries.base import SupportsExecute, _resolve_execution_client
 from sway.queries.expressions import _is_scalar_annotation
-from sway.queries.q import Q
+from sway.queries.q import FilterChain, Q
 
 if TYPE_CHECKING:
     from sway.models.base import Model
@@ -40,7 +40,7 @@ class AggregationMixin(Generic[TModel]):
     model_class: type[TModel]
     _annotations: dict[str, Any]
     _group_by_fields: list[str]
-    _having: ir.FilterNode | None
+    _having: FilterChain | None
     _limit_value: int | None
     _offset_value: int | None
     _order_by_fields: list[tuple[str, str]]
@@ -189,13 +189,12 @@ class AggregationMixin(Generic[TModel]):
                     conditions_to_add.append(node)
 
         if conditions_to_add:
-            if clone._having:
-                conditions_to_add.insert(0, clone._having)
-
-            if len(conditions_to_add) == 1:
-                clone._having = conditions_to_add[0]
-            else:
-                clone._having = ir.filter_and(*conditions_to_add)
+            node = (
+                conditions_to_add[0]
+                if len(conditions_to_add) == 1
+                else ir.filter_and(*conditions_to_add)
+            )
+            clone._having = FilterChain(clone._having, node)
 
         return clone
 

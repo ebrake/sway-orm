@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
 
 from sway.core import ir
-from sway.queries.q import Q
+from sway.queries.q import FilterChain, Q, finish_filter
 
 if TYPE_CHECKING:
     from sway.models.base import Model
@@ -16,8 +16,17 @@ class FilteringMixin(Generic[TModel]):
     """Mixin providing filtering capabilities."""
 
     # These attributes are defined in the base Query class
-    _filter_tree: ir.FilterNode | None
+    _filter_chain: FilterChain | None
     model_class: type[TModel]
+
+    @property
+    def _filter_tree(self) -> ir.FilterNode | None:
+        """Expose a materialized WHERE node for callers composing IR directly."""
+        return finish_filter(self._filter_chain)
+
+    @_filter_tree.setter
+    def _filter_tree(self, node: ir.FilterNode | None) -> None:
+        self._filter_chain = None if node is None else FilterChain(None, node)
 
     def _clone(self) -> Self:
         """Must be implemented by the main Query class."""
@@ -69,14 +78,8 @@ class FilteringMixin(Generic[TModel]):
         if not conditions:
             return clone
 
-        # Merge with existing filter_tree
-        if clone._filter_tree:
-            conditions.insert(0, clone._filter_tree)
-
-        if len(conditions) == 1:
-            clone._filter_tree = conditions[0]
-        else:
-            clone._filter_tree = ir.filter_and(*conditions)
+        node = conditions[0] if len(conditions) == 1 else ir.filter_and(*conditions)
+        clone._filter_chain = FilterChain(clone._filter_chain, node)
 
         return clone
 
@@ -127,11 +130,7 @@ class FilteringMixin(Generic[TModel]):
             combined = ir.filter_and(*conditions_to_negate)
             negated = ir.filter_not(combined)
 
-        # Merge negated filter into clone
-        if clone._filter_tree:
-            clone._filter_tree = ir.filter_and(clone._filter_tree, negated)
-        else:
-            clone._filter_tree = negated
+        clone._filter_chain = FilterChain(clone._filter_chain, negated)
 
         return clone
 

@@ -17,6 +17,7 @@ mod errors;
 mod execute;
 mod migration;
 mod prefetch;
+mod q;
 mod serialize;
 
 use pyo3::prelude::*;
@@ -83,6 +84,9 @@ fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "ExclusionViolationError",
         m.py().get_type::<errors::ExclusionViolationError>(),
     )?;
+
+    m.add_function(wrap_pyfunction!(q::resolve_filter, m)?)?;
+    m.add_function(wrap_pyfunction!(q::finish_filter, m)?)?;
 
     Ok(())
 }

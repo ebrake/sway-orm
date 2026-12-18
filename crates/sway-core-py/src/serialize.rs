@@ -46,7 +46,7 @@ fn native_kind(value: &Bound<'_, PyAny>) -> PyResult<Option<NativeKind>> {
 }
 
 /// Whether the value's type still has its built-in TYPE_REGISTRY entry.
-fn has_builtin_serializer(
+pub(crate) fn has_builtin_serializer(
     value: &Bound<'_, PyAny>,
     registry: &Bound<'_, PyDict>,
     builtins: &Bound<'_, PyDict>,

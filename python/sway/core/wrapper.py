@@ -137,6 +137,9 @@ def _load_functions() -> dict[str, Callable[..., Any]]:
             )
 
         # Older ABI-compatible cores can build filters with the Python serializer.
+        for helper in ("_resolve_filter", "_finish_filter"):
+            if hasattr(core, helper):
+                exports[helper] = getattr(core, helper)
         if hasattr(core, "serialize_filter_list"):
             exports["serialize_filter_list"] = core.serialize_filter_list
 
@@ -175,6 +178,8 @@ migration_validate_extension_name = _exports["migration_validate_extension_name"
 migration_infer_name = _exports["migration_infer_name"]
 ModelKeys = _exports["ModelKeys"]
 SchemaReplay = _exports["SchemaReplay"]
+_resolve_filter = _exports.get("_resolve_filter")
+_finish_filter = _exports.get("_finish_filter")
 serialize_filter_list = _exports.get("serialize_filter_list")
 serialize_column_values = _exports["serialize_column_values"]
 

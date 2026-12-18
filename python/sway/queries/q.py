@@ -33,7 +33,7 @@ Implementation:
     - _kwargs: dict of field lookups (leaf node)
     - _op + _children: boolean operation with child Q objects
 
-    to_filter_node(model_class, query) recursively converts Q tree to FilterNode
+    to_filter_node(model_class, query) converts the Q tree to FilterNode
     IR format that Rust understands. If query is provided and FK paths are used,
     JOINs are automatically added to the query.
 
@@ -47,6 +47,8 @@ Usage in Queries:
 from typing import TYPE_CHECKING, Any
 
 from sway.core.ir import FilterNode, filter_and, filter_not, filter_or
+from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY
+from sway.core.wrapper import _finish_filter, _resolve_filter
 from sway.models.lookups import _build_lookup_conditions, _resolve_lookup
 
 if TYPE_CHECKING:
@@ -215,6 +217,11 @@ class Q:
         if self._op is None:
             return self._ensure_node(model_class, query)
 
+        if _resolve_filter is not None:
+            result: FilterNode | None = _resolve_filter(
+                self, Q, model_class, query, TYPE_REGISTRY, _BUILTIN_TYPE_REGISTRY
+            )
+            return result
         return _FilterResolver(model_class, query).resolve(self, 0)
 
     def __repr__(self) -> str:
@@ -232,7 +239,54 @@ class Q:
             return f"Q({', '.join(f'{k}={v!r}' for k, v in self._kwargs.items())})"
 
 
+# A clone shares the immutable prefix of its WHERE and HAVING clauses. Each
+# call appends a pair and resolves its lookups immediately, as before.
+type _Link = tuple[_Link | None, FilterNode]
+
+
+class FilterChain:
+    """Keep the native tuple layout, but serialize without recursive links."""
+
+    __slots__ = ("head",)
+
+    def __init__(self, previous: FilterChain | None, node: FilterNode) -> None:
+        self.head: _Link = (previous.head if previous is not None else None, node)
+
+    def nodes(self) -> list[FilterNode]:
+        link: _Link | None = self.head
+        nodes: list[FilterNode] = []
+        while link is not None:
+            link, node = link
+            nodes.append(node)
+        nodes.reverse()
+        return nodes
+
+    def __reduce__(self) -> tuple[Any, tuple[list[FilterNode]]]:
+        # Both pickle and deepcopy use this representation.
+        return _restore_chain, (self.nodes(),)
+
+
+def _restore_chain(nodes: list[FilterNode]) -> FilterChain:
+    items = iter(nodes)
+    chain = FilterChain(None, next(items))
+    for node in items:
+        chain = FilterChain(chain, node)
+    return chain
+
+
+def finish_filter(chain: FilterChain | None) -> FilterNode | None:
+    if chain is None:
+        return None
+    if _finish_filter is not None:
+        result: FilterNode | None = _finish_filter(chain.head)
+        return result
+    nodes = chain.nodes()
+    return nodes[0] if len(nodes) == 1 else filter_and(*nodes)
+
+
 class _FilterResolver:
+    """Keep constructing query IR when the native extension is unavailable."""
+
     def __init__(self, model_class: type[Model], query: Any) -> None:
         self.model_class = model_class
         self.query = query
