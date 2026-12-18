@@ -35,6 +35,8 @@ The baseline was `2c3521d5` for all measurements except the bulk update, which u
 
 - **Breaking change** `PoolSettings(test_before_acquire=...)` is renamed to `ping_before_acquire`. The default is unchanged: the pool pings each connection before handing it out.
 - The Rust core ABI advances from 8 to 9. Rebuild source checkouts with `make build-core-dev`.
+- **Custom migration runners**. Reading the removed private attribute `MigrationContext._non_transactional_ddl` raises `AttributeError`. Honor module-level `atomic = False` in both directions. In atomic migrations, commit preceding statements before each [enum addition](docs/guide/migrations.md#enum-migrations), run each addition separately, then commit the remaining statements and migration history together.
+- **Query instrumentation**. Reading the removed private attribute `Query._union_query` raises `AttributeError`. To inspect chained unions, iterate over the `(all_rows, branch)` pairs in the private `Query._unions` list in order. `True` means `UNION ALL` and `False` means `UNION`.
 
 ### SQL and transactions
 
