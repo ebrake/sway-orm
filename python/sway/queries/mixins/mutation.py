@@ -30,15 +30,17 @@ from sway.exceptions import ManagerError, UnsupportedServerVersionError
 from sway.models.db_schema import (
     _PRIVATE_DEFAULTS,
     _changed_private_containers,
-    _dump_db_fields,
+    _database_schemas,
     _validate_db_row,
     _validate_db_rows,
 )
 from sway.models.serializers import (
     _dump_insert_data,
     _dump_update_data,
+    _insert_payloads,
     _normalize_instance,
     _prepare_fk_columns,
+    _update_dumps,
 )
 from sway.models.utils import _unpack_annotated, _unwrap_optional
 from sway.queries.base import (
@@ -652,19 +654,12 @@ class MutationMixin(Generic[TModel]):
             ]
 
         pk_field = self._primary_key_field()
-        pk_adapter = (
-            TypeAdapter(self.model_class.model_fields[pk_field].annotation or Any)
-            if pk_field is not None
-            else None
-        )
+        schemas = _database_schemas(self.model_class) if pk_field is not None else None
+        if schemas is not None:
+            # Resolve the key schema before running any INSERT.
+            _ = schemas.key_adapter
         for batch in batches:
-            payloads = []
-            for instance in batch:
-                _prepare_fk_columns(instance, None)
-                payload = _dump_insert_data(instance)
-                if not payload:
-                    raise ManagerError("bulk_create() encountered an empty payload")
-                payloads.append(payload)
+            payloads = _insert_payloads(self.model_class, batch)
 
             query = InsertQuery(self.model_class).bulk_values(payloads)
             result = await self._run_mutation(query, exec_client)
@@ -675,14 +670,14 @@ class MutationMixin(Generic[TModel]):
             if all_inserted:
                 for instance, payload in zip(batch, payloads):
                     instance.model_fields_set.update(payload.keys() - {pk_field})
-            if pk_field is None or pk_adapter is None:
+            if pk_field is None or schemas is None:
                 if all_inserted:
                     for instance in batch:
                         instance._mark_row_persisted()
                 continue
 
             if len(ids) == count and all(key is not None for key in ids):
-                keys = [pk_adapter.validate_python(key) for key in ids]
+                keys = schemas.validate_keys(ids)
                 for instance, key, payload in zip(batch, keys, payloads):
                     setattr(instance, pk_field, key)
                     instance.model_fields_set.update(payload)
@@ -787,14 +782,8 @@ class MutationMixin(Generic[TModel]):
         column_map = _field_columns(self.model_class)
         bulk_entries: list[dict[str, Any]] = []
         written: list[tuple[TModel, dict[str, Any]]] = []
-        for obj in objects_list:
-            pk_value = getattr(obj, pk_field)
-            if pk_value is None:
-                continue
-
-            _prepare_fk_columns(obj, columns)
-            all_values = _dump_db_fields(obj)
-
+        dumps = _update_dumps(self.model_class, objects_list, columns, pk_field)
+        for obj, pk_value, all_values in dumps:
             # Extract requested fields and map to db_column names
             values = {
                 field_name: all_values[field_name]

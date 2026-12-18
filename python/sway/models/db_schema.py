@@ -3,10 +3,11 @@
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import cached_property
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Literal, LiteralString, TypeVar, cast, overload
 
-from pydantic import AliasPath
+from pydantic import AliasPath, TypeAdapter
 from pydantic_core import (
     InitErrorDetails,
     PydanticCustomError,
@@ -211,6 +212,26 @@ def _plain_join_field(schema: Schema) -> bool:
             return False
 
 
+def _plain_dump_field(schema: Schema) -> bool:
+    while schema["type"] in ("default", "nullable"):
+        if "serialization" in schema:
+            return False
+        schema = schema["schema"]
+    return "serialization" not in schema and schema["type"] in {
+        "int",
+        "str",
+        "bool",
+        "float",
+        "bytes",
+        "decimal",
+        "uuid",
+        "date",
+        "time",
+        "datetime",
+        "timedelta",
+    }
+
+
 class _DatabaseSchemas:
     def __init__(self, model: type[Model], canonical: Schema) -> None:
         self.canonical = canonical
@@ -273,6 +294,56 @@ class _DatabaseSchemas:
             )
             for node in self.nodes
         )
+
+    @cached_property
+    def batch_serializer(self) -> SchemaSerializer | None:
+        """Only batch rows whose serialization cannot run application code."""
+        model = self.model
+        fields = self.nodes[-1]
+        if (
+            fields["type"] != "model-fields"
+            or model._db_meta.fk_links
+            or model.model_computed_fields
+            or model.model_config.get("extra") == "allow"
+            or model.__getattribute__ is not object.__getattribute__
+            or any("serialization" in node for node in self.nodes)
+        ):
+            return None
+        for name, field in fields["fields"].items():
+            if name in model._db_meta.virtual_fields:
+                continue
+            if (
+                field.get("serialization_exclude")
+                or field.get("serialization_exclude_if") is not None
+                or not _plain_dump_field(field["schema"])
+            ):
+                return None
+        schema = self._specialize(self.nodes, track_pk=False, track_private=False)
+        return SchemaSerializer(core_schema.list_schema(schema), _use_prebuilt=False)
+
+    @cached_property
+    def key_adapter(self) -> TypeAdapter[Any]:
+        pk = self.model._db_meta.pk_field
+        assert pk is not None
+        return TypeAdapter(self.model.model_fields[pk].annotation or Any)
+
+    @cached_property
+    def key_validator(self) -> SchemaValidator | None:
+        schema = self.key_adapter.core_schema
+        if not _plain_join_field(cast(Schema, schema)):
+            return None
+        return SchemaValidator(core_schema.list_schema(schema, fail_fast=True))
+
+    def validate_keys(self, keys: list[Any]) -> list[Any]:
+        if self.key_validator is None:
+            return [self.key_adapter.validate_python(key) for key in keys]
+        try:
+            return cast(list[Any], self.key_validator.validate_python(keys))
+        except ValidationError as error:
+            # Preserve the original single-key title, error locations and input.
+            index = cast(int, error.errors()[0]["loc"][0])
+            self.key_adapter.validate_python(keys[index])
+            raise
 
     def can_validate_plain_join_row(self, columns: list[str]) -> bool:
         """Whether validating these columns can skip re-resolving attached parents."""
@@ -828,6 +899,24 @@ def _validate_db_row(
     if owned:
         return instance, built is None or any(model is instance for model in built)
     return instance
+
+
+def _dump_plain_batch(
+    model: type[TModel], rows: list[TModel], *, insert: bool
+) -> list[dict[str, Any]] | None:
+    """Serialize homogeneous tables against the same schema as individual dumps."""
+    if len(rows) < 2:
+        return None
+    serializer = _database_schemas(model).batch_serializer
+    if serializer is None or any(type(row) is not model for row in rows):
+        return None
+    virtual = model._db_meta.virtual_fields
+    if virtual and not insert:
+        return None
+    exclude = {"__all__": set(virtual)} if virtual else None
+    return cast(
+        list[dict[str, Any]], serializer.to_python(rows, mode="python", exclude=exclude)
+    )
 
 
 def _dump_db_fields(

@@ -36,13 +36,14 @@ Functions:
         Used by bulk_create() to accept mixed input.
 """
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Iterator
 from typing import Any, TypeVar
 
 from pydantic_core import PydanticUndefined
 
+from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY
 from sway.exceptions import ManagerError
-from sway.models.db_schema import _dump_db_fields
+from sway.models.db_schema import _dump_db_fields, _dump_plain_batch
 lazy from sway.models.base import Model, _related_key
 
 TModel = TypeVar("TModel", bound="Model")
@@ -117,6 +118,49 @@ def _dump_insert_data(instance: Model) -> dict[str, Any]:
         for name, value in data.items()
         if value is not None or name in explicitly_set
     }
+
+
+def _insert_payloads(model: type[TModel], batch: list[TModel]) -> list[dict[str, Any]]:
+    dumps = _dump_plain_batch(model, batch, insert=True)
+    payloads = []
+    for index, instance in enumerate(batch):
+        if dumps is None:
+            _prepare_fk_columns(instance, None)
+            payload = _dump_insert_data(instance)
+        else:
+            explicitly_set = instance.model_fields_set
+            payload = {
+                key: value
+                for key, value in dumps[index].items()
+                if value is not None or key in explicitly_set
+            }
+        if not payload:
+            raise ManagerError("bulk_create() encountered an empty payload")
+        payloads.append(payload)
+    return payloads
+
+
+def _update_dumps(
+    model: type[TModel], objects: list[TModel], columns: Collection[str], pk_field: str
+) -> Iterator[tuple[TModel, Any, dict[str, Any]]]:
+    # A registry callback can change later rows. Keep dumping them lazily.
+    if (
+        len(objects) > 1
+        and TYPE_REGISTRY == _BUILTIN_TYPE_REGISTRY
+        and all(
+            type(obj) is model and obj.__dict__.get(pk_field) is not None
+            for obj in objects
+        )
+        and (dumps := _dump_plain_batch(model, objects, insert=False)) is not None
+    ):
+        for obj, data in zip(objects, dumps, strict=True):
+            yield obj, getattr(obj, pk_field), data
+        return
+    for obj in objects:
+        pk_value = getattr(obj, pk_field)
+        if pk_value is not None:
+            _prepare_fk_columns(obj, columns)
+            yield obj, pk_value, _dump_db_fields(obj)
 
 
 def _dump_update_data(instance: Model, fields: Iterable[str]) -> dict[str, Any]:
