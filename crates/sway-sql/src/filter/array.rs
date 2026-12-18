@@ -193,7 +193,9 @@ fn typed_element(value: &rmpv::Value, item: &ColumnTypeSpec) -> Result<Value> {
             _ => None,
         },
         (S::Boolean, V::Boolean(b)) => Some(Value::Bool(Some(*b))),
-        (S::Text | S::String { .. }, V::String(s)) => s.as_str().map(string_value),
+        (S::Text | S::String { .. } | S::ListText | S::ListString { .. }, V::String(s)) => {
+            s.as_str().map(string_value)
+        }
         (S::Enum { values, .. }, V::String(s)) => s
             .as_str()
             .filter(|s| values.iter().any(|allowed| allowed == s))
@@ -249,7 +251,7 @@ fn kind_name(item: &ColumnTypeSpec) -> &'static str {
         S::Timedelta => "timedelta (microseconds)",
         S::Double => "float",
         S::Boolean => "boolean",
-        S::Text | S::String { .. } => "string",
+        S::Text | S::String { .. } | S::ListText | S::ListString { .. } => "string",
         S::Blob => "bytes",
         S::DateTime | S::DateTimeUtc => "datetime",
         S::Date => "date",

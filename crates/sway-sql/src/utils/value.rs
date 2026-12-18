@@ -453,7 +453,10 @@ fn same_result_family(left: &ColumnTypeSpec, right: &ColumnTypeSpec) -> bool {
 
     match (left, right) {
         (Spec::Decimal { .. }, Spec::Decimal { .. })
-        | (Spec::String { .. } | Spec::Text, Spec::String { .. } | Spec::Text) => true,
+        | (
+            Spec::String { .. } | Spec::Text | Spec::ListText | Spec::ListString { .. },
+            Spec::String { .. } | Spec::Text | Spec::ListText | Spec::ListString { .. },
+        ) => true,
         (Spec::Array { item: left }, Spec::Array { item: right }) => {
             same_result_family(left, right)
         }
@@ -498,18 +501,26 @@ fn literal_spec(value_type: Option<&ColumnTypeSpec>) -> &ColumnTypeSpec {
 /// Whether a literal takes the type `hint` imposed by its siblings or the
 /// assignment target. A NULL takes any type (a text NULL next to a bigint
 /// fails in PostgreSQL); a string only an enum's (`COALESCE(qty, 'x')` is left
-/// to the database); a list only an array's. And only if the literal's own
+/// to the database); a list only an array or list column's. And only if the literal's own
 /// hint leaves its type open: absent, plain string/text, or an enum (a Python
 /// `Enum` member). Used both to bind literals and to decide whether an
 /// expression's result type is preserved, so the two agree.
 fn retypes_to(value: &rmpv::Value, own: &ColumnTypeSpec, hint: &ColumnTypeSpec) -> bool {
     let takes_hint = value.is_nil()
         || (value.is_str() && is_enum(hint))
-        || (value.is_array() && matches!(hint, ColumnTypeSpec::Array { .. }));
+        || (value.is_array()
+            && matches!(
+                hint,
+                ColumnTypeSpec::Array { .. }
+                    | ColumnTypeSpec::ListText
+                    | ColumnTypeSpec::ListString { .. }
+            ));
     takes_hint
         && matches!(
             own,
             ColumnTypeSpec::Unknown
+                | ColumnTypeSpec::ListText
+                | ColumnTypeSpec::ListString { .. }
                 | ColumnTypeSpec::Text
                 | ColumnTypeSpec::String { .. }
                 | ColumnTypeSpec::Enum { .. }
@@ -1142,6 +1153,24 @@ pub(crate) mod tests {
                 assert!(items.is_empty());
             }
             other => panic!("expected an empty text[] binding, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn coalesce_list_literal_takes_text_list_column_type() {
+        let node = se(serde_json::json!({
+            "type": "func", "name": "coalesce", "args": [
+                {"type": "column", "name": "tags"},
+                {"type": "value", "value": ["a"]},
+            ],
+        }));
+        for spec in [
+            ColumnTypeSpec::ListText,
+            ColumnTypeSpec::ListString { length: Some(100) },
+        ] {
+            let types = ColumnTypes::from([("tags".to_string(), spec)]);
+            let (_, params) = render(compile_scalar(&node, None, Some(&types)).unwrap());
+            assert_eq!(params[0], Value::String(Some("{a}".into())));
         }
     }
 

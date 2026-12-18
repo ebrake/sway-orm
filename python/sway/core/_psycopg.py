@@ -552,7 +552,7 @@ def _convert_value(
         if isinstance(value, float):
             return str(value).removesuffix(".0")
         if (
-            kind == "string"
+            kind in ("string", "list_string")
             and isinstance(value, (int, float, Decimal))
             and not isinstance(value, bool)
         ):

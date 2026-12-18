@@ -3,7 +3,7 @@
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -12,13 +12,14 @@ import pytest_asyncio
 from pydantic import BeforeValidator, Json, field_validator, model_validator
 from pydantic_core import core_schema
 
-from sway import Avg, Field, Max, Min, Model, Sum, atomic
+from sway import Avg, Coalesce, Field, Max, Min, Model, Sum, atomic
 from sway._msgpack import msgpack
 from sway.core.ir import build_delete_ir, build_raw_sql_ir
 from sway.core.types import TYPE_REGISTRY, TypeDescriptor
 from sway.db import AsyncDatabase, AsyncTransaction
 from sway.models.registry import register_table
 from sway.queries._result_set import fetch_result
+from sway.queries.insert import InsertQuery
 from sway.queries.raw import execute_raw
 
 from .conftest import AllTypes, Author
@@ -927,9 +928,11 @@ async def test_lists_with_text_override_on_reads_and_writes(db):
         assert row.tags == ["a", "b"]
         assert row.numbers == [1, 2]
 
-    # The server supplies PostgreSQL array text. TEXT binding is unchanged.
+    # A filter must match the array text supplied by the server.
     row = await Tags.create(id=1, revision=0, client=db)
     check(row)
+    assert await Tags.filter(tags=["a", "b"]).count(using=db.name) == 1
+    assert await Tags.filter(tags__in=[["a", "b"], ["c"]]).count(using=db.name) == 1
     row.revision = 1
     check(await row.save(update_fields=["revision"], client=db))
     [updated] = await Tags.filter(id=1).update(revision=2, returning=True, client=db)
@@ -939,3 +942,174 @@ async def test_lists_with_text_override_on_reads_and_writes(db):
         check(row)
         [entry] = await Entry.join("owner").all(client=client)
         check(entry.owner)
+
+
+@pytest.mark.asyncio
+async def test_lists_bind_as_array_text_in_text_columns(db):
+    class TextLists(Model):
+        id: int = Field(db_pk=True)
+        tags: list[str] = Field(db_type="TEXT")
+        numbers: list[int] = Field(default_factory=list, db_type="VARCHAR(100)")
+
+        class Meta:
+            is_table = True
+            table_name = "native_text_lists"
+
+    register_table(TextLists, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_text_lists "
+        "(id bigint PRIMARY KEY, tags text, numbers varchar(100))",
+        client=db,
+    )
+    tags = ["a", 'say "hi"', "back\\slash", "c,d", "NULL", ""]
+    row = await TextLists.create(id=1, tags=tags, numbers=[1, 2], client=db)
+    assert row.tags == tags
+    assert row.numbers == [1, 2]
+    # Writes store PostgreSQL array text, which reads parse back into lists.
+    assert await execute_raw(
+        "SELECT tags, numbers FROM native_text_lists", client=db
+    ) == [
+        {
+            "tags": r'{a,"say \"hi\"","back\\slash","c,d","NULL",""}',
+            "numbers": "{1,2}",
+        }
+    ]
+    for client in (db, BytesOnlyClient(db)):
+        [fetched] = await TextLists.query().all(client=client)
+        assert fetched.tags == tags
+        assert fetched.numbers == [1, 2]
+
+    [updated] = await TextLists.filter(id=1).update(
+        tags=["x", "y"], returning=True, client=db
+    )
+    assert updated.tags == ["x", "y"]
+    assert await TextLists.filter(tags=["x", "y"]).count(using=db.name) == 1
+
+    await TextLists.bulk_create(
+        [TextLists(id=2, tags=["b"]), TextLists(id=3, tags=[], numbers=[3])],
+        client=db,
+    )
+    rows = await TextLists.query().order_by("id").all(client=db)
+    assert [(row.tags, row.numbers) for row in rows] == [
+        (["x", "y"], [1, 2]),
+        (["b"], []),
+        ([], [3]),
+    ]
+
+    await (
+        InsertQuery(TextLists)
+        .values(id=2, tags=["proposed"], numbers=[4])
+        .on_conflict_update(["numbers"], values={"tags": ["conflict"]})
+        .execute(db)
+    )
+    found, created = await TextLists.get_or_create(
+        tags=["conflict"], defaults={"id": 4}, using=db.name
+    )
+    assert not created and found.id == 2 and found.numbers == [4]
+    changed, created = await TextLists.update_or_create(
+        id=2, defaults={"tags": ["changed"]}, using=db.name
+    )
+    assert not created and changed.tags == ["changed"]
+    assert await TextLists.filter(tags=["changed"]).count(using=db.name) == 1
+
+
+@pytest.mark.asyncio
+async def test_coalesce_list_literal_in_text_column(db):
+    class NullableTags(Model):
+        id: int = Field(db_pk=True)
+        tags: list[str] | None = Field(db_type="TEXT")
+
+        class Meta:
+            is_table = True
+            table_name = "native_nullable_tags"
+
+    register_table(NullableTags, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_nullable_tags (id bigint PRIMARY KEY, tags text)", client=db
+    )
+    await NullableTags.create(id=1, tags=None, client=db)
+    await NullableTags.filter(id=1).update(tags=Coalesce("tags", ["a"]), client=db)
+    assert await execute_raw("SELECT tags FROM native_nullable_tags", client=db) == [
+        {"tags": "{a}"}
+    ]
+    [row] = await NullableTags.filter(tags=["a"]).all(client=db)
+    assert row.tags == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_float_list_filter_matches_postgres_array_text(db):
+    class Samples(Model):
+        id: int = Field(db_pk=True)
+        samples: list[float] = Field(db_type="TEXT")
+
+        class Meta:
+            is_table = True
+            table_name = "native_samples"
+
+    register_table(Samples, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_samples (id bigint PRIMARY KEY, samples text)", client=db
+    )
+    await execute_raw(
+        "INSERT INTO native_samples VALUES (1, (ARRAY[1e-7::float8, 1.5])::text)",
+        client=db,
+    )
+    [row] = await Samples.filter(samples=[1e-7, 1.5]).all(client=db)
+    assert row.samples == [1e-7, 1.5]
+
+
+@pytest.mark.asyncio
+async def test_json_and_any_lists_keep_bracketed_text(db):
+    class Payloads(Model):
+        id: int = Field(db_pk=True)
+        payload: Json[list[str]] = Field(db_type="TEXT", db_column="stored_payload")
+        other: Any = Field(db_type="TEXT")
+
+        class Meta:
+            is_table = True
+            table_name = "native_payloads"
+
+    register_table(Payloads, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_payloads "
+        "(id bigint PRIMARY KEY, stored_payload text, other text)",
+        client=db,
+    )
+    values = ["a", "b"]
+    # Pydantic parses the JSON input into a list before the insert binds it.
+    row = await Payloads.create(id=1, payload='["a","b"]', other=values, client=db)
+    assert row.payload == values
+    [fetched] = await Payloads.filter(payload=values).all(client=db)
+    assert fetched.payload == values
+    assert fetched.other == '["a", "b"]'
+
+
+@pytest.mark.asyncio
+async def test_convert_legacy_list_text(db):
+    class LegacyLists(Model):
+        id: int = Field(db_pk=True)
+        col: list[str] = Field(db_type="TEXT")
+        numbers: list[int] = Field(db_type="VARCHAR(100)")
+
+        class Meta:
+            is_table = True
+            table_name = "t"
+
+    register_table(LegacyLists, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE t (id bigint PRIMARY KEY, col text, numbers varchar(100))",
+        client=db,
+    )
+    await execute_raw(
+        """INSERT INTO t VALUES (1, '["a", "b"]', '[1, 2]')""", client=db
+    )
+    # Apply the Unreleased changelog query to each plain list column.
+    for column in ("col", "numbers"):
+        await execute_raw(
+            f"UPDATE t SET {column} = ARRAY(SELECT jsonb_array_elements_text({column}::jsonb))::text "
+            f"WHERE {column} LIKE '[%';",
+            client=db,
+        )
+    [row] = await LegacyLists.query().all(client=db)
+    assert row.col == ["a", "b"] and row.numbers == [1, 2]
+    assert await LegacyLists.filter(col=["a", "b"], numbers=[1, 2]).count(using=db.name) == 1

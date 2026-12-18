@@ -12,7 +12,19 @@ Built-in model reads, [`execute_raw()` results](https://github.com/ebrake/sway-o
 
 ### PostgreSQL reads
 
-Sway converts mixed rows and timestamp arrays in Rust. It reuses driver tuples when values are ready to use and copies rows that need conversion or deferred decoding. The core ABI advances from 9 to 10. Rebuild source checkouts with `make build-core`.
+Sway converts mixed rows and timestamp arrays in Rust. It reuses driver tuples when values are ready to use and copies rows that need conversion or deferred decoding. The core ABI advances from 9 to 11. Rebuild source checkouts with `make build-core`.
+
+### Lists in text columns
+
+Sway now writes plain scalar lists in TEXT and VARCHAR columns as PostgreSQL array text (`{a,b}`) instead of `["a", "b"]`. Convert existing rows before reads and filters can match them. Leave `Json` fields and nested lists unchanged.
+
+```sql
+UPDATE t SET col = ARRAY(SELECT jsonb_array_elements_text(col::jsonb))::text WHERE col LIKE '[%';
+```
+
+Also replace legacy defaults such as `DEFAULT '[]'` with `ALTER TABLE t ALTER COLUMN col SET DEFAULT '{}'`.
+
+The query assumes valid JSON. Quotes and backslashes round-trip, but invalid escapes such as `\u{1b}` abort the statement. For boolean lists, map `true` and `false` to `t` and `f` to match Sway’s filters.
 
 Sway now decodes PostgreSQL enum arrays into lists on typed reads and writes with `RETURNING`, even when Psycopg returns the array as text. This fixes a validation error when creating a model with an enum array.
 

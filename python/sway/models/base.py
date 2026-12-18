@@ -813,9 +813,13 @@ def _unresolved_annotations(model: type[Model]) -> str:
 
 def _get_db_attr(field: FieldInfo, attr_name: str, default: Any = None) -> Any:
     """Extract db_* attribute from SwayFieldInfo or return default."""
-    if isinstance(field, SwayFieldInfo):
-        return getattr(field, attr_name, default)
-    return default
+    # Pydantic can merge Annotated metadata into a plain FieldInfo.
+    if not isinstance(field, SwayFieldInfo):
+        original = getattr(field, "_original_assignment", None)
+        if not isinstance(original, SwayFieldInfo):
+            return default
+        field = original
+    return getattr(field, attr_name, default)
 
 
 def _resolve_fk_annotation(model: type[Model], hint: Any) -> Any:

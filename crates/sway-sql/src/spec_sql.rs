@@ -31,8 +31,10 @@ fn contains_enum_spec(spec: &ColumnTypeSpec) -> bool {
 pub(crate) fn canonical_type(spec: &ColumnTypeSpec, _dialect: Dialect, is_pk: bool) -> String {
     use ColumnTypeSpec as S;
     match spec {
-        S::String { length } => format!("VARCHAR({})", length.unwrap_or(255)),
-        S::Text | S::Unknown => "TEXT".to_string(),
+        S::String { length } | S::ListString { length } => {
+            format!("VARCHAR({})", length.unwrap_or(255))
+        }
+        S::Text | S::ListText | S::Unknown => "TEXT".to_string(),
         S::BigInteger => if is_pk { "BIGSERIAL" } else { "BIGINT" }.to_string(),
         S::Double => "DOUBLE PRECISION".to_string(),
         S::Boolean => "BOOLEAN".to_string(),
