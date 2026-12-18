@@ -1294,8 +1294,21 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         """Resolve pending FK fields and add {field}_{pk} columns to the model."""
         if getattr(cls, "__fk_fields_resolved__", False):
             return
+        added: list[str] = []
         cls.__fk_fields_resolved__ = True
+        try:
+            cls._add_pending_fk_fields(added)
+        except BaseException:
+            cls.__fk_fields_resolved__ = False
+            raise
+        finally:
+            if not cls.__fk_fields_resolved__:
+                for name in added:
+                    cls.__annotations__.pop(name, None)
+                    cls.__pydantic_fields__.pop(name, None)
 
+    @classmethod
+    def _add_pending_fk_fields(cls, added: list[str]) -> None:
         pending_fk = getattr(cls, "__pending_fk_fields__", [])
         if not pending_fk:
             return
@@ -1393,6 +1406,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
 
         # Add fields to model
         for fk_column_name, (fk_column_type, fk_field_info) in fields_to_add.items():
+            added.append(fk_column_name)
             cls.__annotations__[fk_column_name] = fk_column_type
             # Preserve SwayFieldInfo with db_nullable
             fk_field_info.annotation = fk_column_type
@@ -1403,10 +1417,6 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         try:
             _rebuild_with_nested_validators(cls)
         except PydanticUndefinedAnnotation:
-            # Forward ref not resolvable yet - revert and retry later
-            for fk_column_name in fields_to_add:
-                cls.__annotations__.pop(fk_column_name, None)
-                cls.__pydantic_fields__.pop(fk_column_name, None)
             cls.__fk_fields_resolved__ = False
 
     @classmethod

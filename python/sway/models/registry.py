@@ -2,6 +2,8 @@
 
 This module maintains a global dict mapping model keys to model classes.
 Models are auto-registered when defined with Meta.is_table = True.
+First use waits only for finalization of the same model. Class creation
+never waits for finalization and skips busy models to avoid import deadlocks.
 
 Model Key Format:
     "{module}.{qualname}" e.g., "myapp.models.User"
@@ -47,6 +49,7 @@ Migration Integration:
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from threading import RLock
 from typing import TYPE_CHECKING
 
 lazy from sway.migrations.extract import _extract_models_schema
@@ -57,6 +60,19 @@ if TYPE_CHECKING:
 
 _TABLES: dict[str, type[Model]] = {}
 _PENDING_MODELS: set[type[Model]] = set()
+_LOCK_CREATION = RLock()
+
+
+def _finalize_lock(model: type[Model]) -> RLock:
+    # A subclass must never share its parent's lock.
+    lock: RLock | None = model.__dict__.get("__finalize_lock__")
+    if lock is None:
+        with _LOCK_CREATION:
+            lock = model.__dict__.get("__finalize_lock__")
+            if lock is None:
+                lock = RLock()
+                setattr(model, "__finalize_lock__", lock)
+    return lock
 
 
 def _model_key(model: type[Model]) -> str:
@@ -78,6 +94,37 @@ def _finalize_model(model: type[Model]) -> bool:
             if not getattr(model, "__fk_fields_resolved__", False):
                 return False
 
+    meta = model._db_meta
+    # Relation descriptors may have registered entries before tag parsing.
+    relations = meta.relations.copy()
+    try:
+        if not _finalize_metadata(model):
+            return False
+        model.__table_finalized__ = True
+        return True
+    finally:
+        if not model.__table_finalized__:
+            # A retry must parse every field, even after a deferred NameError.
+            meta.field_metadata.clear()
+            meta.column_map.clear()
+            meta.fk_links.clear()
+            meta.virtual_fields = frozenset()
+            meta.relations = relations
+            meta.column_types = None
+            meta.text_columns = frozenset()
+            meta.model_wire_columns = frozenset()
+            meta.column_db_types = None
+            meta.bind_types = None
+            meta.reverse_column_map.clear()
+            meta.pk_field = None
+            meta.pk_column = None
+            meta.primary_key = None
+            meta.hypertable_column = None
+            meta._key_descriptor = None
+            meta._model = None
+
+
+def _finalize_metadata(model: type[Model]) -> bool:
     # Step 2: Parse field tags → field_metadata
     if not model._db_meta.field_metadata:
         try:
@@ -125,7 +172,6 @@ def _finalize_model(model: type[Model]) -> bool:
             meta.hypertable_column = column(declaration.time_column, "hypertable")
             _extract_models_schema((model,), "postgres", emit_warnings=False)
 
-    model.__table_finalized__ = True
     return True
 
 
@@ -133,15 +179,18 @@ def finalize_pending() -> None:
     """Finalize all pending models: FK resolve + metadata parse + PK cache.
 
     Called from SwayModelMeta.__new__ after Pydantic completes model creation.
-    Models that can't be finalized (forward refs not yet available) stay in
-    _PENDING_MODELS and are retried on next class definition.
+    Class creation never waits for a busy model. Busy models and models with
+    unresolved references stay pending for first use or the next definition.
     """
     error = None
     while _PENDING_MODELS:
         finalized = False
         for model in list(_PENDING_MODELS):
+            lock = _finalize_lock(model)
+            if not lock.acquire(blocking=False):
+                continue
             try:
-                if _finalize_model(model):
+                if model in _PENDING_MODELS and _finalize_model(model):
                     _PENDING_MODELS.discard(model)
                     finalized = True
             except (ValueError, TypeError, RuntimeError) as exc:
@@ -150,6 +199,8 @@ def finalize_pending() -> None:
                     error = exc
                 else:
                     error.add_note(f"{_model_key(model)} was unregistered: {exc}")
+            finally:
+                lock.release()
         if not finalized:
             break
     if error is not None:
@@ -162,9 +213,12 @@ def _finalize_registration(model: type[Model]) -> Generator[None]:
     key = _model_key(model)
     previous = _TABLES.get(key)
     was_pending = previous in _PENDING_MODELS
+    lock = _finalize_lock(model)
+    acquired = False
     try:
         yield
-        if _finalize_model(model):
+        acquired = lock.acquire(blocking=False)
+        if acquired and model in _PENDING_MODELS and _finalize_model(model):
             _PENDING_MODELS.discard(model)
     except Exception:
         if _TABLES.get(key) is model:
@@ -174,6 +228,9 @@ def _finalize_registration(model: type[Model]) -> Generator[None]:
             if was_pending:
                 _PENDING_MODELS.add(previous)
         raise
+    finally:
+        if acquired:
+            lock.release()
 
 
 def register_table(model: type[Model], *, overwrite: bool = False) -> None:
@@ -190,6 +247,7 @@ def register_table(model: type[Model], *, overwrite: bool = False) -> None:
         if not overwrite:
             raise ValueError(f"Table '{key}' is already registered")
         _PENDING_MODELS.discard(existing)
+    _finalize_lock(model)
     model.__table_finalized__ = False
     _TABLES[key] = model
     _PENDING_MODELS.add(model)
@@ -219,23 +277,26 @@ def clear_registry() -> None:
 
 def ensure_finalized(model: type[Model]) -> None:
     """Retry deferred annotations before using a table's metadata."""
-    if model.__table_finalized__:
+    if not model._is_table or model.__table_finalized__:
         return
-    try:
-        finalized = _finalize_model(model)
-    except ValueError, TypeError, RuntimeError:
-        if _TABLES.get(_model_key(model)) is model:
-            unregister_table(model)
-        raise
-    if finalized:
-        _PENDING_MODELS.discard(model)
-    else:
-        from sway.models.base import _unresolved_annotations
+    with _finalize_lock(model):
+        if model.__table_finalized__:
+            return
+        try:
+            finalized = _finalize_model(model)
+        except ValueError, TypeError, RuntimeError:
+            if _TABLES.get(_model_key(model)) is model:
+                unregister_table(model)
+            raise
+        if finalized:
+            _PENDING_MODELS.discard(model)
+        else:
+            from sway.models.base import _unresolved_annotations
 
-        raise RuntimeError(
-            f"{_model_key(model)} has unresolved annotations: "
-            f"{_unresolved_annotations(model)}"
-        )
+            raise RuntimeError(
+                f"{_model_key(model)} has unresolved annotations: "
+                f"{_unresolved_annotations(model)}"
+            )
 
 
 def assert_no_pending_models() -> None:
