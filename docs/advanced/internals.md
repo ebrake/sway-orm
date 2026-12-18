@@ -11,9 +11,23 @@ connections and executes the compiled statements.
 flowchart LR
     API["Sway models and queries"] -->|"MessagePack query IR"| Compiler["Rust compiler via PyO3"]
     Compiler -->|"SQL, parameters, and result metadata"| Pool["Psycopg async pool"]
+    API -->|"Native UUID lists by slot"| Pool
     Pool <-->|"SQL and rows"| DB["PostgreSQL 18+"]
     Pool -->|"Python rows"| Result["Projections and Pydantic models"]
 ```
+
+## Where Sway uses MessagePack
+
+| Boundary | What crosses it |
+| --- | --- |
+| Python to Rust | The query IR, including most filter values, raw SQL parameters and write payloads. Eligible UUID lists travel separately during execution. `.sql()` packs the full query. |
+| Rust to Python | PyO3 returns a SQL string, tagged parameters and result metadata as Python objects. |
+| Psycopg to PostgreSQL | The driver uses the PostgreSQL protocol. |
+| Results to callers | Built-in model reads, `execute_raw()` and native mutations skip result packing. The byte-returning `execute()` interface still packs results for `fetch_msgpack()`, `count()`, `exists()`, terminal aggregates, migration tracking and compatibility with custom clients. |
+
+Sway also uses a MessagePack extension for write expressions such as
+`F("views") + 1`. It packs individual keys when a joined key is a list or
+dictionary, or when a bulk insert needs to match returned keys to inputs.
 
 ## Rust Crates
 
@@ -122,15 +136,20 @@ Raw SQL can write, so Sway never sends it through a custom client's SELECT-only
 `execute_rows()` method. Such clients continue to return MessagePack via
 `execute()`.
 
-For a SELECT with a single nonempty `__in` predicate on a UUID column, Sway
-can bind the original Python UUID objects directly. This requires exact
-`UUID` instances and the built-in serializer. The public IR and `.sql()`
-still contain every serialized value. Pool and transaction execution send
-a single representative UUID to the compiler, check that it produced one
-`UUID[]` parameter, then supply the complete array to Psycopg. Each execution
-keeps its own snapshot, including on a read retry. Mixed lists, modified
-IR values, compound predicates, annotations, HAVING, unions and writes use
-the full payload.
+For SELECTs, each eligible UUID `__in` predicate in the WHERE tree gets a
+numbered slot. This includes predicates nested under AND, OR and NOT. The
+public IR and `.sql()` keep the full list. Execution sends the slot number
+to Rust and keeps the original UUIDs in an immutable snapshot for the pool,
+transactions, EXPLAIN and read retries. Rust checks the resolved column type
+and emits `UuidArraySlot` in SQL parameter order alongside ordinary binds.
+The adapter checks that each slot occurs exactly once and supplies the
+corresponding list to Psycopg.
+
+Only nonempty lists of exact `UUID` objects using the built-in serializer
+qualify. A mixed or edited list keeps its serialized values even if another
+predicate uses a slot. HAVING predicates, unions and writes keep the full
+payload. If the installed compiler lacks the slot operator, Sway packs all
+values as usual.
 
 ### sway-migrate
 

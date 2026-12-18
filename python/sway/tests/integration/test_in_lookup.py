@@ -284,3 +284,26 @@ async def test_uuid_in_binds_complete_list_in_pool_and_transaction(db, monkeypat
             using=db.name
         ) == [ids[-1]]
         assert native_binds == [True]
+
+
+@pytest.mark.asyncio
+async def test_nested_uuid_slots_and_nullable_exclusion(db):
+    from sway import atomic
+
+    zero, first, last = UUID(int=0), UUID(int=1), UUID(int=2)
+    for value in (zero, first, last, None):
+        await AllTypes.create(uuid_val=value, using=db.name)
+    query = (
+        AllTypes.filter(Q(uuid_val__in=[first]) | Q(uuid_val__in=[str(zero)]))
+        .exclude(uuid_val__in=[zero, last])
+        .order_by("id")
+    )
+    assert [row.uuid_val for row in await query.all(using=db.name)] == [first]
+    async with atomic(using=db.name):
+        assert await query.count(using=db.name) == 1
+        plan: Any = await query.explain(analyze=True, format="json", using=db.name)
+        assert plan[0]["Plan"]["Actual Rows"] == 1
+        rows = await AllTypes.exclude(
+            Q(uuid_val__in=[zero, first]) | Q(uuid_val__in=[last])
+        ).all(using=db.name)
+        assert [row.uuid_val for row in rows] == [None]

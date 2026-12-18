@@ -33,6 +33,10 @@ const ABI_VERSION: u32 = 10;
 #[pymodule(name = "_sway_core", gil_used = false)]
 fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__abi_version__", ABI_VERSION)?;
+    m.add(
+        "_uuid_array_operator",
+        sway_sql::filter::expression::UUID_ARRAY_OPERATOR,
+    )?;
 
     m.add_function(wrap_pyfunction!(prefetch::prefetch_attach, m)?)?;
     m.add_function(wrap_pyfunction!(prefetch::prefetch_keys_loaded, m)?)?;
