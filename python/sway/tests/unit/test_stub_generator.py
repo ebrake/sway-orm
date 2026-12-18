@@ -22,7 +22,100 @@ from sway.codegen.stub_generator import (
     _get_python_type_name,
     _stub_class_def,
     _generate_model_class_stub,
+    generate_stub_for_file,
+    generate_stubs_for_models,
 )
+
+
+NESTED_TABLE = """from sway import Field, Model
+
+class Catalog:
+    class Shelf(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+"""
+
+
+def test_generated_stubs_only_export_module_level_models(tmp_path, monkeypatch):
+    path = tmp_path / "catalog_models.py"
+    path.write_text(
+        NESTED_TABLE
+        + """
+class Book(Model):
+    id: int = Field(db_pk=True)
+    shelf: Catalog.Shelf
+
+    class Meta:
+        is_table = True
+"""
+    )
+    module = types.ModuleType("catalog_models")
+    module.__file__ = str(path)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(path.read_text(), module.__dict__)
+
+    stub = generate_stubs_for_models()[path.with_suffix(".pyi")]
+    classes = {
+        node.name for node in ast.parse(stub).body if isinstance(node, ast.ClassDef)
+    }
+    assert "shelf: Catalog.Shelf" in stub
+    assert "shelf: Shelf" not in stub
+    assert "Book" in classes
+    assert "Shelf" not in classes
+
+
+def test_nested_only_module_regenerates_stub(tmp_path, monkeypatch):
+    path = tmp_path / "nested_models.py"
+    path.write_text(NESTED_TABLE)
+    module = types.ModuleType("nested_models")
+    module.__file__ = str(path)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(path.read_text(), module.__dict__)
+
+    stub = generate_stubs_for_models()[path.with_suffix(".pyi")]
+    assert "class Catalog" in stub
+    assert "Query[Catalog.Shelf]" in stub
+    assert "\nclass Shelf" not in stub
+
+
+@pytest.mark.parametrize("alias", ["", "CurrentShelf = Catalog.Shelf"])
+def test_generate_stub_for_file_replaces_stale_nested_stub(
+    tmp_path, monkeypatch, alias
+):
+    path = tmp_path / "catalog.py"
+    path.write_text(NESTED_TABLE + alias)
+    stub_path = path.with_suffix(".pyi")
+    stub_path.write_text("class Shelf: ...")
+    monkeypatch.setitem(sys.modules, "temp_module", types.ModuleType("temp_module"))
+
+    generate_stub_for_file(path)
+
+    stub = stub_path.read_text()
+    assert "class Catalog" in stub
+    assert "Query[Catalog.Shelf]" in stub
+    assert "\nclass Shelf" not in stub
+
+
+def test_generate_stub_for_file_deduplicates_aliases(tmp_path, monkeypatch):
+    path = tmp_path / "books.py"
+    path.write_text(
+        """from sway import Field, Model
+
+class Book(Model):
+    id: int = Field(db_pk=True)
+
+    class Meta:
+        is_table = True
+
+CurrentBook = Book
+"""
+    )
+    monkeypatch.setitem(sys.modules, "temp_module", types.ModuleType("temp_module"))
+    generate_stub_for_file(path)
+    stub = path.with_suffix(".pyi").read_text()
+    assert stub.count("class Book(") == 1
 
 
 class TestGetPythonTypeName:
@@ -75,16 +168,14 @@ class TestGetPythonTypeName:
         """Parameterized generics use their string representation."""
         assert _get_python_type_name(python_type) == expected
 
-    def test_model_subclass(self):
-        """Model subclasses return their class name."""
-
+    def test_function_local_model_uses_any(self):
         class MyModel(Model):
             id: int = Field(db_pk=True)
 
             class Meta:
                 is_table = True
 
-        assert _get_python_type_name(MyModel) == "MyModel"
+        assert _get_python_type_name(MyModel) == "Any"
 
 
 class TestExtractTopLevelCopyable:
@@ -823,8 +914,7 @@ class TestAsyncGeneratorStubs:
 
     def test_type_parameters_preserved(self):
         tree = ast.parse(
-            "async def stream[T](x: T) -> AsyncIterator[T]:\n"
-            "    yield x\n"
+            "async def stream[T](x: T) -> AsyncIterator[T]:\n    yield x\n"
         )
         _, functions, _ = _extract_top_level_copyable(tree)
         assert functions == ["def stream[T](x: T) -> AsyncIterator[T]:\n    ..."]
@@ -881,3 +971,117 @@ class TestGenerateModelStub:
         assert ast.unparse(skip_hooks.annotation) == "bool"
         assert create.args.kwarg is None
         assert [ast.unparse(d) for d in create.decorator_list] == ["classmethod"]
+
+
+def test_nested_model_has_qualified_query_and_generated_fields(tmp_path, monkeypatch):
+    path = tmp_path / "notes.py"
+    path.write_text(
+        """from sway import Field, Model
+
+class Note(Model):
+    id: int = Field(db_pk=True)
+
+    class Meta:
+        is_table = True
+
+class Catalog:
+    class Books:
+        class Book(Model):
+            id: int = Field(db_pk=True)
+
+            class Meta:
+                is_table = True
+
+    Book = Books.Book
+
+    class Note(Model):
+        id: int = Field(db_pk=True)
+        book: "Book"
+
+        def label(self) -> str:
+            return str(self.id)
+
+        class Meta:
+            is_table = True
+
+CurrentNote = Catalog.Note
+"""
+    )
+    monkeypatch.setitem(sys.modules, "temp_module", types.ModuleType("temp_module"))
+    generate_stub_for_file(path)
+    stub = path.with_suffix(".pyi").read_text()
+    tree = ast.parse(stub)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    assert "NoteQuery" in classes
+    assert "class _Catalog_NoteQuery(Query[Catalog.Note])" in stub
+    assert "class _Catalog_Books_BookQuery(Query[Catalog.Books.Book])" in stub
+    assert "CurrentNote = Catalog.Note" in stub
+    note = next(
+        node
+        for node in classes["Catalog"].body
+        if isinstance(node, ast.ClassDef) and node.name == "Note"
+    )
+    assert "book_id: int" in ast.unparse(note)
+    methods = {
+        node.name: node
+        for node in note.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "label" in methods
+    assert "book_id: int | None" in ast.unparse(methods["create"])
+    assert "book_id__in: Iterable[int]" in ast.unparse(methods["filter"])
+    assert ast.unparse(methods["create"].returns) == "Catalog.Note"
+    assert ast.unparse(methods["query"].returns) == "_Catalog_NoteQuery"
+
+
+@pytest.mark.parametrize("collision", [False, True])
+def test_table_preserves_nested_tables_and_source_bases(
+    tmp_path, monkeypatch, collision
+):
+    path = tmp_path / "notes.py"
+    source = """from sway import Field, Model
+
+class NamedModel(Model):
+    def label(self) -> str:
+        return "note"
+
+class Note(NamedModel):
+    id: int = Field(db_pk=True)
+
+    class Meta:
+        is_table = True
+
+class Catalog(Model):
+    id: int = Field(db_pk=True)
+
+    class Meta:
+        is_table = True
+
+    class Note(NamedModel):
+        id: int = Field(db_pk=True)
+        parent: "Note"
+
+        class Meta:
+            is_table = True
+"""
+    if collision:
+        source += "\ndef _Catalog_NoteQuery() -> int: return 1\n"
+    path.write_text(source)
+    monkeypatch.setitem(sys.modules, "temp_module", types.ModuleType("temp_module"))
+    generate_stub_for_file(path)
+    stub = path.with_suffix(".pyi").read_text()
+    assert stub.index("class NamedModel(Model)") < stub.index("class Note(NamedModel)")
+    assert "def label(self) -> str" in stub
+    assert stub.count("class Note(NamedModel)") == 2
+    catalog = next(
+        node
+        for node in ast.parse(stub).body
+        if isinstance(node, ast.ClassDef) and node.name == "Catalog"
+    )
+    assert "    class Note(NamedModel)" in ast.unparse(catalog)
+    assert "parent_id: int" in ast.unparse(catalog)
+    if collision:
+        assert "def _Catalog_NoteQuery()" in stub
+        assert "class _Catalog_NoteQuery_(Query[Catalog.Note])" in stub
+    else:
+        assert "class _Catalog_NoteQuery(Query[Catalog.Note])" in stub

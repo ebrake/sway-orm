@@ -10,6 +10,7 @@ import types
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
+from textwrap import indent
 from typing import Any, ForwardRef, Literal, NamedTuple, Union, get_args, get_origin
 from uuid import UUID
 
@@ -30,7 +31,9 @@ from sway.models.utils import _unpack_annotated, _unwrap_optional
 lazy from sway.models.field import SwayFieldInfo
 
 
-def _get_python_type_name(python_type: TypeForm[Any] | ForwardRef | str) -> str:
+def _get_python_type_name(
+    python_type: TypeForm[Any] | ForwardRef | str, module_name: str | None = None
+) -> str:
     """Get string representation of Python type for stub file."""
     if python_type is str:
         return "str"
@@ -64,8 +67,17 @@ def _get_python_type_name(python_type: TypeForm[Any] | ForwardRef | str) -> str:
         # Unevaluated string annotation. Emit verbatim.
         return python_type
     elif isinstance(python_type, type) and issubclass(python_type, Model):
-        # FK/relation field pointing to another model
-        return python_type.__name__
+        qualname = python_type.__qualname__
+        if "<locals>" in qualname:
+            return "Any"
+        if "." in qualname and module_name and module_name != python_type.__module__:
+            # The importing module may only bind an alias of the nested model.
+            module = sys.modules.get(module_name)
+            if module is not None:
+                for name, value in vars(module).items():
+                    if value is python_type:
+                        return name
+        return qualname
     elif (origin := get_origin(python_type)) is not None:
         # Parameterized generics — rendered recursively so type arguments
         # referencing user models come out unqualified (list[Post], not
@@ -73,9 +85,10 @@ def _get_python_type_name(python_type: TypeForm[Any] | ForwardRef | str) -> str:
         if origin is Literal:
             values = ", ".join(repr(arg) for arg in get_args(python_type))
             return f"Literal[{values}]"
+        names = (_get_python_type_name(a, module_name) for a in get_args(python_type))
         if origin is Union or origin is types.UnionType:
-            return " | ".join(_get_python_type_name(a) for a in get_args(python_type))
-        args = ", ".join(_get_python_type_name(a) for a in get_args(python_type))
+            return " | ".join(names)
+        args = ", ".join(names)
         origin_name = getattr(origin, "__name__", None) or str(origin).replace(
             "typing.", ""
         )
@@ -97,7 +110,7 @@ class _FilterFieldSpec(NamedTuple):
     string_contains: bool = False
 
 
-def _array_value_type(python_type: TypeForm[Any]) -> str:
+def _array_value_type(python_type: TypeForm[Any], module_name: str) -> str:
     """Operand type of an array lookup; ``Any`` elements unless a list[T] field.
 
     ``None`` matches a null element, so elements may be ``None``. ``list`` is
@@ -106,7 +119,7 @@ def _array_value_type(python_type: TypeForm[Any]) -> str:
     """
     if get_origin(python_type) is list and (args := get_args(python_type)):
         element, _ = _unwrap_optional(_unpack_annotated(args[0])[0])
-        name = _get_python_type_name(element)
+        name = _get_python_type_name(element, module_name)
         return (
             f"list[{name}] | list[{name} | None] | list[None]"
             f" | tuple[{name} | None, ...]"
@@ -150,9 +163,9 @@ def _filter_field_specs(model_class: type[Model]) -> dict[str, _FilterFieldSpec]
 
         array_value_type = None
         if _supports_array_lookups(meta, spec):
-            array_value_type = _array_value_type(python_type)
+            array_value_type = _array_value_type(python_type, model_class.__module__)
         specs[field_name] = _FilterFieldSpec(
-            _get_python_type_name(python_type),
+            _get_python_type_name(python_type, model_class.__module__),
             lookups,
             array_value_type,
             string_contains=_lookup_category(meta) == "string",
@@ -302,7 +315,7 @@ def _generate_create_params(model_class: type[Model]) -> str:
     for field_name, (python_type, _is_pk) in sorted(field_info.items()):
         if field_name in _RESERVED_CREATE_PARAMS:
             continue
-        type_name = _get_python_type_name(python_type)
+        type_name = _get_python_type_name(python_type, model_class.__module__)
         # All create params are optional in stub (instance can be passed instead)
         lines.append(f"        {field_name}: {type_name} | None = None,")
 
@@ -381,7 +394,12 @@ def _stub_function_defs(body: list[ast.stmt]) -> list[str]:
     return functions
 
 
-def _stubbed_class_body(body: list[ast.stmt]) -> list[ast.stmt]:
+type _NestedModels = dict[str, tuple[type[Model], str]]
+
+
+def _stubbed_class_body(
+    body: list[ast.stmt], scope: str = "", nested: _NestedModels | None = None
+) -> list[ast.stmt]:
     """Class body with function bodies replaced by ``...``.
 
     Nested classes are processed recursively. Assignments are kept verbatim:
@@ -398,18 +416,27 @@ def _stubbed_class_body(body: list[ast.stmt]) -> list[ast.stmt]:
                 continue
             out.append(_stub_function(node))
         elif isinstance(node, ast.ClassDef):
+            qualname = f"{scope}.{node.name}"
+            if nested and qualname in nested:
+                model, query_name = nested[qualname]
+                out.extend(
+                    ast.parse(_model_declaration(model, node, nested, query_name)).body
+                )
+                continue
             class_copy = copy.deepcopy(node)
-            class_copy.body = _stubbed_class_body(class_copy.body) or [ast.Pass()]
+            class_copy.body = _stubbed_class_body(class_copy.body, qualname, nested)
             out.append(class_copy)
         else:
             out.append(copy.deepcopy(node))
     return out or [ast.Pass()]
 
 
-def _stub_class_def(class_def: ast.ClassDef) -> str:
+def _stub_class_def(
+    class_def: ast.ClassDef, nested: _NestedModels | None = None
+) -> str:
     """Stub source for a supporting top-level class (enum, dataclass, helper)."""
     node_copy = copy.deepcopy(class_def)
-    node_copy.body = _stubbed_class_body(node_copy.body)
+    node_copy.body = _stubbed_class_body(node_copy.body, class_def.name, nested)
     return ast.unparse(node_copy)
 
 
@@ -623,6 +650,8 @@ def _module_export_inventory(
     imports: list[ast.Import | ast.ImportFrom],
     origins: dict[str, str],
     module: types.ModuleType | None,
+    model_names: set[str],
+    nested: _NestedModels,
 ) -> _ModuleExports:
     """Inventory declarations and intentional reexports before pruning names.
 
@@ -679,6 +708,9 @@ def _module_export_inventory(
                             isinstance(node.value, ast.Call)
                             and _qualified_origin(node.value.func, origins)
                             in _TYPE_FACTORIES
+                            or isinstance(node.value, ast.Attribute)
+                            and _is_type_expression(node.value, type_names)
+                            and inspect.isclass(getattr(module, name, None))
                             or isinstance(node.value, (ast.Subscript, ast.BinOp))
                             and _is_type_expression(node.value, type_names)
                         ):
@@ -726,8 +758,13 @@ def _module_export_inventory(
                     all_names.append(call.args[0].value)
                 else:
                     all_names = None
-        elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-            names.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            if node.name not in model_names:
+                # Keep supporting classes in source order with their aliases,
+                # so e.g. Catalog is defined before Shelf = Catalog.Shelf.
+                declarations[node.name] = _stub_class_def(node, nested)
+            if not node.name.startswith("_"):
+                names.add(node.name)
 
     names.update(all_names or [])
     for node in imports:
@@ -910,10 +947,19 @@ def _generate_model_class_stub(
     model_class: type[Model],
     custom_methods: list[str],
     declared_names: set[str],
+    query_name: str | None = None,
+    node: ast.ClassDef | None = None,
 ) -> str:
     """Generate stub class definition for model (to avoid circular imports in .pyi)."""
     model_name = model_class.__name__
-    lines = [f"class {model_name}(Model):"]
+    if node is not None:
+        header = copy.copy(node)
+        header.decorator_list = []
+        header.body = [ast.Pass()]
+        lines = [ast.unparse(header).splitlines()[0]]
+    else:
+        bases = ", ".join(base.__qualname__ for base in model_class.__bases__)
+        lines = [f"class {model_name}({bases}):"]
 
     # Add Meta class if present
     if hasattr(model_class, "Meta"):
@@ -939,7 +985,7 @@ def _generate_model_class_stub(
         annotation = field_info.annotation
         base_hint, _ = _unpack_annotated(annotation)
         python_type, is_optional = _unwrap_optional(base_hint)
-        type_name = _get_python_type_name(python_type)
+        type_name = _get_python_type_name(python_type, model_class.__module__)
 
         optional_suffix = " | None" if is_optional else ""
         default_marker = "" if field_info.is_required() else " = ..."
@@ -950,7 +996,7 @@ def _generate_model_class_stub(
         for raw_line in method_src.splitlines():
             lines.append(f"    {raw_line}" if raw_line else "")
 
-    query_methods = _generate_model_query_methods(model_class)
+    query_methods = _generate_model_query_methods(model_class, query_name)
     for name, method in query_methods:
         if name not in declared_names:
             lines.append("")
@@ -961,16 +1007,52 @@ def _generate_model_class_stub(
     return "\n".join(lines)
 
 
-def generate_model_stub(model_class: type[Model]) -> str:
+def _model_declaration(
+    model: type[Model],
+    node: ast.ClassDef | None,
+    nested: _NestedModels,
+    query_name: str | None = None,
+) -> str:
+    declaration = _generate_model_class_stub(
+        model,
+        _extract_custom_methods(node) if node else [],
+        set(model.model_fields).union(*(vars(base) for base in model.__mro__)),
+        query_name,
+        node,
+    )
+    if node and nested:
+        scope = model.__qualname__
+        children: list[ast.stmt] = [
+            child
+            for child in node.body
+            if isinstance(child, ast.ClassDef)
+            and any(
+                name.startswith(f"{scope}.{child.name}.")
+                or name == f"{scope}.{child.name}"
+                for name in nested
+            )
+        ]
+        if children:
+            for stub in _stubbed_class_body(children, scope, nested):
+                declaration += "\n\n" + indent(ast.unparse(stub), "    ")
+    return declaration
+
+
+def _model_reference(model: type[Model]) -> str:
+    return model.__name__ if "<locals>" in model.__qualname__ else model.__qualname__
+
+
+def generate_model_stub(model_class: type[Model], query_name: str | None = None) -> str:
     """Generate .pyi stub content for a single model (without imports)."""
-    model_name = model_class.__name__
+    model_name = _model_reference(model_class)
+    query_name = query_name or model_name.replace(".", "_") + "Query"
 
     # Generate model-dependent parameters
     filter_params = _generate_filter_params(model_class)
     order_by_literal = _generate_order_by_literal(model_class)
     field_literal = _generate_field_literal(model_class)
     queryset_class = f"""
-class {model_name}Query(Query[{model_name}]):
+class {query_name}(Query[{model_name}]):
     \"\"\"Type-safe Query for {model_name} model.\"\"\"
 
     # Query building methods (sync, return Query)
@@ -979,7 +1061,7 @@ class {model_name}Query(Query[{model_name}]):
         self,
         *args: Any,
 {filter_params}
-    ) -> {model_name}Query:
+    ) -> {query_name}:
         \"\"\"Filter by Q-expressions or field lookups.\"\"\"
         ...
 
@@ -987,55 +1069,55 @@ class {model_name}Query(Query[{model_name}]):
         self,
         *args: Any,
 {filter_params}
-    ) -> {model_name}Query:
+    ) -> {query_name}:
         \"\"\"Exclude objects matching field lookups.\"\"\"
         ...
 
-    def order_by(self, *fields: {order_by_literal}) -> {model_name}Query:
+    def order_by(self, *fields: {order_by_literal}) -> {query_name}:
         \"\"\"Order results by fields ("?" = random order).\"\"\"
         ...
 
-    def limit(self, value: int) -> {model_name}Query:
+    def limit(self, value: int) -> {query_name}:
         \"\"\"Limit number of results.\"\"\"
         ...
 
-    def offset(self, value: int) -> {model_name}Query:
+    def offset(self, value: int) -> {query_name}:
         \"\"\"Skip first value results.\"\"\"
         ...
 
-    def distinct(self, distinct: bool = True) -> {model_name}Query:
+    def distinct(self, distinct: bool = True) -> {query_name}:
         \"\"\"Return distinct results.\"\"\"
         ...
 
-    def select(self, *fields: {field_literal}) -> {model_name}Query:
+    def select(self, *fields: {field_literal}) -> {query_name}:
         \"\"\"Select specific fields.\"\"\"
         ...
 
-    def join(self, *paths: str) -> {model_name}Query:
+    def join(self, *paths: str) -> {query_name}:
         \"\"\"Perform LEFT JOIN for relations.\"\"\"
         ...
 
-    def prefetch(self, *paths: str) -> {model_name}Query:
+    def prefetch(self, *paths: str) -> {query_name}:
         \"\"\"Prefetch related objects (separate queries).\"\"\"
         ...
 
-    def for_update(self) -> {model_name}Query:
+    def for_update(self) -> {query_name}:
         \"\"\"Add FOR UPDATE lock to query.\"\"\"
         ...
 
-    def for_share(self) -> {model_name}Query:
+    def for_share(self) -> {query_name}:
         \"\"\"Add FOR SHARE lock to query.\"\"\"
         ...
 
-    def annotate(self, **annotations: Any) -> {model_name}Query:
+    def annotate(self, **annotations: Any) -> {query_name}:
         \"\"\"Add computed fields using aggregate functions.\"\"\"
         ...
 
-    def group_by(self, *fields: {field_literal}) -> {model_name}Query:
+    def group_by(self, *fields: {field_literal}) -> {query_name}:
         \"\"\"Add GROUP BY clause.\"\"\"
         ...
 
-    def having(self, *q_exprs: Any, **kwargs: Any) -> {model_name}Query:
+    def having(self, *q_exprs: Any, **kwargs: Any) -> {query_name}:
         \"\"\"Add HAVING clause for filtering grouped results.\"\"\"
         ...
 
@@ -1206,16 +1288,19 @@ class {model_name}Query(Query[{model_name}]):
     return queryset_class
 
 
-def _generate_model_query_methods(model_class: type[Model]) -> list[tuple[str, str]]:
+def _generate_model_query_methods(
+    model_class: type[Model], query_name: str | None = None
+) -> list[tuple[str, str]]:
     """Generate typed entry points for the model class."""
-    model_name = model_class.__name__
+    model_name = _model_reference(model_class)
+    query_name = query_name or model_name.replace(".", "_") + "Query"
     filter_params = _generate_filter_params(model_class)
     order_by_literal = _generate_order_by_literal(model_class)
     field_literal = _generate_field_literal(model_class)
     create_params = _generate_create_params(model_class)
     methods = f"""
     @classmethod
-    def query(_cls, /) -> {model_name}Query:
+    def query(_cls, /) -> {query_name}:
         \"\"\"Return a Query builder for this model.\"\"\"
         ...
 
@@ -1225,7 +1310,7 @@ def _generate_model_query_methods(model_class: type[Model]) -> list[tuple[str, s
         /,
         *args: Any,
 {filter_params}
-    ) -> {model_name}Query:
+    ) -> {query_name}:
         \"\"\"Filter by Q-expressions or field lookups.\"\"\"
         ...
 
@@ -1235,7 +1320,7 @@ def _generate_model_query_methods(model_class: type[Model]) -> list[tuple[str, s
         /,
         *args: Any,
 {filter_params}
-    ) -> {model_name}Query:
+    ) -> {query_name}:
         \"\"\"Exclude objects matching field lookups.\"\"\"
         ...
 
@@ -1260,47 +1345,47 @@ def _generate_model_query_methods(model_class: type[Model]) -> list[tuple[str, s
         ...
 
     @classmethod
-    def distinct(_cls, /, distinct: bool = True) -> {model_name}Query:
+    def distinct(_cls, /, distinct: bool = True) -> {query_name}:
         \"\"\"Return distinct results.\"\"\"
         ...
 
     @classmethod
-    def join(_cls, /, *paths: str) -> {model_name}Query:
+    def join(_cls, /, *paths: str) -> {query_name}:
         \"\"\"Perform LEFT JOIN for relations.\"\"\"
         ...
 
     @classmethod
-    def prefetch(_cls, /, *paths: str) -> {model_name}Query:
+    def prefetch(_cls, /, *paths: str) -> {query_name}:
         \"\"\"Prefetch related objects (separate queries).\"\"\"
         ...
 
     @classmethod
-    def for_update(_cls, /) -> {model_name}Query:
+    def for_update(_cls, /) -> {query_name}:
         \"\"\"Add FOR UPDATE lock to query.\"\"\"
         ...
 
     @classmethod
-    def for_share(_cls, /) -> {model_name}Query:
+    def for_share(_cls, /) -> {query_name}:
         \"\"\"Add FOR SHARE lock to query.\"\"\"
         ...
 
     @classmethod
-    def order_by(_cls, /, *fields: {order_by_literal}) -> {model_name}Query:
+    def order_by(_cls, /, *fields: {order_by_literal}) -> {query_name}:
         \"\"\"Order results by fields ("?" = random order).\"\"\"
         ...
 
     @classmethod
-    def limit(_cls, /, value: int) -> {model_name}Query:
+    def limit(_cls, /, value: int) -> {query_name}:
         \"\"\"Limit number of results.\"\"\"
         ...
 
     @classmethod
-    def offset(_cls, /, value: int) -> {model_name}Query:
+    def offset(_cls, /, value: int) -> {query_name}:
         \"\"\"Skip first value results.\"\"\"
         ...
 
     @classmethod
-    def annotate(_cls, /, **annotations: Any) -> {model_name}Query:
+    def annotate(_cls, /, **annotations: Any) -> {query_name}:
         \"\"\"Add computed fields using aggregate functions.\"\"\"
         ...
 
@@ -1539,14 +1624,30 @@ def _build_stub(file_path: Path, models: list[type[Model]]) -> str:
     user_imports, function_stubs, class_defs = _extract_top_level_copyable(tree)
     origins = _import_origins(user_imports)
     module = sys.modules.get(models[0].__module__) if models else None
-    exports = _module_export_inventory(tree, user_imports, origins, module)
-
-    model_names = {m.__name__ for m in models}
-    custom_methods_by_model: dict[str, list[str]] = {
-        node.name: _extract_custom_methods(node)
-        for node in class_defs
-        if node.name in model_names
-    }
+    models = [model for model in models if "<locals>" not in model.__qualname__]
+    classes = {node.name: node for node in class_defs}
+    model_names = {m.__name__ for m in models if "." not in m.__qualname__}
+    reserved = set(origins) | {f"{name}Query" for name in model_names}
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            reserved.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.TypeAlias)):
+            reserved.update(
+                binding.id
+                for binding in ast.walk(node)
+                if isinstance(binding, ast.Name) and isinstance(binding.ctx, ast.Store)
+            )
+    nested: _NestedModels = {}
+    for model in models:
+        if "." in model.__qualname__:
+            query_name = "_" + model.__qualname__.replace(".", "_") + "Query"
+            while query_name in reserved:
+                query_name += "_"
+            reserved.add(query_name)
+            nested[model.__qualname__] = model, query_name
+    exports = _module_export_inventory(
+        tree, user_imports, origins, module, model_names, nested
+    )
 
     body_parts: list[str] = []
     if exports.all_declaration is not None:
@@ -1555,47 +1656,37 @@ def _build_stub(file_path: Path, models: list[type[Model]]) -> str:
         body_parts.append(function_stub)
         body_parts.append("")
     for model in models:
-        body_parts.append(
-            _generate_model_class_stub(
-                model,
-                custom_methods_by_model.get(model.__name__, []),
-                set(model.model_fields).union(*(vars(base) for base in model.__mro__)),
+        if model.__qualname__ in nested:
+            _, query_name = nested[model.__qualname__]
+            body_parts.extend([generate_model_stub(model, query_name), ""])
+        else:
+            body_parts.extend(
+                [
+                    _model_declaration(model, classes.get(model.__name__), nested),
+                    "",
+                    generate_model_stub(model),
+                    "",
+                ]
             )
-        )
-        body_parts.append("")
-        body_parts.append(generate_model_stub(model))
-        body_parts.append("")
     core_body = "\n".join(body_parts)
 
     # Include public classes/constants and follow private dependencies to a
     # fixpoint (e.g. a public helper whose annotation uses a private enum).
-    support_defs = [node for node in class_defs if node.name not in model_names]
-    support_stubs: dict[str, str] = {}
-    declarations: dict[str, str] = {}
+    included: set[str] = set()
     used = set(_IDENT_RE.findall(core_body))
     changed = True
     while changed:
         changed = False
-        for node in support_defs:
-            if node.name in support_stubs:
-                continue
-            if node.name in exports.names or node.name in used:
-                stub_src = _stub_class_def(node)
-                support_stubs[node.name] = stub_src
-                used.update(_IDENT_RE.findall(stub_src))
-                changed = True
         for name, declaration in exports.declarations.items():
-            if name not in declarations and (name in exports.names or name in used):
-                declarations[name] = declaration
+            if name not in included and (name in exports.names or name in used):
+                included.add(name)
                 used.update(_IDENT_RE.findall(declaration))
                 changed = True
 
-    support_parts: list[str] = []
-    for node in support_defs:
-        if node.name in support_stubs:
-            support_parts.append(support_stubs[node.name])
-            support_parts.append("")
-    body = "\n".join([*declarations.values(), "", *support_parts, core_body])
+    declarations = [
+        value for name, value in exports.declarations.items() if name in included
+    ]
+    body = "\n".join([*declarations, "", core_body])
 
     parts: list[str] = [
         "# Auto-generated by sway generate-stubs",
@@ -1618,26 +1709,32 @@ def generate_stub_for_file(file_path: Path) -> None:
 
     module = importlib.util.module_from_spec(spec)
     sys.modules["temp_module"] = module
+    previous_tables = set(registered_tables().values())
     spec.loader.exec_module(module)
 
     # Find all Model subclasses in the module
-    models = []
+    models: dict[type[Model], None] = {}
     for name in dir(module):
         obj = getattr(module, name)
         if (
             inspect.isclass(obj)
             and issubclass(obj, Model)
+            and obj.__module__ == module.__name__
             and obj is not Model
             and getattr(obj, "_is_table", False)
         ):
-            models.append(obj)
+            models[obj] = None
+
+    for model in registered_tables().values():
+        if model.__module__ == module.__name__ and model not in previous_tables:
+            models[model] = None
 
     if not models:
         print(f"No table models found in {file_path}")
         return
 
     stub_path = file_path.with_suffix(".pyi")
-    stub_path.write_text(_build_stub(file_path, models))
+    stub_path.write_text(_build_stub(file_path, list(models)))
     print(f"Generated stub: {stub_path}")
 
 
@@ -1665,9 +1762,8 @@ def generate_stubs_for_models(
         source_file = inspect.getfile(model)
         file_path = Path(source_file)
 
-        if file_path not in file_models:
-            file_models[file_path] = []
-        file_models[file_path].append(model)
+        # Regenerate even when a file no longer has any top-level tables.
+        file_models.setdefault(file_path, []).append(model)
 
     return {
         file_path.with_suffix(".pyi"): _build_stub(file_path, file_model_list)

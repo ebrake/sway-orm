@@ -11,3 +11,14 @@ class Owner(Model):
 
     class Meta:
         is_table = True
+
+
+class Clinic:
+    class Vet(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+
+Vet = Clinic.Vet

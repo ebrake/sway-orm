@@ -56,6 +56,7 @@ Example:
     await user.delete()  # DELETE (pre_delete → DELETE → post_delete)
 """
 
+import ast
 import sys
 import typing as typing_module
 import warnings
@@ -63,6 +64,7 @@ from annotationlib import (
     Format,
     call_annotate_function,
     get_annotate_from_class_namespace,
+    get_annotations,
 )
 from collections.abc import Callable, Collection, Coroutine, Iterable, Mapping, Sequence
 from contextvars import ContextVar
@@ -101,8 +103,11 @@ from pydantic import (
 from pydantic._internal._mock_val_ser import set_model_mocks
 from pydantic._internal._model_construction import (
     ModelMetaclass,
+    build_lenient_weakvaluedict,
     init_private_attributes,
+    unpack_lenient_weakvaluedict,
 )
+from pydantic._internal._typing_extra import parent_frame_namespace
 from pydantic.errors import PydanticUndefinedAnnotation
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, core_schema
@@ -129,7 +134,12 @@ from sway.models.metadata import (
     column_type_for_meta,
     is_column_field,
 )
-from sway.models.registry import finalize_pending, register_table
+from sway.models.registry import (
+    _finalize_registration,
+    finalize_pending,
+    iter_tables,
+    register_table,
+)
 from sway.models.serializers import (
     _dump_update_data,
     _prepare_fk_columns,
@@ -248,17 +258,19 @@ def _rebuild_with_nested_validators(cls: type[Model]) -> None:
     is not forced runs ``__pydantic_on_complete__`` again, so a model that
     overrides it is still forced.
     """
+    # Module-level models resolve through their module, as Pydantic does.
+    namespace = _class_namespace(cls) if "." in cls.__qualname__ else None
     if cls.__pydantic_complete__:
         overrides_hook = any(
             "__pydantic_on_complete__" in vars(base)
             for base in cls.__mro__[: cls.__mro__.index(BaseModel)]
         )
         if overrides_hook:
-            cls.model_rebuild(force=True)
+            cls.model_rebuild(force=True, _types_namespace=namespace)
             return
         cls.__pydantic_complete__ = False
         set_model_mocks(cls)
-    cls.model_rebuild()
+    cls.model_rebuild(_types_namespace=namespace)
 
 
 def _default_fk_target_field(model_cls: type) -> str:
@@ -530,6 +542,30 @@ class SwayModelMeta(ModelMetaclass):
         annotations = namespace.get("__annotations__", {})
         if annotate is not None:
             annotations = call_annotate_function(annotate, Format.STRING)
+        # Give Pydantic the defining scope before it can bind a field to a
+        # same-named module global. Generics manage their own parent namespace.
+        parent = None
+        if (
+            "." in namespace.get("__qualname__", "")
+            and "__pydantic_reset_parent_namespace__" not in kwargs
+        ):
+            parent = dict(parent_frame_namespace() or {})
+            # A nested factory can reference a table in the enclosing scope
+            # without capturing it in a closure (e.g. postponed annotations).
+            scope = namespace["__qualname__"].rpartition(".")[0]
+            outer = scope.removesuffix(".<locals>").rpartition(".")[0]
+            if outer:
+                for table in iter_tables():
+                    if (
+                        table.__module__ == namespace.get("__module__")
+                        and table.__qualname__.rpartition(".")[0] == outer
+                    ):
+                        parent.setdefault(table.__name__, table)
+            namespace["__pydantic_parent_namespace__"] = build_lenient_weakvaluedict(
+                parent
+            )
+            kwargs["__pydantic_reset_parent_namespace__"] = False
+
         token = _declared_fields.set((bases, frozenset(annotations)))
         try:
             cls = cast(
@@ -545,6 +581,9 @@ class SwayModelMeta(ModelMetaclass):
             from sway.queries.manager import QueryManager
 
             cls._query_manager = QueryManager(cls)
+
+        siblings = _scope_models(cls, parent) if parent is not None else []
+        _check_sibling_shadowing(cls, siblings)
 
         # Detect FK fields from Pydantic's processed model_fields.
         pending_fk_fields: list[tuple[str, Any, FieldInfo | None]] = []
@@ -577,13 +616,25 @@ class SwayModelMeta(ModelMetaclass):
         cls.__pending_fk_fields__ = pending_fk_fields
         cls.__fk_fields_resolved__ = False
 
-        # Resolving a lazy import during Pydantic class creation can register
-        # another model. Keep this class out of the pending queue until its
-        # fields are ready for finalization.
+        # Validate the new table before other models can resolve references to
+        # it. Unresolved forward references stay pending to allow cycles.
         if cls._is_table:
-            register_table(cls, overwrite=True)
-        finalize_pending()
+            with _finalize_registration(cls):
+                register_table(cls, overwrite=True)
 
+        # Python binds the class name only after the metaclass returns. Make it
+        # available now for the pending models we are about to retry.
+        module = sys.modules.get(cls.__module__)
+        if module is not None and cls.__name__ == cls.__qualname__:
+            setattr(module, cls.__name__, cls)
+
+        # Non-table bases also need later siblings for inherited annotations.
+        for sibling in siblings:
+            bindings = sibling.__pydantic_parent_namespace__
+            if bindings is not None:
+                bindings.setdefault(name, cls)
+
+        finalize_pending()
         return cls
 
     if not TYPE_CHECKING:
@@ -602,7 +653,68 @@ class SwayModelMeta(ModelMetaclass):
             return super().__getattr__(item)
 
 
-def _build_globalns(cls: type) -> dict[str, Any]:
+def _scope_models(cls: type[Model], parent: Mapping[str, Any]) -> list[type[Model]]:
+    scope = cls.__qualname__.rpartition(".")[0]
+    return [
+        sibling
+        for sibling in parent.values()
+        if isinstance(sibling, type)
+        and issubclass(sibling, Model)
+        and sibling is not cls
+        and sibling.__module__ == cls.__module__
+        and sibling.__qualname__.rpartition(".")[0] == scope
+    ]
+
+
+def _references_type(node: ast.AST, name: str) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == name
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            expression = ast.parse(node.value, mode="eval")
+        except SyntaxError:
+            return False
+        return _references_type(expression.body, name)
+    if isinstance(node, ast.Subscript):
+        origin = ast.unparse(node.value).rpartition(".")[2]
+        if origin == "Literal":
+            return False
+        if origin == "Annotated" and isinstance(node.slice, ast.Tuple):
+            return _references_type(node.slice.elts[0], name)
+    return any(_references_type(child, name) for child in ast.iter_child_nodes(node))
+
+
+def _check_sibling_shadowing(cls: type[Model], siblings: list[type[Model]]) -> None:
+    """A resolved outer reference cannot be rebound by a later sibling."""
+    for sibling in siblings:
+        bound = _class_namespace(sibling).get(cls.__name__)
+        if not (
+            isinstance(bound, type)
+            and issubclass(bound, Model)
+            and bound is not cls
+            and bound._is_table
+        ):
+            continue
+        for field, annotation in get_annotations(sibling, format=Format.STRING).items():
+            info = sibling.model_fields.get(field)
+            if info is None or not _references_type(
+                ast.Constant(annotation), cls.__name__
+            ):
+                continue
+            target, _ = _unwrap_annotated_optional(info.annotation)
+            column = sibling._db_meta.field_metadata.get(field)
+            if column is not None and column.foreign_key is not None:
+                target = column.python_type
+            if target is bound:
+                raise ValueError(
+                    f"{sibling.__qualname__}.{field} already resolved to "
+                    f"{target.__module__}.{target.__qualname__}. "
+                    f"Define {cls.__module__}.{cls.__qualname__} first "
+                    "or pass the type explicitly."
+                )
+
+
+def _class_namespace(cls: type) -> dict[str, Any]:
     """Build globalns dict for get_type_hints() with common ORM types."""
     # Imported at call time for the same reason as in SwayModelMeta.__new__.
     from sway.queries.manager import QueryManager
@@ -611,6 +723,11 @@ def _build_globalns(cls: type) -> dict[str, Any]:
     module = sys.modules.get(cls.__module__)
     globalns = vars(module) if module is not None else {}
     combined = {**typing_module.__dict__, **globalns}
+    if "." in cls.__qualname__ and issubclass(cls, Model):
+        combined.update(
+            unpack_lenient_weakvaluedict(cls.__pydantic_parent_namespace__) or {}
+        )
+    combined[cls.__name__] = cls
     combined.setdefault("Model", Model)
     combined.setdefault("SwayModel", Model)
     combined.setdefault("ModelMeta", ModelMeta)
@@ -622,6 +739,39 @@ def _build_globalns(cls: type) -> dict[str, Any]:
     # does not import Self.
     combined.setdefault("Self", Self)
     return combined
+
+
+def _model_type_hints(cls: type[Model]) -> dict[str, Any]:
+    """Resolve each declaration in its own scope, retrying unresolved names later."""
+    hints: dict[str, Any] = {}
+    for owner in reversed(cls.__mro__):
+        try:
+            annotations = get_annotations(owner)
+        except NameError:
+            if "." not in owner.__qualname__:
+                raise
+            annotations = get_annotations(owner, format=Format.FORWARDREF)
+            if owner is cls:
+                # Synthetic key fields need a readable annotations dictionary.
+                cls.__annotations__ = annotations
+        if not annotations:
+            continue
+        # A class without bases lets typing resolve even nested ForwardRefs
+        # and ClassVars without re-evaluating inherited hints in this scope.
+        declarations = type(
+            owner.__name__,
+            (),
+            {"__annotations__": annotations, "__type_params__": owner.__type_params__},
+        )
+        hints.update(
+            get_type_hints(
+                declarations,
+                include_extras=True,
+                globalns=_class_namespace(owner),
+                localns=dict(vars(owner)),
+            )
+        )
+    return hints
 
 
 def _get_db_attr(field: FieldInfo, attr_name: str, default: Any = None) -> Any:
@@ -636,7 +786,7 @@ def _resolve_fk_annotation(model: type[Model], hint: Any) -> Any:
     if isinstance(annotation, (str, ForwardRef)):
         ref = ForwardRef(annotation) if isinstance(annotation, str) else annotation
         hint = typing_module.evaluate_forward_ref(
-            ref, globals=_build_globalns(model), locals=dict(model.__dict__)
+            ref, globals=_class_namespace(model), locals=dict(model.__dict__)
         )
         annotation, _ = _unwrap_annotated_optional(hint)
     return annotation
@@ -699,7 +849,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
     _db_meta: ClassVar[ModelMeta] = ModelMeta()
     # Quoted because QueryManager is imported only for type checking:
     # get_type_hints() on every model evaluates this annotation, and a string
-    # resolves through _build_globalns() instead of raising NameError.
+    # resolves through _class_namespace() instead of raising NameError.
     _query_manager: ClassVar["QueryManager[Self]"]  # noqa: UP037
     _is_table: ClassVar[bool] = False
     __pending_fk_fields__: ClassVar[list[tuple[str, Any, Any]]] = []
@@ -920,10 +1070,6 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                 else:
                     setattr(cls, "__init__", initializer)
 
-        module = sys.modules.get(cls.__module__)
-        if module is not None:
-            setattr(module, cls.__name__, cls)
-
         # Extract Meta attributes
         meta_dict: dict[str, Any] = {}
         meta_cls = cls.__dict__.get("Meta")
@@ -1118,12 +1264,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
 
         # Get type hints to resolve forward references
         try:
-            hints = get_type_hints(
-                cls,
-                include_extras=True,
-                globalns=_build_globalns(cls),
-                localns=dict(cls.__dict__),
-            )
+            hints = _model_type_hints(cls)
         except NameError:
             # Forward reference not yet resolvable - skip for now
             cls.__fk_fields_resolved__ = False
@@ -1235,12 +1376,11 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         if not cls._is_table:
             return
 
-        hints = get_type_hints(
-            cls,
-            include_extras=True,
-            globalns=_build_globalns(cls),
-            localns=dict(cls.__dict__),
-        )
+        hints = _model_type_hints(cls)
+        # Reverse relations can require a nested sibling even without a
+        # synthetic FK field to trigger Pydantic's normal rebuild.
+        if "." in cls.__qualname__ and not cls.__pydantic_complete__:
+            cls.model_rebuild(_types_namespace=_class_namespace(cls))
 
         for field_name, model_field in cls.model_fields.items():
             # Get type hint for nullable detection and FK inference
