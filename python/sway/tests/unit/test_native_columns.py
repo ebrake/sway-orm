@@ -271,7 +271,7 @@ def test_text_columns_keep_fast_paths_unless_array_parsing_is_needed():
     assert read(True) == read(False) == [(["1", "2"],)]
 
 
-def test_array_result_intent_is_separate_from_binding():
+def test_array_result_intent_opts_text_columns_into_list_binding():
     from sway._msgpack import msgpack
     from sway.core._result_arrays import ArrayRequest, ArrayResultSpec
     from sway.db.pool import _pack_request
@@ -285,7 +285,7 @@ def test_array_result_intent_is_separate_from_binding():
     packed = _pack_request(ir)
     assert msgpack.unpackb(packed) == {
         "column_types": {
-            "v0": {"kind": "string", "length": 50},
+            "v0": {"kind": "list_string", "length": 50},
             "v1": INTEGER_ARRAY,
         }
     }
@@ -299,3 +299,24 @@ def test_array_result_intent_is_separate_from_binding():
             encodings={"v0": "wire", "v1": "wire"},
         )
         assert result[1] == [[["a", "b"], '{"a":"b"}']]
+
+
+def test_json_merge_preserves_database_field_options():
+    from pydantic import Json
+
+    from sway import Field, Model
+
+    class Payload(Model):
+        id: int = Field(db_pk=True)
+        payload: Json[list[str]] = Field(
+            db_type="TEXT", db_column="stored_payload", db_index=True, db_comment="JSON"
+        )
+
+        class Meta:
+            is_table = True
+
+    meta = Payload._db_meta.field_metadata["payload"]
+    assert meta.db_column == "stored_payload"
+    assert meta.db_type == "TEXT"
+    assert meta.index is True
+    assert meta.comment == "JSON"

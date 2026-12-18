@@ -1,14 +1,16 @@
-"""Keep model array intent local to Python across PostgreSQL preparation."""
+"""Carry model array intent through PostgreSQL preparation."""
 
 from typing import Any
 
 
 class ArrayResultSpec(dict[str, Any]):
-    """Only dict entries are serialized, so binding sees the original spec."""
+    """Serialize list binding intent for text columns and keep the read hint locally."""
 
     def __init__(self, spec: dict[str, Any], parse: bool) -> None:
         super().__init__(spec)
         self.parse = parse
+        if parse and self["kind"] in ("text", "string"):
+            self["kind"] = f"list_{self['kind']}"
 
 
 class ArrayRequest(bytes):

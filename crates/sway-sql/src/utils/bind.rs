@@ -164,10 +164,83 @@ pub fn bind_value(value: &rmpv::Value, spec: &ColumnTypeSpec) -> Value {
                 // ArrayType — stringify, matching the legacy unclassified path.
                 None => Value::String(Some(format!("{value}"))),
             },
+            ColumnTypeSpec::ListText | ColumnTypeSpec::ListString { .. } => {
+                pg_text_array(arr).unwrap_or_else(|| Value::String(Some(format!("{value}"))))
+            }
             _ => Value::String(Some(format!("{value}"))),
         },
         rmpv::Value::Ext(_, _) => Value::String(Some(format!("{value}"))),
     }
+}
+
+/// A list bound to a text column, such as a list field with a TEXT or
+/// VARCHAR `db_type`, as PostgreSQL array text. Reads parse that text back
+/// into a list, and equal lists compare equal as text. `None` when an
+/// element has no scalar text form (a nested list, map or bytes), which
+/// keeps the legacy stringified value.
+fn pg_text_array(elements: &[rmpv::Value]) -> Option<Value> {
+    use rmpv::Value as V;
+    use std::fmt::Write;
+
+    let mut out = String::from("{");
+    for (index, element) in elements.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        match element {
+            V::Nil => out.push_str("NULL"),
+            V::Boolean(b) => out.push(if *b { 't' } else { 'f' }),
+            V::Integer(n) => write!(out, "{n}").ok()?,
+            V::F32(n) => push_array_float(&mut out, *n),
+            V::F64(n) => push_array_float(&mut out, *n),
+            V::String(s) => push_array_text(&mut out, s.as_str()?),
+            _ => return None,
+        }
+    }
+    out.push('}');
+    Some(Value::String(Some(out)))
+}
+
+// Keep the original precision for shortest digits, including for F32.
+fn push_array_float(out: &mut String, n: impl std::fmt::Display + std::fmt::LowerExp) {
+    use std::fmt::Write;
+
+    let scientific = format!("{n:e}");
+    match scientific.as_str() {
+        "inf" => out.push_str("Infinity"),
+        "-inf" => out.push_str("-Infinity"),
+        "NaN" => out.push_str("NaN"),
+        finite => {
+            let (mantissa, exponent) = finite.split_once('e').unwrap();
+            let exponent = exponent.parse::<i32>().unwrap();
+            if (-4..15).contains(&exponent) {
+                write!(out, "{n}").unwrap();
+            } else {
+                write!(out, "{mantissa}e{exponent:+03}").unwrap();
+            }
+        }
+    }
+}
+
+// Text equality requires the same minimal quoting as PostgreSQL array_out.
+fn push_array_text(out: &mut String, text: &str) {
+    if !text.is_empty()
+        && !text.eq_ignore_ascii_case("NULL")
+        && !text.contains([
+            '{', '}', ',', '"', '\\', ' ', '\t', '\n', '\r', '\x0b', '\x0c',
+        ])
+    {
+        out.push_str(text);
+        return;
+    }
+    out.push('"');
+    for ch in text.chars() {
+        if matches!(ch, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
 }
 
 /// Bind one array element as the value kind its item spec stores.
@@ -357,6 +430,8 @@ fn bind_string(s: &str, spec: &ColumnTypeSpec) -> Value {
         | ColumnTypeSpec::Double
         | ColumnTypeSpec::Boolean
         | ColumnTypeSpec::Text
+        | ColumnTypeSpec::ListText
+        | ColumnTypeSpec::ListString { .. }
         | ColumnTypeSpec::String { .. }
         | ColumnTypeSpec::Blob
         | ColumnTypeSpec::Timedelta => string_value(s),
@@ -371,9 +446,11 @@ fn typed_null(spec: &ColumnTypeSpec) -> Value {
         ColumnTypeSpec::BigInteger | ColumnTypeSpec::Timedelta => Value::BigInt(None),
         ColumnTypeSpec::Double => Value::Double(None),
         ColumnTypeSpec::Boolean => Value::Bool(None),
-        ColumnTypeSpec::Text | ColumnTypeSpec::String { .. } | ColumnTypeSpec::Enum { .. } => {
-            Value::String(None)
-        }
+        ColumnTypeSpec::Text
+        | ColumnTypeSpec::ListText
+        | ColumnTypeSpec::ListString { .. }
+        | ColumnTypeSpec::String { .. }
+        | ColumnTypeSpec::Enum { .. } => Value::String(None),
         ColumnTypeSpec::Blob => Value::Bytes(None),
         ColumnTypeSpec::DateTime => Value::ChronoDateTime(None),
         ColumnTypeSpec::DateTimeUtc => Value::ChronoDateTimeUtc(None),
@@ -397,9 +474,11 @@ pub(crate) fn element_array_type(item: &ColumnTypeSpec) -> Option<ArrayType> {
         ColumnTypeSpec::BigInteger | ColumnTypeSpec::Timedelta => Some(ArrayType::BigInt),
         ColumnTypeSpec::Double => Some(ArrayType::Double),
         ColumnTypeSpec::Boolean => Some(ArrayType::Bool),
-        ColumnTypeSpec::Text | ColumnTypeSpec::String { .. } | ColumnTypeSpec::Enum { .. } => {
-            Some(ArrayType::String)
-        }
+        ColumnTypeSpec::Text
+        | ColumnTypeSpec::ListText
+        | ColumnTypeSpec::ListString { .. }
+        | ColumnTypeSpec::String { .. }
+        | ColumnTypeSpec::Enum { .. } => Some(ArrayType::String),
         ColumnTypeSpec::Blob => Some(ArrayType::Bytes),
         ColumnTypeSpec::DateTime => Some(ArrayType::ChronoDateTime),
         ColumnTypeSpec::DateTimeUtc => Some(ArrayType::ChronoDateTimeUtc),
@@ -1135,6 +1214,89 @@ mod tests {
             bind_value(&val, &array_of(ColumnTypeSpec::Unknown)),
             Value::String(Some(_))
         ));
+    }
+
+    #[test]
+    fn plain_text_columns_keep_legacy_list_text() {
+        let val = rmpv::Value::Array(vec![s("a"), s("b")]);
+        for spec in [
+            ColumnTypeSpec::Text,
+            ColumnTypeSpec::String { length: None },
+        ] {
+            assert_eq!(
+                bind_value(&val, &spec),
+                Value::String(Some(r#"["a", "b"]"#.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn float_array_text_matches_postgres() {
+        use rmpv::Value::{F32, F64};
+
+        let elements = [
+            F64(1e-7),
+            F64(1e-4),
+            F64(1e15),
+            F64(123_456_789_012_345.0),
+            F64(1.5),
+            F64(1.5e20),
+            F64(-0.0),
+            F64(f64::INFINITY),
+            F64(f64::NEG_INFINITY),
+            F64(f64::NAN),
+            F32(1e-7),
+            F32(1.2),
+        ];
+        let expected =
+            "{1e-07,0.0001,1e+15,123456789012345,1.5,1.5e+20,-0,Infinity,-Infinity,NaN,1e-07,1.2}";
+        assert_eq!(
+            pg_text_array(&elements),
+            Some(Value::String(Some(expected.into())))
+        );
+    }
+
+    #[test]
+    fn list_on_text_column_binds_array_text() {
+        let val = rmpv::Value::Array(vec![
+            s("a"),
+            s(r#"say "hi""#),
+            s(r"back\slash"),
+            s("c,d"),
+            s("NULL"),
+            s("null"),
+            s("a b"),
+            s("{x}"),
+            s(""),
+            s("2024-01-15T10:30:00Z"),
+            rmpv::Value::Nil,
+            rmpv::Value::Integer(7.into()),
+            rmpv::Value::Boolean(true),
+            rmpv::Value::F64(1.5),
+        ]);
+        let expected = r#"{a,"say \"hi\"","back\\slash","c,d","NULL","null","a b","{x}","",2024-01-15T10:30:00Z,NULL,7,t,1.5}"#;
+        for spec in [
+            ColumnTypeSpec::ListText,
+            ColumnTypeSpec::ListString { length: Some(200) },
+        ] {
+            assert_eq!(
+                bind_value(&val, &spec),
+                Value::String(Some(expected.to_string()))
+            );
+        }
+        assert_eq!(
+            bind_value(&rmpv::Value::Array(vec![]), &ColumnTypeSpec::ListText),
+            Value::String(Some("{}".to_string()))
+        );
+    }
+
+    #[test]
+    fn nested_list_on_text_column_keeps_legacy_text() {
+        let val = rmpv::Value::Array(vec![rmpv::Value::Array(vec![s("a")])]);
+        assert_eq!(
+            bind_value(&val, &ColumnTypeSpec::ListText),
+            Value::String(Some(format!("{val}")))
+        );
     }
 
     // ── native conversions (spec-independent) ─────────────────────────

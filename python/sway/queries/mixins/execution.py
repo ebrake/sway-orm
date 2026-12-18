@@ -164,7 +164,7 @@ def _collatable_prefetch_key(model: type[Model], key: ColumnMeta) -> bool:
     spec = (model._db_meta.column_types or {}).get(key.db_column, {})
     while spec.get("kind") == "array":
         spec = spec["item"]
-    if spec.get("kind") in ("text", "string"):
+    if spec.get("kind") in ("text", "string", "list_text", "list_string"):
         return True
     # Type overrides can include a collation or the extension type CITEXT.
     if key.db_type:

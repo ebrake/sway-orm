@@ -119,6 +119,12 @@ pub enum ColumnTypeSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         length: Option<u32>,
     },
+    /// TEXT and VARCHAR columns whose model fields parse PostgreSQL array text.
+    ListText,
+    ListString {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<u32>,
+    },
     /// Python `bytes`.
     Blob,
     /// Naive datetime (no timezone).
