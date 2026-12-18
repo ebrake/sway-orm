@@ -95,6 +95,7 @@ class PostgresProxy:
     stall_startup: bool = False
     stall_listen: bool = False
     drop_after_listen: bool = False
+    drop_insert_response: bool = False
     inject_on_listen: str | None = None
     connections: list[ProxyConnection] = field(default_factory=list)
 
@@ -195,6 +196,16 @@ async def run_postgres_proxy(
                 with suppress(ConnectionError, asyncio.IncompleteReadError):
                     while True:
                         kind, length, body = await read_frame(upstream_reader)
+                        if (
+                            proxy.drop_insert_response
+                            and kind == b"C"
+                            and body.startswith(b"INSERT ")
+                        ):
+                            # Wait for the commit, then simulate a lost acknowledgement.
+                            proxy.drop_insert_response = False
+                            while kind != b"Z":
+                                kind, _, _ = await read_frame(upstream_reader)
+                            return
                         listen_ready = kind == b"Z" and listen_completed
                         if kind == b"C" and body == b"LISTEN\0":
                             listen_completed = True

@@ -56,7 +56,12 @@ def _validate_url_scheme(url: str) -> None:
 
 @dataclass
 class PoolSettings:
-    """Convenience container for pool configuration."""
+    """Configuration for a named PostgreSQL pool.
+
+    With ping_before_acquire=None (default), the pool pings when the idle
+    socket has pending events or cannot be inspected. True always pings
+    and False skips checkout checks.
+    """
 
     max_connections: int | None = None
     min_connections: int | None = None

@@ -267,7 +267,9 @@ IR payload should stay under 10KB for best performance. Large bulk operations ma
 
 ## Release preparation
 
-Set the same version in `pyproject.toml`, the Cargo workspace and lockfile, and `python/sway/__init__.py`. Configure the PyPI trusted publisher for `sway-orm` to use `release.yml` and the `pypi` environment. Push a `v<version>` tag at the release commit or dispatch `release.yml` from the existing tag with its matching version. The workflow publishes the source distribution and native wheels to PyPI and attaches them to the GitHub release. Update `CHANGELOG.md` with the release notes.
+Set the same version in `pyproject.toml`, the Cargo workspace and lockfile, and `python/sway/__init__.py`. For a beta, use the Python version (for example, `2.0.1b1`) for the package, runtime and tag (`v2.0.1b1`), and the equivalent SemVer version (`2.0.1-beta.1`) in Cargo. The workflow marks betas as prereleases and keeps the latest stable GitHub release.
+
+Configure the PyPI trusted publisher for `sway-orm` to use `release.yml` and the `pypi` environment. Push a `v<version>` tag at the release commit or dispatch `release.yml` from the existing tag with its matching version. The workflow publishes the source distribution and native wheels to PyPI and attaches them to the GitHub release. Update `CHANGELOG.md` with the release notes.
 
 If a release needs fresh builds with a corrected workflow, dispatch `release.yml` from `main` with the release version and leave `artifacts_run_id` empty. The workflow checks out the existing tag and builds from that exact commit.
 

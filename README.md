@@ -2,9 +2,20 @@
 
 Sway ORM is a type-safe, asynchronous ORM for PostgreSQL. It uses Pydantic models, a Rust SQL compiler, and Psycopg as its native database driver.
 
-Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr-fatalyst/oxyde) by Nikita Ryzhenkov. Against Oxyde 0.9.0 on PostgreSQL 18, Sway delivered 40.9% higher throughput on simple joins (24.34 vs. 17.28 ops/s) and 45.1% higher throughput on filtered joins (26.78 vs. 18.45 ops/s).
+Sway ORM began as a PostgreSQL-focused fork of [Oxyde ORM](https://github.com/mr-fatalyst/oxyde) by Nikita Ryzhenkov.
 
 **Requires PostgreSQL 18+ and Python 3.15+.** CI tests PostgreSQL 18 and 19. Sway checks the server version when connecting. Both `postgres://` and `postgresql://` connection URLs are supported.
+
+## Prefetch performance
+
+Sway 2.0.1b1 uses conditional connection checks by default. The table shows median operations per second across four alternating rounds on PostgreSQL 18.7 and Python 3.15.2, with each ORM's default connection checks.
+
+| Operation | Sway 2.0.1b1 | Oxyde 0.9.0 | Advantage |
+| --- | ---: | ---: | ---: |
+| Prefetch | 10.60 | 6.82 | +55% |
+| Nested prefetch | 8.49 | 2.99 | +184% |
+
+Each [benchmark](https://github.com/mr-fatalyst/oxyde-benchmarks/tree/cc4abdf95a861b1a7eafb1e6ddac8511d766f545) loaded 1,000 users and 20,000 posts. Nested prefetch also loaded post-tag links. Each round included 10 warmups and 100 measured iterations per operation. Prefetch throughput ranged from 10.19 to 10.78 ops/s for Sway and 6.76 to 16.20 for Oxyde.
 
 ## Features
 

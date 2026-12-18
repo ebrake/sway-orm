@@ -139,17 +139,28 @@ settings = PoolSettings(
     max_lifetime=1800.0,          # Max connection age (seconds)
 
     # Health check
-    ping_before_acquire=True,     # Ping before using connection (default)
+    ping_before_acquire=None,     # Check the idle socket locally (default)
 
     # Transaction cleanup
     transaction_timeout=None,     # No pool-level transaction age limit
 )
 ```
 
-By default, the pool pings each connection before handing it out and replaces
-stale connections. Setting `ping_before_acquire=False` saves one network round
-trip per checkout, but if a proxy or the server closes an idle connection,
-the first statement on it can fail.
+| `ping_before_acquire` | What happens at checkout |
+| --- | --- |
+| `None` (default) | Check the socket without waiting. Ping if it has pending events or cannot be inspected. |
+| `True` | Ping every time, as in 2.0.0. Use this if a proxy silently drops idle connections. |
+| `False` | Skip both checks. The first statement can fail even after an ordinary server disconnect. |
+
+If a ping fails, the pool can replace the connection before sending your SQL.
+The local check detects a disconnect once it reaches the socket. A proxy can
+silently drop an idle connection while the socket still looks healthy. An
+unconditional ping can catch that failure before your first statement.
+
+Even after a successful ping, a connection can fail before the statement runs
+or after PostgreSQL commits a write. Sway reports the failure without replaying
+your statement or transaction. If you lose the response to a write, check
+whether it committed before retrying.
 
 Set `transaction_timeout` to a duration in seconds or a `timedelta` to enable
 [automatic rollback of long-running transactions](transactions.md#pool-level-transaction-cleanup).

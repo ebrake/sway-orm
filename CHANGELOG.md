@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1b1
+
+- **Lower checkout latency**. By default, Sway checks the idle PostgreSQL socket locally. It pings the server only when the socket has pending events or the local check is unavailable. A healthy, quiet connection saves one round trip per checkout.
+- **Upgrading**. Set `PoolSettings(ping_before_acquire=True)` to keep the 2.0.0 behavior. A silent network failure can escape the local check and cause the first statement to fail. Sway never automatically replays that statement because a write may already have committed. Explicit `False` still disables both checks. See [pool settings](docs/guide/connections.md#pool-settings).
+
 ## 2.0.0
 
 Sway ORM 2.0.0 improves correctness, predictability, and failure recovery, which are arguably the most important qualities of an ORM.

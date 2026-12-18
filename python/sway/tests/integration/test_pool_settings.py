@@ -9,9 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from sway import AsyncDatabase, PoolSettings, db, disconnect_all
+from sway.core import _psycopg
 from sway.core.wrapper import DatabaseError
 from sway.queries.raw import execute_raw
 
@@ -78,7 +80,54 @@ class TestPoolSettings:
         for _ in range(2):
             rows = await execute_raw("SELECT 1 AS ok", using=pool_db.name)
             assert rows[0]["ok"] == 1
-        assert check.await_count == (0 if ping is False else 2)
+        assert check.await_count == (2 if ping is True else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ping", [None, False, True])
+async def test_idle_disconnect_before_transaction(postgres_url, ping):
+    name = f"idle_{uuid.uuid4().hex}"
+    settings = PoolSettings(max_connections=1, ping_before_acquire=ping)
+    async with (
+        db.connect(postgres_url, name=name, settings=settings),
+        await AsyncConnection.connect(postgres_url, autocommit=True) as admin,
+    ):
+        async with _psycopg._pool(name).pool.connection() as connection:
+            pid = connection.info.backend_pid
+        cursor = await admin.execute("SELECT pg_terminate_backend(%s, 5000)", (pid,))
+        assert await cursor.fetchone() == (True,)
+        # Wait for the disconnect to reach the client socket.
+        async with asyncio.timeout(5):
+            while not _psycopg._socket_needs_ping(connection.fileno()):
+                await asyncio.sleep(0.01)
+        if ping is False:
+            with pytest.raises(DatabaseError):
+                async with db.atomic(using=name):
+                    pytest.fail("A stale connection should fail BEGIN without a check")
+        async with db.atomic(using=name):
+            rows = await execute_raw("SELECT pg_backend_pid() AS pid", using=name)
+            assert rows[0]["pid"] != pid
+
+
+@pytest.mark.asyncio
+async def test_lost_insert_response_is_not_replayed(postgres_url):
+    """An INSERT can commit even when the client sees a connection error."""
+    name = f"ack_{uuid.uuid4().hex}"
+    settings = PoolSettings(max_connections=1)
+    async with (
+        run_postgres_proxy(postgres_url, plaintext=True) as proxy,
+        db.connect(proxy.url, name=name, settings=settings) as database,
+    ):
+        await execute_raw(f"CREATE TABLE {name} (value int)", client=database)
+        try:
+            proxy.drop_insert_response = True
+            with pytest.raises(DatabaseError):
+                await execute_raw(f"INSERT INTO {name} VALUES (1)", client=database)
+            assert not proxy.drop_insert_response
+            rows = await execute_raw(f"SELECT value FROM {name}", client=database)
+            assert rows == [{"value": 1}]
+        finally:
+            await execute_raw(f"DROP TABLE {name}", client=database)
 
 
 @pytest.mark.asyncio

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 from datetime import timedelta
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from psycopg.errors import ConnectionTimeout
@@ -44,6 +45,32 @@ def version_probe(monkeypatch):
     connect.return_value.__aenter__.return_value.info.server_version = 180000
     monkeypatch.setattr(_psycopg.AsyncConnection, "connect", connect)
     return connect
+
+
+@pytest.mark.asyncio
+async def test_idle_check_pings_on_pending_input_without_consuming_it(monkeypatch):
+    check = AsyncMock()
+    monkeypatch.setattr(_psycopg.AsyncConnectionPool, "check_connection", check)
+    client, server = socket.socketpair()
+    with client, server:
+        client.setblocking(False)
+        connection = Mock(closed=False, fileno=client.fileno)
+        await _psycopg._check_idle_connection(connection)
+        check.assert_not_awaited()
+        server.sendall(b"notice")
+        await _psycopg._check_idle_connection(connection)
+        check.assert_awaited_once_with(connection)
+        assert client.recv(6) == b"notice"
+
+
+@pytest.mark.asyncio
+async def test_unavailable_socket_check_falls_back_to_ping(monkeypatch):
+    check = AsyncMock()
+    monkeypatch.setattr(_psycopg.AsyncConnectionPool, "check_connection", check)
+    connection = Mock(closed=False)
+    connection.fileno.side_effect = OSError("socket unavailable")
+    await _psycopg._check_idle_connection(connection)
+    check.assert_awaited_once_with(connection)
 
 
 class TestPoolSettings:

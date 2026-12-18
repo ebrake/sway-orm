@@ -1,6 +1,7 @@
 """PostgreSQL execution through Psycopg's asynchronous connection pool."""
 
 import asyncio
+import select
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
@@ -232,6 +233,31 @@ async def init_pool_overwrite(name: str, url: str, settings: Any = None) -> None
     await _init_pool(name, url, settings, overwrite=True)
 
 
+def _socket_needs_ping(fd: int) -> bool:
+    # poll also reports hangups and errors, and supports high file descriptors.
+    if hasattr(select, "poll"):
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        return bool(poller.poll(0))
+    # Windows supports select on sockets.
+    readable, _, exceptional = select.select([fd], [], [fd], 0)
+    return bool(readable or exceptional)
+
+
+async def _check_idle_connection(connection: AsyncConnection[Any]) -> None:
+    if connection.closed:
+        raise psycopg.OperationalError("Pooled connection is closed")
+    try:
+        if not _socket_needs_ping(connection.fileno()):
+            return
+    except OSError, ValueError, OverflowError, psycopg.Error:
+        # Fall back to the full check if we can't inspect the socket.
+        pass
+    # Pending data may be a notification or a server disconnect. Let libpq
+    # consume it. The pool can replace a failed connection before checkout.
+    await AsyncConnectionPool.check_connection(connection)
+
+
 async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> None:
     if not url.startswith(("postgres://", "postgresql://")):
         raise wrapper.DatabaseError("Unsupported database URL scheme")
@@ -309,6 +335,12 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
             raise wrapper.DatabaseError(
                 f"PostgreSQL 18 or newer is required; server_version_num is {version}"
             )
+        ping = settings.get("ping_before_acquire")
+        check: Callable[[AsyncConnection[Any]], Awaitable[None]] | None
+        if ping is None:
+            check = _check_idle_connection
+        else:
+            check = AsyncConnectionPool.check_connection if ping else None
         pool = AsyncConnectionPool(
             url,
             connection_class=connection_class,
@@ -318,11 +350,7 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
             timeout=timeout,
             max_idle=settings.get("idle_timeout", 600.0),
             max_lifetime=settings.get("max_lifetime", 1800.0),
-            check=(
-                AsyncConnectionPool.check_connection
-                if settings.get("ping_before_acquire", True)
-                else None
-            ),
+            check=check,
             configure=configure,
             open=False,
         )

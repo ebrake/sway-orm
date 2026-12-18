@@ -46,6 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
       tag: ${{ steps.version.outputs.tag }}
       source_sha: ${{ steps.source.outputs.sha }}
       recovery_artifact_pattern: ${{ steps.reusable.outputs.artifact-pattern }}
@@ -66,7 +67,7 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           python - <<'PYTHON'
-          import ast, os, tomllib
+          import ast, os, re, tomllib
           from pathlib import Path
           package = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
           cargo = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
@@ -78,10 +79,13 @@ jobs:
               and any(isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets)
           )
           requested = os.environ.get("REQUESTED_VERSION") or os.environ["GITHUB_REF_NAME"].removeprefix("v")
-          if requested != package or package != cargo or cargo != runtime:
+          beta = re.fullmatch(r"(\d+\.\d+\.\d+)b(\d+)", package)
+          expected_cargo = f"{beta[1]}-beta.{beta[2]}" if beta else package
+          if requested != package or cargo != expected_cargo or runtime != package:
               raise SystemExit(f"Release {requested} does not match package={package}, Cargo={cargo}, runtime={runtime}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"version={package}\ntag=v{package}", file=output)
+              print(f"prerelease={str(bool(beta)).lower()}", file=output)
           PYTHON
 
       - name: Verify the source release tag
@@ -322,7 +326,8 @@ jobs:
           # GitHub's workflow-write restriction when main advances later.
           target_commitish: ${{ github.event.repository.default_branch }}
           name: Sway ORM ${{ needs.build-sdist.outputs.version }}
-          make_latest: true
+          prerelease: ${{ needs.build-sdist.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.build-sdist.outputs.prerelease != 'true' }}
 
   append-macos-arm64:
     name: Publish additional macOS ARM64 wheels

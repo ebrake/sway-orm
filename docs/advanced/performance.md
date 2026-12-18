@@ -104,13 +104,14 @@ settings = PoolSettings(
     acquire_timeout=30,     # Don't wait forever
     idle_timeout=300,       # Close idle after 5 min
     max_lifetime=3600,      # Refresh connections hourly
-    ping_before_acquire=True,  # Ping before use (default)
+    ping_before_acquire=None,  # Ping only when the local socket check warrants it
 )
 ```
 
-If your network does not drop idle connections, setting
-[`ping_before_acquire=False`](../guide/connections.md#pool-settings) saves
-one round trip per checkout.
+The default [pool check](../guide/connections.md#pool-settings) avoids a
+network round trip on quiet sockets. If your proxy silently drops idle
+connections, use `ping_before_acquire=True` to check with PostgreSQL on every
+checkout.
 
 ## Indexing Strategies
 
