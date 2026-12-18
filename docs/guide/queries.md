@@ -318,6 +318,26 @@ else:
     print("Found existing user")
 ```
 
+Use a unique constraint on the lookup fields to prevent duplicates. If another
+request wins the insert race, Sway repeats the lookup and returns the matching
+row with `created=False`. The `pre_save` hook runs before the attempted insert.
+Only a successful insert runs `post_save`.
+
+If the lookup misses, Sway builds the new row from direct field values and
+`defaults`. Lookups such as `name__contains` supply no insert values. If no
+values remain, Sway raises `ManagerError`.
+
+Sway uses a plain `INSERT`. Inside a Sway transaction, a savepoint protects
+the insert so a conflict leaves the transaction usable. If the insert raises
+a unique or exclusion violation and the second lookup finds no row, Sway
+re-raises the original error with its constraint details. Constraints deferred
+until commit can still fail at commit. At higher isolation levels you may
+need to retry the transaction.
+
+If a `BEFORE INSERT` trigger redirects the insert and returns `NULL`, Sway
+reports `created=True` and runs `post_save` on the submitted instance. No
+generated values are available from `RETURNING` in that case.
+
 #### get_or_create_atomic()
 
 On PostgreSQL 19 and newer, use a single statement to insert a row or return the

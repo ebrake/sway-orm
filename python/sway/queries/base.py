@@ -93,7 +93,9 @@ def _translate_core_error(exc: BaseException) -> ManagerError | None:
     """Map backend exception types onto the public Sway hierarchy."""
     for core_cls, sway_cls in _CORE_ERROR_MAP:
         if isinstance(exc, core_cls):
-            return sway_cls(str(exc))
+            error = sway_cls(str(exc))
+            error.sqlstate = getattr(exc.__cause__, "sqlstate", None)
+            return error
     return None
 
 

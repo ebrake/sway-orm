@@ -58,6 +58,8 @@ class MultipleObjectsReturned(ManagerError):
 class IntegrityError(ManagerError):
     """Raised when database integrity constraints are violated."""
 
+    sqlstate: str | None = None
+
 
 class UniqueViolationError(IntegrityError):
     """Raised when a UNIQUE (or PRIMARY KEY) constraint is violated."""
