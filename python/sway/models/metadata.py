@@ -24,14 +24,16 @@ Hierarchy:
         └── db_default: SQL DEFAULT expression
 
     ForeignKeyInfo (FK constraint)
-        ├── target: Target model key ("module.ClassName")
+        ├── target: Model key or primitive table name
+        ├── target_model: Resolved class for a model FK
         ├── column_name: Column in this table ("author_id")
         ├── target_field: Target column ("id")
         └── on_delete/on_update: CASCADE, RESTRICT, etc.
 
     RelationInfo (virtual relation, not stored in DB)
         ├── kind: "one_to_many" | "many_to_many"
-        ├── target: Target model name
+        ├── target: Model key or string reference
+        ├── target_model: Resolved class for a class annotation
         ├── remote_field: FK field on related model
         └── through: M2M junction table
 
@@ -45,7 +47,7 @@ Usage:
 import json
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic_core import PydanticUndefined
 
@@ -59,19 +61,23 @@ from sway.core.column_types import (
 from sway.models.decorators import Check, Index
 lazy from sway.migrations.extract import _extract_index_keys
 
+if TYPE_CHECKING:
+    from sway.models.base import Model
+
 
 @dataclass(slots=True)
 class ForeignKeyInfo:
     """Metadata describing a foreign key relationship."""
 
-    target: (
-        str  # Target model key (e.g., "__main__.User") or table name for primitive FK
-    )
+    target: str  # Model key (module.qualname) or table name for a primitive FK
     column_name: str  # Column name in this table (e.g., "author_id")
     target_field: str  # Target field name in referenced table (e.g., "id", "uuid")
     nullable: bool
     on_delete: str | None = None
     on_update: str | None = None
+    target_model: type[Model] | None = dataclass_field(
+        default=None, repr=False, compare=False
+    )
 
 
 @dataclass(slots=True)
@@ -107,10 +113,13 @@ class RelationInfo:
 
     name: str
     kind: str  # one_to_many, many_to_many
-    target: str
+    target: str  # Model key (module.qualname) or string reference
     remote_field: str | None = None
     through: str | None = None
     back_populates: str | None = None
+    target_model: type[Model] | None = dataclass_field(
+        default=None, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True, slots=True)

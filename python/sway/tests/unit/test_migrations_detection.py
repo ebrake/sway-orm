@@ -9,14 +9,58 @@ import pytest
 
 from sway import Field, Model
 from sway.migrations.context import MigrationContext
-from sway.migrations.extract import extract_current_schema
+from sway.migrations.extract import _resolve_fk_target, extract_current_schema
 from sway.migrations.generator import _operation_to_python
 from sway.migrations.replay import SchemaState
-from sway.models.registry import registered_tables
+from sway.models.registry import register_table, registered_tables, unregister_table
+from sway.tests.unit import _relation_targets_blog as blog
+
+
+@pytest.fixture
+def forum_comment():
+    class Comment(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+            table_name = "forum_comments"
+
+    register_table(blog.Article)
+    register_table(blog.Comment)
+    return Comment
 
 
 class TestSchemaExtraction:
     """Test schema extraction from models."""
+
+    @pytest.mark.parametrize("registered", [True, False])
+    def test_exact_fk_target_wins_over_same_named_model(self, forum_comment, registered):
+        class Reply(Model):
+            id: int = Field(db_pk=True)
+            comment: blog.Comment
+
+            class Meta:
+                is_table = True
+                table_name = "replies"
+
+        if not registered:
+            unregister_table(blog.Comment)
+        [fk] = extract_current_schema()["tables"]["replies"]["foreign_keys"]
+        assert fk["ref_table"] == "article_comments"
+
+    def test_string_fk_target_prefers_exact_key_then_unique_name(self, forum_comment):
+        key = f"{blog.__name__}.Comment"
+        assert _resolve_fk_target(key) == ("article_comments", "id")
+        unregister_table(forum_comment)
+        assert _resolve_fk_target("__main__.Comment") == ("article_comments", "id")
+
+    def test_ambiguous_fk_target_lists_matching_keys(self, forum_comment):
+        with pytest.raises(ValueError, match="target 'Comment'") as error:
+            _resolve_fk_target("Comment")
+        message = str(error.value)
+        assert f"{forum_comment.__module__}.{forum_comment.__qualname__}" in message
+        assert f"{blog.__name__}.Comment" in message
+        assert "Use the module-qualified name" in message
 
     def test_extract_basic_model_schema(self):
         """Test extracting schema from basic model."""

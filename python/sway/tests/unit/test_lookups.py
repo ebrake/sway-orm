@@ -424,7 +424,9 @@ class TestFieldsWinOverLookupNames:
         # A target the registry cannot resolve is not a field path either.
         meta = window_child._db_meta.field_metadata["window"]
         original = meta.foreign_key.target
+        original_model = meta.foreign_key.target_model
         meta.foreign_key.target = "NoSuchModel"
+        meta.foreign_key.target_model = None
         try:
             with pytest.raises(
                 FieldLookupError,
@@ -433,6 +435,7 @@ class TestFieldsWinOverLookupNames:
                 window_child.filter(window__overlap=True)
         finally:
             meta.foreign_key.target = original
+            meta.foreign_key.target_model = original_model
 
 
 class TestColumnDbTypes:

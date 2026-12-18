@@ -439,6 +439,7 @@ class TestManyToManyRelation:
         field = Article.model_fields["tags"]
         assert field.db_m2m is True
         assert field.db_through == "PostTag"
+        assert Article._db_meta.relations["tags"].target_model is Tag
 
     def test_m2m_with_model_through(self):
         """Test M2M with model class as through parameter."""
