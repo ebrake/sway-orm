@@ -466,6 +466,54 @@ async def test_union_tags_widened_native_columns_and_textualizes_widened_numbers
 
 
 @pytest.mark.asyncio
+async def test_array_field_in_text_column_parses_with_any_sibling_columns(db):
+    # A view, or a column never migrated to an array type, holds array text.
+    class TextTags(Model):
+        id: UUID = Field(db_pk=True)
+        stamp: datetime = Field(db_type="TIMESTAMPTZ")
+        tags: list[int] | None = None
+
+        class Meta:
+            is_table = True
+            table_name = "native_result_text_tags"
+
+    register_table(TextTags, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_result_text_tags "
+        "(id uuid PRIMARY KEY, stamp timestamptz, tags text)",
+        client=db,
+    )
+    await execute_raw(
+        "INSERT INTO native_result_text_tags VALUES "
+        "($1::uuid, '2026-11-26 13:04:05+02', '{1,2}'), "
+        "($2::uuid, '2026-11-26 13:04:05+02', NULL)",
+        [UUID(int=1), UUID(int=2)],
+        client=db,
+    )
+    ordered = TextTags.query().order_by("id")
+    for client in (db, BytesOnlyClient(db)):
+        rows = await ordered.all(client=client)
+        assert [row.tags for row in rows] == [[1, 2], None]
+        # Each sibling column takes a different conversion path. Projections
+        # return the parsed array text; models validate its items.
+        for query, expected in (
+            (ordered.values_list("tags", flat=True), [["1", "2"], None]),
+            (
+                ordered.values_list("id", "tags"),
+                [(UUID(int=1), ["1", "2"]), (UUID(int=2), None)],
+            ),
+            (
+                ordered.values("stamp", "tags"),
+                [
+                    {"stamp": rows[0].stamp, "tags": ["1", "2"]},
+                    {"stamp": rows[1].stamp, "tags": None},
+                ],
+            ),
+        ):
+            assert_typed_equal(await query.all(client=client), expected)
+
+
+@pytest.mark.asyncio
 async def test_aggregate_aliases_keep_wire_text_for_json_model_fields(db):
     class JsonAggregateResult(Model):
         amount: Json[Decimal] | None = Field(default=None, db_type="NUMERIC")

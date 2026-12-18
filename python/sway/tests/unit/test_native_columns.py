@@ -12,14 +12,18 @@ from sway.core import _psycopg as driver
 from sway.queries._result_set import MsgpackResultSet, PostgresResultSet
 
 
-def project(oids, rows, *, native=True, encodings=None, relations=None):
+def project(oids, rows, *, native=True, types=None, encodings=None, relations=None):
     columns = [
         SimpleNamespace(name=f"v{i}", type_code=oid) for i, oid in enumerate(oids)
     ]
     return driver._columnar(
         cast(Any, SimpleNamespace(description=columns)),
         rows,
-        {"types": {}, "encodings": encodings or {}, "relations": relations or []},
+        {
+            "types": types or {},
+            "encodings": encodings or {},
+            "relations": relations or [],
+        },
         typed=True,
         native=native,
     )
@@ -96,3 +100,66 @@ def test_tagged_join_key_uses_wire_equality():
 
     assert read(True) == read(False)
     assert read(True)[2] == [0, 1, 0]
+
+
+# A `list[str]` field reads its column as wire text, so this regression
+# reaches arrays of other item kinds.
+INTEGER_ARRAY = {"kind": "array", "item": {"kind": "big_integer"}}
+
+
+@pytest.mark.parametrize("text_oid", [25, 1042, 1043])
+@pytest.mark.parametrize(
+    ("oid", "value"),
+    [
+        # A native scalar: the projection would reuse psycopg's rows.
+        (2950, UUID(int=1)),
+        # TIMESTAMPTZ: per-column native conversion.
+        (1184, datetime(2020, 1, 1, tzinfo=UTC)),
+        # Only plain columns: the rows would pass through unconverted.
+        (20, 1),
+    ],
+)
+def test_array_field_in_text_column_parses_with_any_sibling(oid, value, text_oid):
+    rows = [(value, "{1,2}"), (value, None)]
+
+    def read(native):
+        return MsgpackResultSet(
+            project(
+                [oid, text_oid], rows, native=native, types={"v1": INTEGER_ARRAY}
+            )
+        ).tuples([1])
+
+    # Validation converts the items of the parsed text array.
+    assert read(True) == read(False) == [(["1", "2"],), (None,)]
+
+
+def test_array_field_in_text_relation_column_parses():
+    relation = {
+        "fields": ["id", "tags"],
+        "prefix": "r",
+        "types": [None, INTEGER_ARRAY],
+        "wire_indices": [],
+        "pk_index": 0,
+    }
+    rows = [(1, 5, "{1,2}"), (2, 5, "{1,2}"), (3, 6, None)]
+
+    def read(native):
+        return MsgpackResultSet(
+            project([20, 20, 25], rows, native=native, relations=[relation])
+        ).relation("r")
+
+    assert read(True) == read(False)
+    _, related, refs = read(True)
+    assert related == [{"id": 5, "tags": ["1", "2"]}, {"id": 6, "tags": None}]
+    assert refs == [0, 0, 1]
+
+
+def test_text_columns_without_array_parsing_keep_the_fast_paths():
+    rows = [(UUID(int=1), "{1,2}")]
+    # No array field: psycopg's rows are reused as they are.
+    assert project([2950, 25], rows)[1] is rows
+    # Wire text stays text, as on the wire path.
+    wire = project(
+        [2950, 25], rows, types={"v1": INTEGER_ARRAY}, encodings={"v1": "wire"}
+    )
+    assert MsgpackResultSet(wire).tuples([1]) == [("{1,2}",)]

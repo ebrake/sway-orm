@@ -443,7 +443,9 @@ _COLUMN_KINDS = frozendict(
 # no conversion; an array of arrays there is JSON, not a multi-dimensional
 # SQL array, which `_wire` reads as None.
 _JSON_OIDS = frozenset({114, 3802})
-_PLAIN_OIDS = frozenset({16, 17, 20, 21, 23, 25, 1042, 1043, *_JSON_OIDS})
+# char, varchar and text.
+_TEXT_OIDS = frozenset({25, 1042, 1043})
+_PLAIN_OIDS = frozenset({16, 17, 20, 21, 23, *_TEXT_OIDS, *_JSON_OIDS})
 
 
 def _convert_value(
@@ -477,6 +479,18 @@ def _convert_value(
         if isinstance(value, list) and element:
             return [_convert_value(item, element, None) for item in value]
     return value
+
+
+def _text_array(oid: int, spec: dict[str, Any] | None, encoding: str | None) -> bool:
+    """Whether a typed read parses this column's PostgreSQL array text.
+
+    An array field read from a text column (a view, or a column that was never
+    migrated to an array type) holds array text such as ``{a,b}``. Only the
+    wire encoding skips that parse in `_convert_value`.
+    """
+    return (
+        encoding != "wire" and oid in _TEXT_OIDS and (spec or {}).get("kind") == "array"
+    )
 
 
 def _result_kind(
@@ -516,9 +530,14 @@ def _native_rows(
     converted: list[int] = []
     arrays: list[int] = []
     utc: list[int] = []
-    for i, (oid, (_, encoding)) in enumerate(zip(oids, transforms, strict=True)):
+    for i, (oid, (spec, encoding)) in enumerate(zip(oids, transforms, strict=True)):
         kind = kinds[i]
-        if oid in _PLAIN_OIDS and kind is None and encoding is None:
+        if (
+            oid in _PLAIN_OIDS
+            and kind is None
+            and encoding is None
+            and not _text_array(oid, spec, encoding)
+        ):
             continue
         # Related rows are grouped by their wire keys (including packed lists).
         # Decode those keys once per distinct row after grouping.
@@ -598,18 +617,19 @@ def _columnar(
                 or col.type_code in {1082, 1083, 1114, 1186, 1266, 1700, 2950}
             )
             and kind == _COLUMN_KINDS.get(col.type_code)
-            for col, (_, encoding), kind in zip(columns, transforms, kinds, strict=True)
+            and not _text_array(col.type_code, spec, encoding)
+            for col, (spec, encoding), kind in zip(
+                columns, transforms, kinds, strict=True
+            )
         )
     ):
         return [names, rows, None, None]
     if not relations and all(
         col.type_code in _PLAIN_OIDS
         and kind is None
-        and (
-            encoding is None
-            or (encoding == "wire" and col.type_code in {25, 1042, 1043})
-        )
-        for col, (_, encoding), kind in zip(columns, transforms, kinds, strict=True)
+        and (encoding is None or (encoding == "wire" and col.type_code in _TEXT_OIDS))
+        and not (typed and _text_array(col.type_code, spec, encoding))
+        for col, (spec, encoding), kind in zip(columns, transforms, kinds, strict=True)
     ):
         return [names, rows, None, kinds] if typed else [names, rows]
     # A JSON value passes through, except that an encoding (wire text for a
