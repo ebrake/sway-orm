@@ -23,7 +23,7 @@ Rust validates Sway's query representation, generates SQL and parameter metadata
 | PostgreSQL | Full support | RETURNING, JSONB, Arrays, UPSERT |
 
 PostgreSQL **18 or newer** is required and checked when a pool connects.
-See the [changelog](changelog.md) for the additions and compatibility notes.
+See the [changelog](https://github.com/ebrake/sway-orm/blob/main/CHANGELOG.md) for the additions and compatibility notes.
 
 ### Is Sway production-ready?
 

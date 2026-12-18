@@ -1,8 +1,43 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
-- **Breaking change** — `PoolSettings(test_before_acquire=...)` is renamed to `ping_before_acquire`. The default is unchanged: the pool pings each connection before handing it out.
+Sway ORM 2.0.0 improves correctness, predictability, and failure recovery, which are arguably the most important qualities of an ORM.
+
+### Highlights
+
+- **Low-latency queries**. Sway keeps typed PostgreSQL values in their native form, batches joins in Rust and reuses prepared statements for repeated writes.
+- **Data integrity**. An interrupted savepoint rollback prevents the outer transaction from committing. Ordinary migrations commit schema changes and history together.
+- **Security**. Sway treats JSON as data even when it contains `__expr__`, quotes schema identifiers and hides database URLs in `sway init`.
+- **Query correctness**. Writes respect their filters, exclusions retain nullable rows and counts reflect unions and pagination.
+- **Concurrency**. Migration commands wait for one another, and `get_or_create()` can recover when another transaction inserts the matching row first.
+- **Model resolution**. Sway reports ambiguous relationships so you can specify the intended model by module path.
+
+### Latency benchmarks
+
+Each row compares median latency across six alternating trials of release builds before and after the linked change. These are individual improvements during development, not cumulative speedups over 1.4.1. The database workloads used PostgreSQL 18. Filter timings cover construction and SQL rendering only.
+
+| Workload | Change | Before | After | Latency reduction |
+| --- | --- | ---: | ---: | ---: |
+| Typed read, 100 rows | [#45](https://github.com/ebrake/sway-orm/pull/45) | 1.211 ms | 0.926 ms | 24% |
+| Typed read, 10,000 rows | [#45](https://github.com/ebrake/sway-orm/pull/45) | 41.144 ms | 18.519 ms | 55% |
+| Typed read, 100,000 rows | [#45](https://github.com/ebrake/sway-orm/pull/45) | 471.796 ms | 207.503 ms | 56% |
+| Bulk insert, 40,000 rows | [#46](https://github.com/ebrake/sway-orm/pull/46) | 184.4 ms | 149.6 ms | 19% |
+| Flat join | [#47](https://github.com/ebrake/sway-orm/pull/47) | 214.1 ms | 182.0 ms | 15% |
+| Eight-level flat join | [#47](https://github.com/ebrake/sway-orm/pull/47) | 754.6 ms | 619.6 ms | 18% |
+| Bulk update, 40,000 rows | [#48](https://github.com/ebrake/sway-orm/pull/48) | 227.874 ms | 194.509 ms | 15% |
+| OR expression, 16,384 predicates | [#50](https://github.com/ebrake/sway-orm/pull/50) | 68.0 ms | 29.6 ms | 56% |
+| Chained filters, 16,384 predicates | [#50](https://github.com/ebrake/sway-orm/pull/50) | 365.5 ms | 66.0 ms | 82% |
+
+The baseline was `2c3521d5` for all measurements except the bulk update, which used `a4131c9d`. Typed reads selected a key, UUID, decimal and timestamp.
+
+### Upgrading
+
+- **Breaking change** `PoolSettings(test_before_acquire=...)` is renamed to `ping_before_acquire`. The default is unchanged: the pool pings each connection before handing it out.
+- The Rust core ABI advances from 8 to 9. Rebuild source checkouts with `make build-core-dev`.
+
+### SQL and transactions
+
 - INSERT and UPDATE bind JSON objects containing `__expr__` as data. Only Sway expressions can supply SQL.
 - CHECK constraints and `drop_tables()` quote identifiers, including reserved words and mixed-case names. `add_check()` and `drop_check()` accept `schema.table`.
 - Dropping or changing a mixed-case CHECK constraint created by 1.4.1 or earlier falls back to the lowercase name PostgreSQL stored.
@@ -18,12 +53,12 @@
 
 - The nested model shadowing check now uses annotations as written, even after forward reference resolution.
 - Queries and `makemigrations` now report unresolved table annotations before generating SQL or migrations.
-- Nested models no longer overwrite module attributes. String annotations use the defining scope, enclosing tables and module. Defining a local model after a sibling has bound its name to an outer table raises `ValueError`. Generated stubs include typed queries for class-nested models. See [nested models](guide/models.md#nested-models).
+- Nested models no longer overwrite module attributes. String annotations use the defining scope, enclosing tables and module. Defining a local model after a sibling has bound its name to an outer table raises `ValueError`. Generated stubs include typed queries for class-nested models. See [nested models](docs/guide/models.md#nested-models).
 - Sway validates ordinary joined rows and generated keys in batches and reuses compiled serializers for bulk writes on plain models.
 
 ### Migrations
 
-- Concurrent migration commands wait for the advisory lock and re-read history. Ordinary upgrades and downgrades commit their SQL and history change together. Enum additions commit separately. Set `atomic = False` in a migration file for commands such as `CREATE INDEX CONCURRENTLY`. [Transaction boundaries](guide/migrations.md#schema-replay)
+- Concurrent migration commands wait for the advisory lock and re-read history. Ordinary upgrades and downgrades commit their SQL and history change together. Enum additions commit separately. Set `atomic = False` in a migration file for commands such as `CREATE INDEX CONCURRENTLY`. [Transaction boundaries](docs/guide/migrations.md#schema-replay)
 - `makemigrations` prompts for table and column renames on interactive terminals and warns before generating drops or required columns without defaults. `sqlmigrate` includes raw SQL in execution order.
 - Targeted rollbacks use the applied migration names. `rollback_migrations(steps=0)` does nothing and `migrate zero` replays history once. Squashed migrations record the files they replace so fully migrated databases can adopt a baseline with `sway migrate`. Sway adds random suffixes to generated names and rejects reuse of replaced names and two squashes of the same history.
 
@@ -32,24 +67,23 @@
 - `explain()` runs on the active transaction's connection and sees its uncommitted writes. A savepoint that is always rolled back keeps errors and `analyze=True` side effects out of the transaction. The rollback finishes even if `explain()` is cancelled, and if it fails, the transaction rolls back at exit and raises `DatabaseError` instead of committing. Passing `client=` a transaction that has not started or has finished raises `RuntimeError`, as other queries do.
 - Many-to-many prefetch checks fully qualified foreign key targets when resolving same-named through models and rejects ambiguous links.
 - Prefetch now checks selected keys and attaches ordinary relation lists in Rust. Each parent gets its own list.
-- **Behavior change** — Prefetch, joins, lookups and migration generation resolve related models by module path. A class annotation never resolves to a same-named model from another module. A string relation target that matches several registered models raises `FieldLookupError` in queries and `ValueError` in migration generation. Use the module-qualified name to disambiguate it. Reverse foreign key prefetch raises `FieldLookupError` when the named field's foreign key targets a different model.
-- **Behavior change** — `exclude()` and `~Q(...)` retain rows where the predicate evaluates to SQL NULL. Add an explicit `__isnull=False` filter to omit those rows. `~~Q(...)` matches only rows where the predicate is true. Conditions on NOT NULL columns of the queried model negate with a plain `NOT`, as before, and the others add a NULL check on their column, so indexes and partition pruning still apply. An `__in` list ignores `None`.
+- **Behavior change** Prefetch, joins, lookups and migration generation resolve related models by module path. A class annotation never resolves to a same-named model from another module. A string relation target that matches several registered models raises `FieldLookupError` in queries and `ValueError` in migration generation. Use the module-qualified name to disambiguate it. Reverse foreign key prefetch raises `FieldLookupError` when the named field's foreign key targets a different model.
+- **Behavior change** `exclude()` and `~Q(...)` retain rows where the predicate evaluates to SQL NULL. Add an explicit `__isnull=False` filter to omit those rows. `~~Q(...)` matches only rows where the predicate is true. Conditions on NOT NULL columns of the queried model negate with a plain `NOT`, as before, and the others add a NULL check on their column, so indexes and partition pruning still apply. An `__in` list ignores `None`.
 - `update()`, `increment()` and `delete()` reject slices, explicit ordering, grouping and unions. Only filters that reference a related model require a primary key and use a subquery to match every column of the key. Write methods, including `bulk_update()` and `save()`, raise Sway exceptions for database failures.
 - Chained slices respect earlier bounds. `last()` rejects sliced queries. `count()` counts rows after slicing, grouping, `distinct()` and unions. It also counts extra rows from set-returning `RawSQL` annotations and takes no row locks. Chained unions retain every operand. Use `annotate()` for per-group aggregates. Terminal aggregates such as `sum()` reject `group_by()`.
 - PostgreSQL lowercases both sides of case-insensitive `LIKE` lookups, supporting nondeterministic collations and indexes on `lower(column)`.
 - `get_or_create()` protects the insert with a savepoint inside Sway transactions. Custom clients opt in by implementing `execute_in_savepoint()`. Subclasses of `AsyncTransaction` or `atomic()` contexts that override `execute()` must also override `execute_in_savepoint()` to keep the savepoint. The same rule applies to `execute_rows()`. After a `UniqueViolationError` or `ExclusionViolationError`, `get_or_create()` returns the matching row or re-raises the original error with its constraint details.
 - `ExclusionViolationError`, a subclass of `IntegrityError`, reports EXCLUDE constraint violations.
-- The Rust core ABI is now 11. Rebuild source checkouts with `make build-core-dev`.
 
 ### Performance and robustness
 
 - Rust projects PostgreSQL rows, groups joined records and attaches ordinary relations in batches.
 - INSERT, UPDATE and explicit ON CONFLICT assignments preserve input order so repeated writes can reuse prepared statements.
-- Long AND and OR chains compile as balanced trees. Each WHERE or HAVING clause allows [16,384 conditions and 32 nested groups](guide/filtering.md#combining-q-objects). Rust walks ordinary `Q` expressions iteratively. Chaining filters shares earlier conditions until the query is compiled.
+- Long AND and OR chains compile as balanced trees. Each WHERE or HAVING clause allows [16,384 conditions and 32 nested groups](docs/guide/filtering.md#combining-q-objects). Rust walks ordinary `Q` expressions iteratively. Chaining filters shares earlier conditions until the query is compiled.
 - SQL compilation releases the GIL. The driver uses the compiler's execution metadata, avoids temporary type tags for array elements and reuses converted rows within each joined result.
 - Typed PostgreSQL reads keep native UUIDs, decimals and temporal values when the requested representation matches the driver’s output.
 - Typed reads parse a list field with non-`str` items, such as `list[int]` or `list[UUID]`, that is stored in a text, varchar or char column (for example in a view), whichever other columns the query selects. A `list[str]` field still reads such a column as text.
-- Rust maps and encodes the values of each `bulk_create()` and `bulk_update()` batch in one call. Custom serializers still run in row order. With 40,000 rows on PostgreSQL 18, `bulk_update()` time fell from 228 ms to 195 ms and `bulk_create()` from 178 ms to 174 ms. Updates gain more because Rust also selects each row's fields and builds its key filter.
+- Rust maps and encodes the values of each `bulk_create()` and `bulk_update()` batch in one call. Custom serializers still run in row order. Updates gain more because Rust also selects each row's fields and builds its key filter.
 
 ## 1.4.1
 
@@ -65,7 +99,7 @@
 
 ## 1.3.1
 
-- Development and CI use `venv` and `pip` on Python 3.15. The [installation guide](getting-started/installation.md) shows the updated setup.
+- Development and CI use `venv` and `pip` on Python 3.15. The [installation guide](docs/getting-started/installation.md) shows the updated setup.
 - Stub generation uses Python's built-in sentinel. Field constraint handling and nested prefetch use unpacking in comprehensions.
 - PyPI releases are published through the official PyPA GitHub Action with trusted publishing.
 
@@ -73,14 +107,14 @@
 
 ### Raw SQL list parameters
 
-- `execute_raw()` binds a list or tuple as one PostgreSQL array of its elements' type: `int` as `bigint[]`, `str` as `text[]`, `UUID` as `uuid[]`, `Decimal` as `numeric[]`, dates and times as their array types. `col = ANY($1)` matches without a cast, and PostgreSQL parses the array once when the statement binds. A list used to bind as `text` holding JSON-like text, so `$1::uuid[]` rejected it, and a hand-built `'{...}'` string cast to an array type could be parsed again for every row under a generic plan. [Lists and dicts](advanced/raw-queries.md#lists-and-dicts)
+- `execute_raw()` binds a list or tuple as one PostgreSQL array of its elements' type: `int` as `bigint[]`, `str` as `text[]`, `UUID` as `uuid[]`, `Decimal` as `numeric[]`, dates and times as their array types. `col = ANY($1)` matches without a cast, and PostgreSQL parses the array once when the statement binds. A list used to bind as `text` holding JSON-like text, so `$1::uuid[]` rejected it, and a hand-built `'{...}'` string cast to an array type could be parsed again for every row under a generic plan. [Lists and dicts](docs/advanced/raw-queries.md#lists-and-dicts)
 - An empty list, or one holding only `None`, binds without a type, so PostgreSQL takes its type from the query.
 - A dict binds as `jsonb`, and so does a list that cannot form one array, such as one that mixes kinds or holds lists or dicts. Both used to bind as text that was not always valid JSON.
 - A list that mixes `int` and `float` binds as `double precision[]` only when a double holds every `int` exactly, as it does up to 2**53. Otherwise it binds as `jsonb`, which keeps every digit.
 
 ### Raw SQL results as models
 
-- `execute_raw(sql, params, model=M)` validates each row as the Pydantic model `M` and returns `list[M]`, which type checkers infer. Values reach the model with their native types, such as `timedelta`, `datetime`, `Decimal` and `UUID`, as they do for model queries. A Sway table model maps `db_column` names to fields, and a Sway model ignores columns that are not its fields. A row that has all of the model's columns saves like a model from `filter()`; a row that lacks some loads the model as `.only()` does, so `save()` writes only the columns the row held. If a row does not validate, `execute_raw()` raises Pydantic's `ValidationError` after the statement has run. [Results as models](advanced/raw-queries.md#results-as-models)
+- `execute_raw(sql, params, model=M)` validates each row as the Pydantic model `M` and returns `list[M]`, which type checkers infer. Values reach the model with their native types, such as `timedelta`, `datetime`, `Decimal` and `UUID`, as they do for model queries. A Sway table model maps `db_column` names to fields, and a Sway model ignores columns that are not its fields. A row that has all of the model's columns saves like a model from `filter()`; a row that lacks some loads the model as `.only()` does, so `save()` writes only the columns the row held. If a row does not validate, `execute_raw()` raises Pydantic's `ValidationError` after the statement has run. [Results as models](docs/advanced/raw-queries.md#results-as-models)
 
 ### Fixes
 
@@ -125,7 +159,7 @@
 
 ## 1.2.1
 
-- Pool-level transaction timeouts are opt-in. `PoolSettings.transaction_timeout` now defaults to `None`. Set it to 300 seconds to retain the previous five-minute limit. [Pool-level transaction cleanup](guide/transactions.md#pool-level-transaction-cleanup)
+- Pool-level transaction timeouts are opt-in. `PoolSettings.transaction_timeout` now defaults to `None`. Set it to 300 seconds to retain the previous five-minute limit. [Pool-level transaction cleanup](docs/guide/transactions.md#pool-level-transaction-cleanup)
 
 ## 1.2.0
 
@@ -136,7 +170,7 @@
 
 ### PostgreSQL migrations
 
-- Set `EXTENSION_SCHEMA` in `sway_config.py` to install missing PostgreSQL extensions into a named schema. Existing migrations honor the setting and leave installed extensions in place. `apply_migrations()`, `rollback_migrations()`, `MigrationContext`, and `create_tables()` also accept `extension_schema=`. [Extension schema](guide/migrations.md#extension-schema)
+- Set `EXTENSION_SCHEMA` in `sway_config.py` to install missing PostgreSQL extensions into a named schema. Existing migrations honor the setting and leave installed extensions in place. `apply_migrations()`, `rollback_migrations()`, `MigrationContext`, and `create_tables()` also accept `extension_schema=`. [Extension schema](docs/guide/migrations.md#extension-schema)
 
 ### Typing
 
@@ -153,21 +187,21 @@
 ## 1.1.1
 
 - Restore SQLx parity for pool acquisition by bounding Psycopg connection attempts by default. A stalled handshake releases the pool worker so it can retry and grow the pool.
-- Add `PoolSettings.connect_timeout` and TCP keepalive defaults for pooled and notification connections. [Connection settings](guide/connections.md#connection-timeouts-and-tcp-keepalives)
+- Add `PoolSettings.connect_timeout` and TCP keepalive defaults for pooled and notification connections. [Connection settings](docs/guide/connections.md#connection-timeouts-and-tcp-keepalives)
 
 ## 1.1.0
 
 ### PostgreSQL driver
 
 - Sway executes PostgreSQL queries with Psycopg 3.3.9 or later and its native asynchronous connection pool. Psycopg also handles transactions, savepoints, and dedicated notification connections. The bundled SQLx driver was removed.
-- Install `sway-orm[binary]` for Psycopg with bundled libpq. Free-threaded Python uses `sway-orm` with system libpq. [Installation](getting-started/installation.md)
-- Rust compiles queries and plans migrations. The PyO3 extension supplies SQL, parameter types, and result metadata to the Python execution layer. [Internals](advanced/internals.md)
+- Install `sway-orm[binary]` for Psycopg with bundled libpq. Free-threaded Python uses `sway-orm` with system libpq. [Installation](docs/getting-started/installation.md)
+- Rust compiles queries and plans migrations. The PyO3 extension supplies SQL, parameter types, and result metadata to the Python execution layer. [Internals](docs/advanced/internals.md)
 
 ### Breaking changes
 
-- Async connections on Windows require a selector event loop. [Installation](getting-started/installation.md)
+- Async connections on Windows require a selector event loop. [Installation](docs/getting-started/installation.md)
 - Model queries and writes now start directly on the model class. Replace `User.objects.filter(...)`, `User.objects.get(...)`, and `User.objects.create(...)` with `User.filter(...)`, `User.get(...)`, and `User.create(...)`. Regenerate existing type stubs with `sway generate-stubs` after updating call sites.
-- Model fields and custom methods take precedence over query methods with the same name. For example, if `User` defines a `count` field, use `await User.query().count()` to count rows. [Model class methods](guide/queries.md#model-class-methods)
+- Model fields and custom methods take precedence over query methods with the same name. For example, if `User` defines a `count` field, use `await User.query().count()` to count rows. [Model class methods](docs/guide/queries.md#model-class-methods)
 
 ## 1.0.0
 

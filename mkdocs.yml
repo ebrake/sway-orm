@@ -83,7 +83,7 @@ nav:
     - Internals: advanced/internals.md
   - Cheatsheet: cheatsheet.md
   - FAQ: faq.md
-  - Changelog: changelog.md
+  - Changelog: https://github.com/ebrake/sway-orm/blob/main/CHANGELOG.md
 
 extra:
   version:

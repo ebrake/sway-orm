@@ -1,7 +1,6 @@
 """Render the changelog as a GitHub release body with absolute links.
 
-The changelog links to other documentation pages with relative paths so MkDocs
-can resolve them. GitHub resolves the same paths against the release page URL,
+GitHub resolves relative documentation links against the release page URL,
 so this script rewrites each one to the file at the release tag.
 """
 

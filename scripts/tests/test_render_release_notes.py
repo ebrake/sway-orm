@@ -25,21 +25,21 @@ class RenderReleaseNotesTests(unittest.TestCase):
         (root / "docs" / "guide").mkdir(parents=True)
         (root / "docs" / "guide" / "connections.md").write_text("# Connections\n")
         (root / "README.md").write_text("# Sway\n")
-        path = root / "docs" / "changelog.md"
+        path = root / "CHANGELOG.md"
         path.write_text(changelog)
         return path, root
 
     def test_relative_links_point_at_the_release_tag(self):
         path, root = self.repository(
-            "- [Settings](guide/connections.md#connection-timeouts)\n"
-            "- [Readme](../README.md)\n"
+            "- [Settings](docs/guide/connections.md#connection-timeouts)\n"
+            "- [Readme](README.md)\n"
             "- [Below](#100)\n"
         )
         self.assertEqual(
             renderer.render(path, "v1.2.3", root),
             f"- [Settings]({BLOB}docs/guide/connections.md#connection-timeouts)\n"
             f"- [Readme]({BLOB}README.md)\n"
-            f"- [Below]({BLOB}docs/changelog.md#100)\n",
+            f"- [Below]({BLOB}CHANGELOG.md#100)\n",
         )
 
     def test_absolute_links_are_unchanged(self):
@@ -48,7 +48,7 @@ class RenderReleaseNotesTests(unittest.TestCase):
         self.assertEqual(renderer.render(path, "v1.2.3", root), text)
 
     def test_missing_targets_fail(self):
-        path, root = self.repository("[Gone](guide/missing.md)\n")
+        path, root = self.repository("[Gone](docs/guide/missing.md)\n")
         with self.assertRaisesRegex(ValueError, "does not exist"):
             renderer.render(path, "v1.2.3", root)
 
@@ -58,7 +58,7 @@ class RenderReleaseNotesTests(unittest.TestCase):
             renderer.render(path, "v1.2.3", root)
 
     def test_project_changelog_has_no_relative_links_after_rendering(self):
-        rendered = renderer.render(renderer.ROOT / "docs" / "changelog.md", "v0.0.0")
+        rendered = renderer.render(renderer.ROOT / "CHANGELOG.md", "v0.0.0")
         for target in re.findall(r"\]\(([^)\s]+)\)", rendered):
             self.assertTrue(target.startswith(renderer.ABSOLUTE), target)
 

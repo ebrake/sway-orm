@@ -79,4 +79,4 @@ use `asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)`.
 - [Quick Start](quickstart.md) — Build your first app in 5 minutes
 - [First Project](first-project.md) — Complete tutorial with a real example
 - [Expressions](../guide/expressions.md) — Scalar annotations and atomic updates
-- [Changelog](../changelog.md) — Release and upgrade notes
+- [Changelog](https://github.com/ebrake/sway-orm/blob/main/CHANGELOG.md) — Release and upgrade notes

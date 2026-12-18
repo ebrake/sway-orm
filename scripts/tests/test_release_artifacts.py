@@ -87,7 +87,7 @@ class ReleaseArtifactTests(unittest.TestCase):
         for source in (False, True):
             for target in (
                 "../../README.md",
-                "../../docs/changelog.md",
+                "../../CHANGELOG.md",
                 "../../docs/guide/connections.md",
             ):
                 with (

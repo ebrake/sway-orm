@@ -85,7 +85,7 @@ asyncio.run(main())
 
 For managed schema changes, run `sway init`, `sway makemigrations`, and `sway migrate`. See the [documentation](https://github.com/ebrake/sway-orm/blob/main/docs/index.md), [connection guide](https://github.com/ebrake/sway-orm/blob/main/docs/guide/connections.md), and [contributor guide](https://github.com/ebrake/sway-orm/blob/main/.github/CONTRIBUTING.md).
 
-See the [1.1 upgrade notes](https://github.com/ebrake/sway-orm/blob/main/docs/changelog.md#110) for the model query API change.
+See the [1.1 upgrade notes](https://github.com/ebrake/sway-orm/blob/main/CHANGELOG.md#110) for the model query API change.
 
 ## License
 
