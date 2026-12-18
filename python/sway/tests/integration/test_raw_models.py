@@ -9,12 +9,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from sway import atomic, execute_raw
+from sway._msgpack import msgpack
 from sway.exceptions import ManagerError
 from sway.models.utils import _LoadedFieldsSet
 
@@ -65,6 +67,52 @@ async def test_values_keep_their_native_types(db):
         [row] = await execute_raw(VALUES_SQL, [UUID_A], model=Values, client=client)
         assert row == expected
         assert row.amount.as_tuple().exponent == -4
+
+
+async def test_raw_records_and_arrays_of_records_are_lists(db):
+    class Records(BaseModel):
+        model_config = ConfigDict(strict=True)
+        r: list[str]
+        rs: list[list[str]]
+
+    sql = "SELECT ROW(1,'a') AS r, ARRAY[ROW(2,'b')] AS rs"
+    expected = [{"r": ["1", "a"], "rs": [["2", "b"]]}]
+    assert await execute_raw(sql, client=BytesOnlyClient(db)) == expected
+    async with atomic(using=db.name) as tx:
+        for client in (db, tx, tx.transaction):
+            assert await execute_raw(sql, client=client) == expected
+            [row] = await execute_raw(sql, model=Records, client=client)
+            assert row.model_dump() == expected[0]
+
+
+async def test_raw_packs_only_the_request_and_executes_writes_once(db, monkeypatch):
+    class Record(BaseModel):
+        id: int
+        amount: Decimal
+
+    pack = Mock(wraps=msgpack.packb)
+    unpack = Mock(wraps=msgpack.unpackb)
+    monkeypatch.setattr(msgpack, "packb", pack)
+    monkeypatch.setattr(msgpack, "unpackb", unpack)
+    async with atomic(using=db.name) as tx:
+        for client in (db, tx, tx.transaction):
+            pack.reset_mock()
+            assert await execute_raw(
+                "SELECT 1.2300::numeric AS amount", client=client
+            ) == [{"amount": "1.2300"}]
+            assert await execute_raw(VALUES_SQL, [UUID_A], model=Values, client=client)
+            assert pack.call_count == 2
+            assert all(call.args[0]["op"] == "raw" for call in pack.call_args_list)
+
+        await execute_raw("CREATE TEMP TABLE raw_writes (id serial, amount numeric)", client=tx)
+        rows = await execute_raw(
+            "INSERT INTO raw_writes (amount) VALUES (1.23) RETURNING *",
+            client=tx,
+            model=Record,
+        )
+        assert rows == [Record(id=1, amount=Decimal("1.23"))]
+        assert await execute_raw("SELECT id FROM raw_writes", client=tx) == [{"id": 1}]
+        unpack.assert_not_called()
 
 
 async def test_db_columns_map_to_fields(aliased_db):

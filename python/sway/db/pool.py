@@ -231,6 +231,9 @@ class AsyncDatabase:
         result: ResultSet = await _execute_rows(self.name, self._pack_query(ir))
         return result
 
+    # Only the built-in backend also accepts raw statements that may write.
+    _execute_raw_rows = execute_rows
+
     def _pack_query(self, ir: dict[str, Any]) -> bytes:
         if not self._connected:
             raise RuntimeError(

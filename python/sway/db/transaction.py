@@ -92,7 +92,7 @@ lazy from sway.core import rollback_to_savepoint as _rollback_to_savepoint
 lazy from sway.core import rollback_transaction as _rollback_transaction
 lazy from sway.core._psycopg import execute_in_savepoint as _execute_in_savepoint
 lazy from sway.core.wrapper import DatabaseError
-lazy from sway.queries._result_set import fetch_result
+lazy from sway.queries._result_set import fetch_raw_result, fetch_result
 
 if TYPE_CHECKING:
     from sway.db.pool import AsyncDatabase
@@ -158,6 +158,9 @@ class AsyncTransaction:
     async def execute_rows(self, ir: dict[str, Any]) -> ResultSet:
         """Execute a SELECT on this transaction and return its decoded rows."""
         return await self._run(_execute_rows_in_transaction, ir)
+
+    # Only the built-in backend also accepts raw statements that may write.
+    _execute_raw_rows = execute_rows
 
     async def execute_in_savepoint(self, ir: dict[str, Any]) -> bytes:
         """Execute one statement in its own savepoint on this transaction."""
@@ -349,6 +352,9 @@ class AtomicTransactionContext:
     async def execute_rows(self, ir: dict[str, Any]) -> ResultSet:
 
         return await fetch_result(self.transaction, ir)
+
+    async def _execute_raw_rows(self, ir: dict[str, Any]) -> ResultSet:
+        return await fetch_raw_result(self.transaction, ir)
 
     def __getattr__(self, item: str) -> Any:
         return getattr(self.transaction, item)
