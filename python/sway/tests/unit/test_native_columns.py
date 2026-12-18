@@ -52,6 +52,38 @@ def test_typed_native_scalars_reuse_psycopg_rows(monkeypatch):
         assert result.column(i)[0] is value
 
 
+def test_utc_and_wire_text_keep_driver_tuples():
+    class AlreadyUTC(datetime):
+        def astimezone(self, tz=None):
+            pytest.fail("already UTC")
+
+    stamp = AlreadyUTC(2026, 1, 1, tzinfo=UTC)
+    rows = [(stamp, "text"), (None, None), ("infinity", "{a,b}")]
+    data = project([1184, 1043], rows, encodings={"v1": "wire"})
+    assert data[1] is rows and data[3] is None
+    assert PostgresResultSet(data).column(0) == [stamp, None, "infinity"]
+    assert driver._wire(stamp) == "2026-01-01T00:00:00+00:00"
+
+
+def test_utc_fast_path_checks_every_row_and_column():
+    stamp = datetime(2026, 1, 1, tzinfo=UTC)
+    offset = stamp.astimezone(timezone(timedelta(hours=2)))
+    other_zero = stamp.replace(tzinfo=timezone(timedelta(0), "other"))
+    rows = [(stamp, stamp), (stamp, offset), (None, other_zero)]
+    data = project([1184, 1184], rows)
+    values = PostgresResultSet(data).column(1)
+    assert values == [stamp] * 3
+    assert all(value.tzinfo is UTC for value in values)
+    assert rows[1][1] is offset
+
+    rows = [(stamp,), (other_zero,)]
+    data = project([1184], rows)
+    assert data[1] is not rows
+    values = PostgresResultSet(data).column(0)
+    assert values == [stamp, stamp]
+    assert all(value.tzinfo is UTC for value in values)
+
+
 def test_native_mixed_projection_matches_wire_and_preserves_scale():
     oids = [2950, 1700, 1184, 1185, 2951, 1182, 1007, 3802, 1187, 1700]
     stamp = datetime(2020, 1, 2, tzinfo=timezone(timedelta(hours=2)))
