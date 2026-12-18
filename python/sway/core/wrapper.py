@@ -77,7 +77,7 @@ lazy from ._psycopg import (
 lazy from ._psycopg import explain as explain_query
 
 # Expected ABI version - must match __abi_version__ in Rust module
-EXPECTED_ABI_VERSION = 9
+EXPECTED_ABI_VERSION = 10
 
 _REINSTALL_CORE = "Reinstall sway-orm, or run make build-core-dev in a source checkout."
 
@@ -93,6 +93,7 @@ _FUNCTIONS = (
     "serialize_bulk_update",
     "render_sql_debug",
     "prepare_postgres",
+    "_native_rows",
     "_split_join_rows",
     "_project_dicts",
     "_project_tuples",
@@ -192,6 +193,7 @@ migration_to_sql = _exports["migration_to_sql"]
 migration_validate_schema = _exports["migration_validate_schema"]
 migration_validate_extension_name = _exports["migration_validate_extension_name"]
 migration_infer_name = _exports["migration_infer_name"]
+_native_rows = _exports["_native_rows"]
 _split_join_rows = _exports["_split_join_rows"]
 _project_dicts = _exports["_project_dicts"]
 _project_tuples = _exports["_project_tuples"]

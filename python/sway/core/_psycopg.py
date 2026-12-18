@@ -597,17 +597,10 @@ def _result_kind(
     return _COLUMN_KINDS.get(oid)
 
 
-def _native_array(value: Any, *, utc: bool) -> Any:
-    if not isinstance(value, list):
-        return value
-    if any(isinstance(item, list) for item in value):
-        return None
-    if utc:
-        return [
-            item.astimezone(UTC) if isinstance(item, datetime) else item
-            for item in value
-        ]
-    return value
+def _wire_cell(
+    value: Any, spec: dict[str, Any] | None, encoding: str | None, oid: int
+) -> Any:
+    return _wire(_convert_value(value, spec, encoding, oid))
 
 
 def _native_rows(
@@ -616,13 +609,15 @@ def _native_rows(
     transforms: list[tuple[dict[str, Any] | None, str | None]],
     kinds: list[str | None],
     join_keys: set[int],
-) -> list[list[Any]]:
+) -> list[tuple[Any, ...] | list[Any]]:
     """Plan conversions once per projection. Clear tags only for final values."""
-    converted: list[int] = []
-    arrays: list[int] = []
+    converted = []
+    arrays = []
     utc: list[int] = []
     for i, (oid, (spec, encoding)) in enumerate(zip(oids, transforms, strict=True)):
         kind = kinds[i]
+        if encoding == "wire" and oid in _TEXT_OIDS and not _text_array(oid, spec):
+            continue
         if (
             oid in _PLAIN_OIDS
             and kind is None
@@ -638,31 +633,21 @@ def _native_rows(
             or kind != _COLUMN_KINDS.get(oid)
             or kind is None
         ):
-            converted.append(i)
+            converted.append(
+                (i, spec, encoding, oid, oid in _JSON_OIDS and kind is None)
+            )
         elif kind.endswith("[]"):
-            arrays.append(i)
+            arrays.append((i, oid == 1185))
             kinds[i] = None
         else:
             if oid == 1184:
                 utc.append(i)
             kinds[i] = None
 
-    # Joined rows must be mutable for any remaining tagged key columns.
-    data = [list(row) for row in rows]
-    for i in converted:
-        spec, encoding = transforms[i]
-        json_column = oids[i] in _JSON_OIDS and kinds[i] is None
-        for row in data:
-            value = row[i]
-            if not (json_column and isinstance(value, list)):
-                row[i] = _wire(_convert_value(value, spec, encoding, oids[i]))
-    for i in arrays:
-        for row in data:
-            row[i] = _native_array(row[i], utc=oids[i] == 1185)
-    for i in utc:
-        for row in data:
-            if isinstance(row[i], datetime):
-                row[i] = row[i].astimezone(UTC)
+    # Tagged columns are decoded in place by the result set after grouping.
+    data: list[tuple[Any, ...] | list[Any]] = wrapper._native_rows(
+        rows, converted, arrays, utc, any(kinds), _wire_cell
+    )
     return data
 
 

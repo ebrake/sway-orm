@@ -19,6 +19,7 @@ mod convert;
 mod errors;
 mod execute;
 mod migration;
+mod native;
 mod prefetch;
 mod q;
 mod serialize;
@@ -26,7 +27,7 @@ mod serialize;
 use pyo3::prelude::*;
 
 /// ABI version for compatibility checking
-const ABI_VERSION: u32 = 9;
+const ABI_VERSION: u32 = 10;
 
 /// Python module definition
 #[pymodule(name = "_sway_core", gil_used = false)]
@@ -49,6 +50,7 @@ fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     batch::register(m)?;
     #[cfg(feature = "bench-boundary")]
     m.add_function(wrap_pyfunction!(benchmark::prepare_fixture, m)?)?;
+    m.add_function(wrap_pyfunction!(native::native_rows, m)?)?;
 
     // Migration functions
     m.add_class::<migration::SchemaReplay>()?;

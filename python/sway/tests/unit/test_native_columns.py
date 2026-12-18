@@ -122,6 +122,53 @@ def test_wire_encoded_record_array_is_converted_once(native):
     assert data[1][0][0] == [["2", "b"]]
 
 
+def test_batch_copies_only_changed_rows_and_arrays(monkeypatch):
+    from unittest.mock import Mock
+
+    batch = Mock(wraps=driver.wrapper._native_rows)
+    monkeypatch.setattr(driver.wrapper, "_native_rows", batch)
+    utc = datetime(2026, 1, 1, tzinfo=UTC)
+    local = utc.astimezone(timezone(timedelta(hours=-7)))
+    day = date(2026, 1, 1)
+    stamps = [None, local]
+    matrix = [[day]]
+    rows = [
+        (utc, [utc, None, "infinity"], [day]),
+        (local, stamps, matrix),
+        (None, None, None),
+    ]
+    data = project([1184, 1185, 1182], rows)
+    batch.assert_called_once()
+    assert data[1][0] is rows[0]
+    assert data[1][2] is rows[2]
+    assert data[1][1][0].tzinfo is UTC
+    assert data[1][1][1] == [None, utc]
+    assert data[1][1][1][1].tzinfo is UTC
+    assert data[1][1][2] is None
+    assert stamps[1] is local and matrix == [[day]]
+
+
+def test_tuple_join_and_converted_row_share_the_first_related_object():
+    relation = {
+        "fields": ["id", "stamp"],
+        "prefix": "r",
+        "types": [None, None],
+        "wire_indices": [],
+        "pk_index": 0,
+    }
+    utc = datetime(2026, 1, 1, tzinfo=UTC)
+    local = utc.astimezone(timezone(timedelta(hours=2)))
+    rows = [(1, 5, utc), (2, 5, local), (3, None, None)]
+    data = project([20, 20, 1184], rows, relations=[relation])
+    result = PostgresResultSet(data)
+    assert result.column(0) == [1, 2, 3]
+    related_rows = result.relation("r")
+    assert related_rows is not None
+    _, related, refs = related_rows
+    assert refs == [0, 0, None]
+    assert related[0]["stamp"] is utc
+
+
 def test_tagged_join_key_uses_wire_equality():
     relation = {
         "fields": ["id", "uuid"],
