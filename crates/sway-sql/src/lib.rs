@@ -151,7 +151,7 @@ mod tests {
     use std::collections::HashMap;
     use sway_codec::{
         ColumnTypeSpec, ConflictAction, Filter, FilterNode, JoinColumn, JoinSpec, OnConflict,
-        Operation, QueryIR,
+        Operation, QueryIR, WriteValues,
     };
 
     fn rmpv_int(v: i64) -> rmpv::Value {
@@ -258,7 +258,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Insert,
             table: "posts".into(),
-            values: Some(HashMap::from([("status".into(), rmpv_str("draft"))])),
+            values: Some(WriteValues::from([("status".into(), rmpv_str("draft"))])),
             column_types: Some(HashMap::from([("status".into(), enum_spec())])),
             ..Default::default()
         };
@@ -791,7 +791,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Insert,
             table: "users".into(),
-            values: Some(HashMap::from([
+            values: Some(WriteValues::from([
                 ("id".into(), rmpv_int(1)),
                 ("name".into(), rmpv_str("Alice")),
             ])),
@@ -820,7 +820,7 @@ mod tests {
         let mut ir = QueryIR {
             op: Operation::Insert,
             table: "old".into(),
-            values: Some(HashMap::from([("name".into(), rmpv_str("Alice"))])),
+            values: Some(WriteValues::from([("name".into(), rmpv_str("Alice"))])),
             pk_column: Some("id".into()),
             on_conflict: Some(OnConflict {
                 columns: vec!["id".into()],
@@ -861,7 +861,7 @@ mod tests {
         QueryIR {
             op: Operation::Insert,
             table: "__sway_old".into(),
-            values: Some(HashMap::from([(
+            values: Some(WriteValues::from([(
                 "user\"email".into(),
                 rmpv_str("alice@example.com"),
             )])),
@@ -901,7 +901,7 @@ mod tests {
     #[test]
     fn test_on_conflict_select_validates_insert_shape() {
         let mut bulk = conflict_select_ir();
-        bulk.bulk_values = Some(vec![bulk.values.take().unwrap()]);
+        bulk.bulk_values = Some(vec![bulk.values.take().unwrap().into_iter().collect()]);
 
         let mut missing_column = conflict_select_ir();
         missing_column
@@ -948,7 +948,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Insert,
             table: "excluded".into(),
-            values: Some(HashMap::from([("name".into(), rmpv_str("Alice"))])),
+            values: Some(WriteValues::from([("name".into(), rmpv_str("Alice"))])),
             pk_column: Some("id".into()),
             on_conflict: Some(OnConflict {
                 columns: vec!["id".into()],
@@ -1025,7 +1025,7 @@ mod tests {
         let mut ir = QueryIR {
             op: Operation::Insert,
             table: "publishers".into(),
-            values: Some(row.clone()),
+            values: Some(row.clone().into_iter().collect()),
             returning: Some(false),
             ..Default::default()
         };
@@ -1078,7 +1078,7 @@ mod tests {
                 columns: vec!["id".into()],
                 action: ConflictAction::Update,
                 update_columns: Some(vec!["name".into()]),
-                update_values: Some(HashMap::from([("visits".into(), rmpv_int(0))])),
+                update_values: Some(WriteValues::from([("visits".into(), rmpv_int(0))])),
                 inserted_alias: None,
             }),
             ..Default::default()
@@ -1099,7 +1099,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Insert,
             table: "users".into(),
-            values: Some(HashMap::from([("id".into(), rmpv_int(1))])),
+            values: Some(WriteValues::from([("id".into(), rmpv_int(1))])),
             on_conflict: Some(OnConflict {
                 columns: vec!["id".into()],
                 action: ConflictAction::Update,
@@ -1145,7 +1145,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Insert,
             table: "users".into(),
-            values: Some(HashMap::from([("name".into(), rmpv_str("Alice"))])),
+            values: Some(WriteValues::from([("name".into(), rmpv_str("Alice"))])),
             on_conflict: Some(OnConflict {
                 columns: vec!["id".into()],
                 action: ConflictAction::Update,
@@ -1167,7 +1167,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Insert,
             table: "users".into(),
-            values: Some(HashMap::from([("id".into(), rmpv_int(1))])),
+            values: Some(WriteValues::from([("id".into(), rmpv_int(1))])),
             on_conflict: Some(OnConflict {
                 columns: vec!["id".into()],
                 action: ConflictAction::Nothing,
@@ -1190,7 +1190,7 @@ mod tests {
         let mut ir = QueryIR {
             op: Operation::Insert,
             table: "users".into(),
-            values: Some(HashMap::from([
+            values: Some(WriteValues::from([
                 ("id".into(), rmpv_int(1)),
                 ("name".into(), rmpv_str("Alice")),
             ])),
@@ -1198,7 +1198,7 @@ mod tests {
                 columns: vec!["id".into()],
                 action: ConflictAction::Update,
                 update_columns: Some(vec!["name".into()]),
-                update_values: Some(HashMap::from([("visits".into(), rmpv_int(0))])),
+                update_values: Some(WriteValues::from([("visits".into(), rmpv_int(0))])),
                 inserted_alias: None,
             }),
             ..Default::default()
@@ -1224,7 +1224,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Insert,
             table: "users".into(),
-            values: Some(HashMap::from([(
+            values: Some(WriteValues::from([(
                 "email".into(),
                 rmpv_str("test@example.com"),
             )])),
@@ -1342,20 +1342,20 @@ mod tests {
             QueryIR {
                 op: Operation::Insert,
                 table: "t".into(),
-                values: Some(HashMap::from([("name".into(), rmpv_str("a"))])),
+                values: Some(WriteValues::from([("name".into(), rmpv_str("a"))])),
                 pk_column: Some("id".into()),
                 ..Default::default()
             },
             QueryIR {
                 op: Operation::Insert,
                 table: "t".into(),
-                values: Some(HashMap::from([("name".into(), rmpv_str("a"))])),
+                values: Some(WriteValues::from([("name".into(), rmpv_str("a"))])),
                 ..Default::default()
             },
             QueryIR {
                 op: Operation::Update,
                 table: "t".into(),
-                values: Some(HashMap::from([("name".into(), rmpv_str("a"))])),
+                values: Some(WriteValues::from([("name".into(), rmpv_str("a"))])),
                 filter_tree: Some(filter_cond("id", "=", rmpv_int(1))),
                 ..Default::default()
             },
@@ -1495,7 +1495,7 @@ mod tests {
         QueryIR {
             op: Operation::Update,
             table: "prices".into(),
-            values: Some(HashMap::from([("amount".into(), rmpv_str("2.50"))])),
+            values: Some(WriteValues::from([("amount".into(), rmpv_str("2.50"))])),
             filter_tree: Some(filter_cond("id", "=", rmpv_int(1))),
             column_types,
             bind_types: Some(HashMap::from([(
@@ -1613,7 +1613,7 @@ mod tests {
         let ir = QueryIR {
             op: Operation::Update,
             table: "prices".into(),
-            values: Some(HashMap::from([("amount".into(), wrapper)])),
+            values: Some(WriteValues::from([("amount".into(), wrapper)])),
             filter_tree: Some(filter_cond("id", "=", rmpv_int(1))),
             bind_types: Some(HashMap::from([(
                 "amount".into(),

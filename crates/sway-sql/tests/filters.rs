@@ -7,7 +7,7 @@ use rust_decimal::Decimal;
 use sea_query::Value;
 use sway_codec::{
     Aggregate, AggregateOp, Annotation, ColumnTypeSpec, Filter, FilterNode, JoinColumn, JoinSpec,
-    LockType, Operation, QueryIR, ScalarExpr,
+    LockType, Operation, QueryIR, ScalarExpr, WriteValues,
 };
 use sway_sql::{build_sql, Dialect, QueryError};
 
@@ -1201,7 +1201,7 @@ fn qualified_filters_render_table_and_column() {
     for op in [Operation::Select, Operation::Update, Operation::Delete] {
         ir.op = op;
         if ir.op == Operation::Update {
-            ir.values = Some(HashMap::from([("views".into(), 5.into())]));
+            ir.values = Some(WriteValues::from([("views".into(), 5.into())]));
         }
         let (sql, _) = build_sql(&ir, Dialect::Postgres).unwrap();
         assert!(sql.contains(r#"WHERE "posts"."id" = $"#), "{sql}");
@@ -1348,7 +1348,7 @@ fn joined_mutations_select_keys_and_bind_the_joined_filter() {
             ..Default::default()
         };
         if ir.op == Operation::Update {
-            ir.values = Some(HashMap::from([("views".into(), 5.into())]));
+            ir.values = Some(WriteValues::from([("views".into(), 5.into())]));
         }
         let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();
         assert!(

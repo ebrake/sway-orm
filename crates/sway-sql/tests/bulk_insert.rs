@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use sea_query::{ArrayType, Value};
-use sway_codec::{ColumnTypeSpec, ConflictAction, OnConflict, Operation, QueryIR};
+use sway_codec::{ColumnTypeSpec, ConflictAction, OnConflict, Operation, QueryIR, WriteValues};
 use sway_sql::{build_sql, Dialect};
 
 type Row = HashMap<String, rmpv::Value>;
@@ -114,7 +114,7 @@ fn conflict_update_follows_the_arrays() {
         columns: vec!["id".into()],
         action: ConflictAction::Update,
         update_columns: Some(vec!["name".into()]),
-        update_values: Some(HashMap::from([("visits".into(), 0.into())])),
+        update_values: Some(WriteValues::from([("visits".into(), 0.into())])),
         inserted_alias: None,
     });
     let (sql, params) = build_sql(&ir, Dialect::Postgres).unwrap();

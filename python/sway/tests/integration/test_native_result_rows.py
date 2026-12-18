@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Literal
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -12,7 +13,8 @@ from pydantic import BeforeValidator, Json, field_validator, model_validator
 from pydantic_core import core_schema
 
 from sway import Avg, Field, Max, Min, Model, Sum, atomic
-from sway.core.ir import build_delete_ir
+from sway._msgpack import msgpack
+from sway.core.ir import build_delete_ir, build_raw_sql_ir
 from sway.core.types import TYPE_REGISTRY, TypeDescriptor
 from sway.db import AsyncTransaction
 from sway.models.registry import register_table
@@ -20,6 +22,24 @@ from sway.queries._result_set import fetch_result
 from sway.queries.raw import execute_raw
 
 from .conftest import AllTypes
+
+
+@pytest.mark.asyncio
+async def test_native_execution_packs_once_without_python_decode(db, monkeypatch):
+    query = build_raw_sql_ir(sql="SELECT $1::bigint AS n", params=[42])
+    pack = Mock(wraps=msgpack.packb)
+    unpack = Mock(wraps=msgpack.unpackb)
+    monkeypatch.setattr(msgpack, "packb", pack)
+    monkeypatch.setattr(msgpack, "unpackb", unpack)
+
+    async with atomic(using=db.name) as tx:
+        for client in (db, tx):
+            pack.reset_mock()
+            rows = await client.execute_rows(query)
+            assert rows.column(0) == [42]
+            assert pack.call_count == 1
+            assert pack.call_args.args[0] is query
+            unpack.assert_not_called()
 
 
 class BytesOnlyClient:

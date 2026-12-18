@@ -301,6 +301,10 @@ pub enum ConflictAction {
     Select,
 }
 
+/// Assignments in the order supplied by the caller. This order determines
+/// both the prepared statement text and the positions of its parameters.
+pub type WriteValues = indexmap::IndexMap<String, rmpv::Value>;
+
 /// ON CONFLICT specification for UPSERT
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OnConflict {
@@ -313,7 +317,7 @@ pub struct OnConflict {
     pub update_columns: Option<Vec<String>>,
     /// Update values (only for action=Update)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub update_values: Option<std::collections::HashMap<String, rmpv::Value>>,
+    pub update_values: Option<WriteValues>,
     /// Name of a boolean RETURNING column that is true when the row was inserted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inserted_alias: Option<String>,
@@ -440,7 +444,7 @@ pub struct QueryIR {
 
     // Single row values (for simple INSERT/UPDATE)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub values: Option<HashMap<String, rmpv::Value>>,
+    pub values: Option<WriteValues>,
 
     // Bulk values (for bulk INSERT)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -660,6 +664,71 @@ impl QueryIR {
             ir.union_tail[index].1 = branch;
         }
         Some(ir)
+    }
+
+    /// Match Python MessagePack's strict_map_key for execution. Structural
+    /// fields already have string keys, but parameters can contain arbitrary
+    /// nested maps. Validate those before JSON binding can stringify a key.
+    #[must_use]
+    pub fn has_valid_map_keys(&self) -> bool {
+        fn valid(value: &rmpv::Value) -> bool {
+            match value {
+                rmpv::Value::Map(pairs) => pairs.iter().all(|(key, item)| {
+                    matches!(key, rmpv::Value::String(_) | rmpv::Value::Binary(_)) && valid(item)
+                }),
+                rmpv::Value::Array(items) => items.iter().all(valid),
+                _ => true,
+            }
+        }
+        fn filter(node: &FilterNode) -> bool {
+            match node {
+                FilterNode::Condition(condition) => valid(&condition.value),
+                FilterNode::And { conditions } | FilterNode::Or { conditions } => {
+                    conditions.iter().all(filter)
+                }
+                FilterNode::Not { condition } => filter(condition),
+            }
+        }
+        fn scalar(expr: &ScalarExpr) -> bool {
+            match expr {
+                ScalarExpr::Value { value, .. } => valid(value),
+                ScalarExpr::Op { lhs, rhs, .. } => scalar(lhs) && scalar(rhs),
+                ScalarExpr::Neg { expr } => scalar(expr),
+                ScalarExpr::Func { args, .. } => args.iter().all(scalar),
+                ScalarExpr::Column { .. } | ScalarExpr::Raw { .. } => true,
+            }
+        }
+        self.params.iter().flatten().all(valid)
+            && self
+                .values
+                .as_ref()
+                .is_none_or(|row| row.values().all(valid))
+            && self
+                .on_conflict
+                .as_ref()
+                .and_then(|c| c.update_values.as_ref())
+                .is_none_or(|row| row.values().all(valid))
+            && self
+                .bulk_values
+                .iter()
+                .flatten()
+                .all(|row| row.values().all(valid))
+            && self.bulk_update.as_ref().is_none_or(|bulk| {
+                bulk.rows
+                    .iter()
+                    .all(|row| row.filters.values().chain(row.values.values()).all(valid))
+            })
+            && self.filter_tree.as_ref().is_none_or(filter)
+            && self.having.as_ref().is_none_or(filter)
+            && self.annotations.iter().flatten().all(|a| scalar(&a.expr))
+            && self
+                .union_query
+                .as_deref()
+                .is_none_or(Self::has_valid_map_keys)
+            && self
+                .union_tail
+                .iter()
+                .all(|(_, branch)| branch.has_valid_map_keys())
     }
 
     /// Parse IR from MessagePack bytes

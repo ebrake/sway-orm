@@ -52,6 +52,11 @@ from sway.models.lookups import _build_lookup_conditions, _resolve_lookup
 if TYPE_CHECKING:
     from sway.models.base import Model
 
+# Bound expansion before packing. The SQL builder enforces the same limits
+# across the complete WHERE or HAVING, including multiple Q expressions.
+_MAX_FILTER_CONDITIONS = 16_384
+_MAX_FILTER_DEPTH = 32
+
 
 class Q:
     """
@@ -207,37 +212,10 @@ class Q:
         Returns:
             FilterNode dict or None if empty
         """
-        # Check if this is a combined Q with operations
-        op = getattr(self, "_op", None)
-        children = getattr(self, "_children", None)
+        if self._op is None:
+            return self._ensure_node(model_class, query)
 
-        if op and children:
-            # Recursively resolve children
-            child_nodes: list[FilterNode] = []
-            for child in children:
-                node = child.to_filter_node(model_class, query)
-                if node is not None:
-                    child_nodes.append(node)
-
-            if not child_nodes:
-                return None
-
-            if op == "and":
-                if len(child_nodes) == 1:
-                    return child_nodes[0]
-                return filter_and(*child_nodes)
-            elif op == "or":
-                if len(child_nodes) < 2:
-                    # OR requires at least 2 conditions, return single or None
-                    return child_nodes[0] if child_nodes else None
-                return filter_or(*child_nodes)
-            elif op == "not":
-                if not child_nodes:
-                    return None
-                return filter_not(child_nodes[0])
-
-        # Leaf Q expression
-        return self._ensure_node(model_class, query)
+        return _FilterResolver(model_class, query).resolve(self, 0)
 
     def __repr__(self) -> str:
         op = getattr(self, "_op", None)
@@ -252,6 +230,49 @@ class Q:
             return f"Q({self._node})"
         else:
             return f"Q({', '.join(f'{k}={v!r}' for k, v in self._kwargs.items())})"
+
+
+class _FilterResolver:
+    def __init__(self, model_class: type[Model], query: Any) -> None:
+        self.model_class = model_class
+        self.query = query
+        self.leaves = 0
+
+    def resolve(self, expr: Q, depth: int) -> FilterNode | None:
+        if depth > _MAX_FILTER_DEPTH:
+            raise ValueError(
+                f"Filters allow at most {_MAX_FILTER_DEPTH} nested boolean groups"
+            )
+        op = expr._op
+        if op is None:
+            node = expr._ensure_node(self.model_class, self.query)
+            if node is not None:
+                self.leaves += 1
+                if self.leaves > _MAX_FILTER_CONDITIONS:
+                    raise ValueError(
+                        f"Filters allow at most {_MAX_FILTER_CONDITIONS} conditions. "
+                        "Use __in for lists of values."
+                    )
+            return node
+        if op == "not":
+            node = self.resolve(expr._children[0], depth + 1)
+            return filter_not(node) if node is not None else None
+
+        # A chain built with | or & can be thousands of nodes deep. Walk
+        # runs of the same operator iteratively, resolving left to right.
+        pending = list(reversed(expr._children))
+        nodes: list[FilterNode] = []
+        while pending:
+            child = pending.pop()
+            if child._op == op:
+                pending.extend(reversed(child._children))
+                continue
+            node = self.resolve(child, depth + 1)
+            if node is not None:
+                nodes.append(node)
+        if len(nodes) < 2:
+            return nodes[0] if nodes else None
+        return filter_and(*nodes) if op == "and" else filter_or(*nodes)
 
 
 __all__ = ["Q"]

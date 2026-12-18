@@ -9,13 +9,13 @@ use crate::convert::{json_to_py, values_to_py, values_to_py_tagged};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString, PyTuple};
-use sway_codec::{AggregateOp, ColumnTypeSpec, DestinationKind, QueryIR};
+use sway_codec::{AggregateOp, ColumnTypeSpec, DestinationKind, Operation, QueryIR};
 use sway_sql::utils::identifier::{grouped_projection, output_label, resolve_column};
 use sway_sql::utils::{
     value::{scalar_preserves_text, scalar_result_spec},
     ExprTypes,
 };
-use sway_sql::{build_sql, Dialect};
+use sway_sql::{build_sql, required_server_version, Dialect};
 
 /// Decode and validate a msgpack IR for SQL generation and execution.
 fn decode_ir(bytes: &[u8]) -> PyResult<QueryIR> {
@@ -420,21 +420,18 @@ pub(crate) fn render_sql_debug<'py>(
 ) -> PyResult<Bound<'py, PyTuple>> {
     let ir_data = ir_bytes.as_bytes();
 
-    let ir = decode_ir(ir_data)?;
-
-    // Parse dialect name (default to Postgres)
-    let dialect = match dialect_name {
-        Some("postgres" | "postgresql") => Dialect::Postgres,
-        None => Dialect::Postgres, // Default
-        Some(other) => {
-            return Err(PyErr::new::<PyValueError, _>(format!(
-                "Unknown dialect '{other}'. Use 'postgres'"
-            )))
-        }
-    };
-
-    let (sql, params) =
-        build_sql(&ir, dialect).map_err(|e| PyErr::new::<PyRuntimeError, _>(e.to_string()))?;
+    let (sql, params) = py.detach(|| {
+        let ir = decode_ir(ir_data)?;
+        let dialect = match dialect_name {
+            Some("postgres" | "postgresql") | None => Dialect::Postgres,
+            Some(other) => {
+                return Err(PyValueError::new_err(format!(
+                    "Unknown dialect '{other}'. Use 'postgres'"
+                )))
+            }
+        };
+        build_sql(&ir, dialect).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    })?;
 
     let sql_obj = PyString::new(py, &sql);
     let params_obj = if with_types {
@@ -451,10 +448,43 @@ pub(crate) fn prepare_postgres<'py>(
     py: Python<'py>,
     ir_bytes: &Bound<'py, PyBytes>,
 ) -> PyResult<Bound<'py, PyTuple>> {
-    let ir = decode_ir(ir_bytes.as_bytes())?;
-    let (sql, params) = build_sql(&ir, Dialect::Postgres)
-        .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
-    let encodings: HashMap<_, _> = result_encodings(&ir)
+    // PyBytes is immutable and stays alive until the detached work finishes.
+    let ir_data = ir_bytes.as_bytes();
+    let (sql, params, metadata) = py.detach(|| {
+        let ir = decode_ir(ir_data)?;
+        if !ir.has_valid_map_keys() {
+            return Err(PyValueError::new_err(
+                "Non-string, non-bytes type is not allowed for map key",
+            ));
+        }
+        let (sql, params) = build_sql(&ir, Dialect::Postgres)
+            .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+        Ok::<_, PyErr>((sql, params, execution_metadata(&ir)))
+    })?;
+    PyTuple::new(
+        py,
+        [
+            PyString::new(py, &sql).into_any(),
+            values_to_py_tagged(py, &params)?,
+            json_to_py(py, &metadata)?.into_bound(py),
+        ],
+    )
+}
+
+/// Supply the backend's execution flags alongside the projection metadata so
+/// Python doesn't have to unpack the query a second time.
+fn execution_metadata(ir: &QueryIR) -> serde_json::Value {
+    if !matches!(ir.op, Operation::Select | Operation::Raw) {
+        let returning = ir.returning.unwrap_or(false);
+        return serde_json::json!({
+            "op": ir.op,
+            "returning": returning,
+            "has_pk": ir.pk_column.as_ref().is_some_and(|name| !name.is_empty()),
+            "required_server_version": required_server_version(ir),
+            "types": ir.column_types.as_ref().filter(|_| returning),
+        });
+    }
+    let encodings: HashMap<_, _> = result_encodings(ir)
         .into_iter()
         .map(|(label, encoding)| {
             let name = match encoding {
@@ -468,7 +498,7 @@ pub(crate) fn prepare_postgres<'py>(
             (label, name)
         })
         .collect();
-    let relations: Vec<_> = relations_for(&ir)
+    let relations: Vec<_> = relations_for(ir)
         .unwrap_or_default()
         .into_iter()
         .map(|relation| {
@@ -481,22 +511,16 @@ pub(crate) fn prepare_postgres<'py>(
             })
         })
         .collect();
-    let metadata = serde_json::json!({
-        "types": decode_column_types(&ir),
+    serde_json::json!({
+        "op": ir.op,
+        "result_kinds": ir.result_kinds.unwrap_or(false),
+        "required_server_version": required_server_version(ir),
+        "types": decode_column_types(ir),
         "encodings": encodings,
         "relations": relations,
-    });
-    PyTuple::new(
-        py,
-        [
-            PyString::new(py, &sql).into_any(),
-            values_to_py_tagged(py, &params)?,
-            json_to_py(py, &metadata)?.into_bound(py),
-        ],
-    )
+    })
 }
 
-/// Run EXPLAIN (ANALYZE) on a query, return plan as JSON or text → Coroutine.
 #[cfg(test)]
 mod tests {
     use super::{decode_column_types, relations_for, result_encodings, ResultEncoding};

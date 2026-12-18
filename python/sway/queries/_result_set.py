@@ -93,6 +93,7 @@ def _valid_raw_envelope(data: Any, *, columnar: bool) -> bool:
 
 class MsgpackResultSet:
     def __init__(self, data: Any, *, strict_raw: bool = False) -> None:
+        self._relation_cache: dict[str, RelationResult] = {}
         self.legacy_rows: list[dict[str, Any]] | None = None
         result = _unpack_result(data)
         if strict_raw and not _valid_raw_envelope(data, columnar=result is not None):
@@ -143,6 +144,9 @@ class MsgpackResultSet:
         return values
 
     def relation(self, prefix: str) -> RelationResult | None:
+        # A nested join can revisit its parent once for each child.
+        if prefix in self._relation_cache:
+            return self._relation_cache[prefix]
         if self._relations is None or (relation := self._relations.get(prefix)) is None:
             return None
         columns, data, refs = relation["columns"], relation["data"], relation["refs"]
@@ -150,11 +154,13 @@ class MsgpackResultSet:
         values = list(data.values())
         if (kinds := relation.get("kinds")) is not None and values:
             convert_rows(values, kinds, standard_tz=True)
-        return (
+        result: RelationResult = (
             columns,
             [dict(zip(columns, row)) for row in values],
             [positions.get(pk) if pk is not None else None for pk in refs],
         )
+        self._relation_cache[prefix] = result
+        return result
 
     def _convert_rows(self) -> None:
         if self._kinds is not None and self._rows:

@@ -139,12 +139,17 @@ settings = PoolSettings(
     max_lifetime=1800.0,          # Max connection age (seconds)
 
     # Health check
-    ping_before_acquire=True,     # Ping before using connection
+    ping_before_acquire=True,     # Ping before using connection (default)
 
     # Transaction cleanup
     transaction_timeout=None,     # No pool-level transaction age limit
 )
 ```
+
+By default, the pool pings each connection before handing it out and replaces
+stale connections. Setting `ping_before_acquire=False` saves one network round
+trip per checkout, but if a proxy or the server closes an idle connection,
+the first statement on it can fail.
 
 Set `transaction_timeout` to a duration in seconds or a `timedelta` to enable
 [automatic rollback of long-running transactions](transactions.md#pool-level-transaction-cleanup).

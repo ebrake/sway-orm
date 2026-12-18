@@ -2,7 +2,7 @@
 
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyType};
 use sea_query::Value as QueryValue;
 use serde_json::Value as JsonValue;
 
@@ -64,15 +64,25 @@ pub(crate) fn values_to_py_tagged<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     let list = PyList::empty(py);
     for value in values {
-        list.append(value_to_py_tagged(py, value)?)?;
+        if let QueryValue::Array(kind, items) = value {
+            // PostgreSQL arrays carry one element type. Only materialize the
+            // scalar payloads, without allocating a Python tag and tuple for each.
+            let elements = items
+                .as_ref()
+                .map(|items| PyList::new(py, items.iter().map(|item| tagged_scalar(py, item).1)))
+                .transpose()?;
+            list.append(("Array", (format!("{kind:?}"), elements)))?;
+        } else {
+            list.append(tagged_scalar(py, value))?;
+        }
     }
     Ok(list.into_any())
 }
 
-/// Convert a single sea_query `Value` to a Python (type_tag, value) tuple.
+/// Keep the tag in Rust until the outer parameter is built.
 #[allow(unreachable_patterns)]
-fn value_to_py_tagged<'py>(py: Python<'py>, value: &QueryValue) -> PyResult<Bound<'py, PyTuple>> {
-    let (tag, val): (&str, Py<PyAny>) = match value {
+fn tagged_scalar(py: Python<'_>, value: &QueryValue) -> (&'static str, Py<PyAny>) {
+    match value {
         QueryValue::Bool(Some(v)) => ("Bool", PyBool::new(py, *v).to_owned().unbind().into_any()),
         QueryValue::Bool(None) => ("Bool", py.None()),
         QueryValue::TinyInt(Some(v)) => (
@@ -170,46 +180,6 @@ fn value_to_py_tagged<'py>(py: Python<'py>, value: &QueryValue) -> PyResult<Boun
             PyString::new(py, &t.to_string()).unbind().into_any(),
         ),
         QueryValue::ChronoTime(None) => ("ChronoTime", py.None()),
-        QueryValue::Array(arr_type, Some(vals)) => {
-            let inner = PyList::empty(py);
-            for v in vals.iter() {
-                let (_, py_val) = value_to_py_tagged(py, v).map_or_else(
-                    |_| ("Unknown".to_string(), py.None()),
-                    |t| {
-                        let tag: String = t.get_item(0).unwrap().extract().unwrap();
-                        let val: Py<PyAny> = t.get_item(1).unwrap().unbind();
-                        (tag, val)
-                    },
-                );
-                inner.append(py_val).ok();
-            }
-            (
-                "Array",
-                PyTuple::new(
-                    py,
-                    &[
-                        PyString::new(py, &format!("{arr_type:?}")).into_any(),
-                        inner.into_any(),
-                    ],
-                )
-                .unwrap()
-                .unbind()
-                .into_any(),
-            )
-        }
-        QueryValue::Array(arr_type, None) => (
-            "Array",
-            PyTuple::new(
-                py,
-                &[
-                    PyString::new(py, &format!("{arr_type:?}")).into_any(),
-                    py.None().into_bound(py).into_any(),
-                ],
-            )
-            .unwrap()
-            .unbind()
-            .into_any(),
-        ),
         other => {
             let repr = format!("{other:?}");
             let tag = repr.split('(').next().unwrap_or("Unknown");
@@ -220,14 +190,7 @@ fn value_to_py_tagged<'py>(py: Python<'py>, value: &QueryValue) -> PyResult<Boun
                     .into_any(),
             )
         }
-    };
-    PyTuple::new(
-        py,
-        &[
-            PyString::new(py, tag).into_any(),
-            val.into_bound(py).into_any(),
-        ],
-    )
+    }
 }
 
 pub(crate) static UUID_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
