@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast
 
 from sway._msgpack import msgpack
 from sway.db.pool import _msgpack_encoder
-from sway.queries.base import SupportsExecute, _resolve_pool_name
+from sway.queries.base import SupportsExecute, _query_transaction, _resolve_pool_name
 lazy from sway.core.wrapper import explain_query, render_sql_debug
 
 if TYPE_CHECKING:
@@ -103,13 +103,26 @@ class DebugMixin(Generic[TModel]):
         """
 
         async def runner() -> str:
-            # Resolve pool name from using/client
-            pool_name = _resolve_pool_name(using, client)
-
             query_ir = self.to_ir()
-            ir_bytes = cast(bytes, msgpack.packb(query_ir, default=_msgpack_encoder))
+            transaction = _query_transaction(using, client)
+            if transaction is not None:
 
-            # Call Rust explain function
+                async def explain_in_transaction(
+                    pool: str, tx_id: int, payload: bytes
+                ) -> str:
+                    plan: str = await explain_query(
+                        pool,
+                        payload,
+                        analyze=analyze,
+                        format=format,
+                        io=io,
+                        tx_id=tx_id,
+                    )
+                    return plan
+
+                return await transaction._run(explain_in_transaction, query_ir)
+            pool_name = _resolve_pool_name(using, client)
+            ir_bytes = cast(bytes, msgpack.packb(query_ir, default=_msgpack_encoder))
             plan: str = await explain_query(
                 pool_name, ir_bytes, analyze=analyze, format=format, io=io
             )

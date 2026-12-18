@@ -1,14 +1,18 @@
 """Query behavior that depends on PostgreSQL evaluation and transaction state."""
 
+import asyncio
 import itertools
 import json
+from typing import Any
 
+import psycopg
 import pytest
 
 from sway import Count, Field, Model, Q, RawSQL, atomic
+from sway.core.wrapper import DatabaseError
 from sway.queries import execute_raw
 
-from .conftest import Author, Comment, Post
+from .conftest import Author, Comment, Post, Tag
 
 pytestmark = pytest.mark.asyncio
 
@@ -296,3 +300,66 @@ async def test_iexact_uses_declared_turkish_collation(db):
     await execute_raw("INSERT INTO turkish_labels VALUES (1, 'I')", using=db.name)
     rows = await TurkishLabel.filter(name__iexact="I").all(using=db.name)
     assert [row.id for row in rows] == [1]
+
+
+async def test_explain_sees_uncommitted_rows(db):
+    async with atomic(using=db.name) as tx:
+        await Tag.create(name="uncommitted", using=db.name)
+        query = Tag.filter(name="uncommitted")
+        implicit: Any = await query.explain(analyze=True, format="json", using=db.name)
+        explicit: Any = await query.explain(analyze=True, format="json", client=tx)
+        pooled: Any = await query.explain(analyze=True, format="json", client=db)
+        assert pooled[0]["Plan"]["Actual Rows"] == 0
+        assert implicit[0]["Plan"]["Actual Rows"] == 1
+        assert explicit[0]["Plan"]["Actual Rows"] == 1
+
+
+async def test_explain_failure_keeps_transaction_usable(db):
+    kept = Tag.filter(name="kept")
+    failing = kept.annotate(boom=RawSQL("1 / (id - id)"))
+    async with atomic(using=db.name) as tx:
+        await Tag.create(name="kept", using=db.name)
+        with pytest.raises(DatabaseError, match="division by zero"):
+            await failing.explain(analyze=True, using=db.name)
+        with pytest.raises(DatabaseError, match="division by zero"):
+            await failing.explain(analyze=True, client=tx)
+        async with atomic(using=db.name):
+            with pytest.raises(DatabaseError, match="division by zero"):
+                await failing.explain(analyze=True, using=db.name)
+            assert await kept.count(using=db.name) == 1
+        assert await kept.count(using=db.name) == 1
+    assert await kept.count(using=db.name) == 1
+
+
+async def test_cancelled_explain_rolls_back_its_writes(db, monkeypatch):
+    await execute_raw("CREATE TABLE explain_writes (id integer)", using=db.name)
+    await execute_raw(
+        "CREATE FUNCTION explain_write() RETURNS integer LANGUAGE sql "
+        "AS 'INSERT INTO explain_writes VALUES (1) RETURNING 1'",
+        using=db.name,
+    )
+    undo_started, release = asyncio.Event(), asyncio.Event()
+    execute = psycopg.AsyncConnection.execute
+
+    async def delayed_undo(self, query, *args, **kwargs):
+        if str(query).startswith("ROLLBACK TO SAVEPOINT sway_explain"):
+            undo_started.set()
+            await release.wait()
+        return await execute(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "execute", delayed_undo)
+    explained = Tag.filter(name="explained")
+    writing = explained.annotate(written=RawSQL("explain_write()"))
+    async with atomic(using=db.name) as tx:
+        await Tag.create(name="explained", using=db.name)
+        task = asyncio.create_task(writing.explain(analyze=True, client=tx))
+        await undo_started.wait()
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert await explained.count(using=db.name) == 1
+    writes = await execute_raw("SELECT count(*) AS n FROM explain_writes", using=db.name)
+    assert writes == [{"n": 0}]

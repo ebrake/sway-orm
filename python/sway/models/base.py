@@ -1359,7 +1359,11 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                         if isinstance(element_type, str):
                             target_name = element_type
                         elif isinstance(element_type, type):
-                            target_name = element_type.__name__
+                            target_name = (
+                                f"{element_type.__module__}.{element_type.__qualname__}"
+                                if db_m2m
+                                else element_type.__name__
+                            )
 
                 if target_name:
                     if db_reverse_fk:

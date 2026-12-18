@@ -340,6 +340,8 @@ plan = await User.filter(age__gte=18).explain(analyze=True)
 results = await execute_raw("EXPLAIN ANALYZE SELECT * FROM users WHERE age >= 18")
 ```
 
+Inside `atomic()`, or with `client=` set to a transaction, `explain()` runs on that transaction's connection, so the plan counts its uncommitted rows. Sway wraps the `EXPLAIN` in a savepoint and always rolls it back: a failed `explain()` leaves the transaction usable, and with `analyze=True` its writes are rolled back and its row locks released. A cancelled `explain()` still finishes that rollback. If the rollback fails, the transaction rolls back instead of committing and raises `DatabaseError`. Pass `client=` a database to plan outside the transaction.
+
 ## Best Practices
 
 ### 1. Prefer ORM When Possible

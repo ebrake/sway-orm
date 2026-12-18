@@ -58,7 +58,11 @@ from sway.core import wrapper as _core
 from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY
 from sway.db.pool import AsyncDatabase
 from sway.db.registry import get_connection
-from sway.db.transaction import AsyncTransaction, get_active_transaction
+from sway.db.transaction import (
+    AsyncTransaction,
+    AtomicTransactionContext,
+    get_active_transaction,
+)
 from sway.exceptions import (
     CheckViolationError,
     FieldLookupError,
@@ -225,6 +229,21 @@ async def _resolve_execution_client(
     if active_tx is not None:
         return active_tx
     return await get_connection(alias)
+
+
+def _query_transaction(
+    using: str | None, client: SupportsExecute | None
+) -> AsyncTransaction | None:
+    """Resolve the transaction without enlisting an explicit pool or custom client."""
+    if client is not None and using is not None:
+        raise ManagerError("Provide either 'client' or 'using', not both")
+    if isinstance(client, AtomicTransactionContext):
+        return client.transaction
+    if isinstance(client, AsyncTransaction):
+        return client
+    if client is None:
+        return get_active_transaction(using or "default")
+    return None
 
 
 def _resolve_pool_name(

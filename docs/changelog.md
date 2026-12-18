@@ -22,6 +22,8 @@
 
 ### Query fixes
 
+- `explain()` runs on the active transaction's connection and sees its uncommitted writes. A savepoint that is always rolled back keeps errors and `analyze=True` side effects out of the transaction. The rollback finishes even if `explain()` is cancelled, and if it fails, the transaction rolls back at exit and raises `DatabaseError` instead of committing. Passing `client=` a transaction that has not started or has finished raises `RuntimeError`, as other queries do.
+- Many-to-many prefetch checks fully qualified foreign key targets when resolving same-named through models and rejects ambiguous links.
 - **Behavior change** — `exclude()` and `~Q(...)` retain rows where the predicate evaluates to SQL NULL. Add an explicit `__isnull=False` filter to omit those rows. `~~Q(...)` matches only rows where the predicate is true. Conditions on NOT NULL columns of the queried model negate with a plain `NOT`, as before, and the others add a NULL check on their column, so indexes and partition pruning still apply. An `__in` list ignores `None`.
 - `update()`, `increment()` and `delete()` reject slices, explicit ordering, grouping and unions. Only filters that reference a related model require a primary key and use a subquery to match every column of the key. Write methods, including `bulk_update()` and `save()`, raise Sway exceptions for database failures.
 - Chained slices respect earlier bounds. `last()` rejects sliced queries. `count()` counts rows after slicing, grouping, `distinct()` and unions. It also counts extra rows from set-returning `RawSQL` annotations and takes no row locks. Chained unions retain every operand. Use `annotate()` for per-group aggregates. Terminal aggregates such as `sum()` reject `group_by()`.
