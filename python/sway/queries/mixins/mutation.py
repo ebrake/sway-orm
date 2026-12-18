@@ -43,6 +43,7 @@ from sway.models.serializers import (
     _update_dumps,
 )
 from sway.models.utils import _unpack_annotated, _unwrap_optional
+from sway.queries._result_set import fetch_mutation
 from sway.queries.base import (
     SupportsExecute,
     _build_bind_types,
@@ -71,10 +72,14 @@ if TYPE_CHECKING:
 TModel = TypeVar("TModel", bound="Model")
 
 
-async def _execute_write(client: SupportsExecute, payload: dict[str, Any]) -> bytes:
+async def _execute_write(
+    client: SupportsExecute,
+    payload: dict[str, Any],
+    wire_columns: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     """Expose the same database errors as create(), preserving client errors."""
     try:
-        return await client.execute(payload)
+        return await fetch_mutation(client, payload, wire_columns)
     except UnsupportedServerVersionError:
         raise
     except wrapper.DatabaseError as exc:
@@ -252,8 +257,7 @@ class MutationMixin(Generic[TModel]):
             model=_model_key(self.model_class),
         )
         update_ir.update(scope)
-        result_bytes = await _execute_write(exec_client, update_ir)
-        result = msgpack.unpackb(result_bytes, raw=False)
+        result = await _execute_write(exec_client, update_ir)
         affected: int = result.get("affected", 0)
         return affected
 
@@ -327,8 +331,9 @@ class MutationMixin(Generic[TModel]):
             returning=returning,
         )
         update_ir.update(scope)
-        result_bytes = await _execute_write(exec_client, update_ir)
-        result = msgpack.unpackb(result_bytes, raw=False)
+        result = await _execute_write(
+            exec_client, update_ir, model_class._db_meta.model_wire_columns
+        )
         if returning:
             return _decode_returning_models(model_class, result)
         affected: int = result.get("affected", 0)
@@ -365,8 +370,7 @@ class MutationMixin(Generic[TModel]):
             model=_model_key(self.model_class),
         )
         delete_ir.update(scope)
-        result_bytes = await _execute_write(exec_client, delete_ir)
-        result = msgpack.unpackb(result_bytes, raw=False)
+        result = await _execute_write(exec_client, delete_ir)
         affected: int = result.get("affected", 0)
         return affected
 
@@ -805,8 +809,7 @@ class MutationMixin(Generic[TModel]):
             model=_model_key(self.model_class),
         )
 
-        result_bytes = await _execute_write(exec_client, update_ir)
-        result = msgpack.unpackb(result_bytes, raw=False)
+        result = await _execute_write(exec_client, update_ir)
         affected = int(result.get("affected", 0))
         if affected == len(bulk_entries):
             for obj, values in written:

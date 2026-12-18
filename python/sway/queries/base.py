@@ -51,6 +51,7 @@ from typing import (
     Any,
     Protocol,
     TypeVar,
+    cast,
     runtime_checkable,
 )
 
@@ -143,6 +144,15 @@ class _SavepointClient:
 
     async def execute(self, ir: dict[str, Any]) -> bytes:
         return await self._client.execute_in_savepoint(ir)
+
+    async def _execute_mutation(
+        self, ir: dict[str, Any], wire_columns: frozenset[str]
+    ) -> dict[str, Any]:
+        from sway.queries._result_set import fetch_mutation
+
+        return await fetch_mutation(
+            cast(SupportsExecute, self._client), ir, wire_columns, savepoint=True
+        )
 
 
 # TypeVar for query builders (covariant for subclassing)

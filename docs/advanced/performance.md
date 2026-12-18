@@ -17,6 +17,12 @@ SQL. Psycopg reuses connections and decodes PostgreSQL rows into Python values.
 Sway applies projection and join metadata and validates full model reads with
 Pydantic. Use `.values()` or `.values_list()` for the columns you need.
 
+Built-in writes return affected counts, generated keys and `RETURNING` rows
+directly to the ORM. As on reads, validators can receive Psycopg values such
+as UUIDs and decimals. Custom clients using `execute()` still return
+MessagePack, so a validator that runs before type conversion should also
+accept the corresponding strings.
+
 ## Query Optimization
 
 ### Select Only Needed Fields

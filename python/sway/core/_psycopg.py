@@ -20,7 +20,6 @@ from typing import (
     LiteralString,
     Self,
     cast,
-    overload,
 )
 from uuid import UUID
 from weakref import WeakSet
@@ -44,9 +43,11 @@ from psycopg.types.string import StrDumper
 from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
 from sway._msgpack import msgpack
+from sway.core._result_arrays import ArrayRequest
 lazy from sway.db.listener import _ListenerFailed
 lazy from sway.db.transaction import TransactionTimeoutError
 lazy from sway.queries._result_set import PostgresResultSet
+lazy from sway.queries._result_types import convert_rows
 
 from . import wrapper
 
@@ -527,11 +528,13 @@ _PLAIN_OIDS = frozenset({16, 17, 20, 21, 23, *_TEXT_OIDS, *_JSON_OIDS})
 
 
 def _convert_value(
-    value: Any, spec: dict[str, Any] | None, encoding: str | None
+    value: Any, spec: dict[str, Any] | None, encoding: str | None, oid: int = 0
 ) -> Any:
     if value is None:
         return None
     kind = (spec or {}).get("kind")
+    if isinstance(value, str) and value.startswith("{") and _text_array(oid, spec):
+        value = _TextArrayLoader(1009).load(value.encode())
     if encoding == "wire":
         if isinstance(value, float):
             return str(value).removesuffix(".0")
@@ -552,22 +555,22 @@ def _convert_value(
         return float(value)
     if kind == "array":
         element = spec.get("item") if spec else None
-        if isinstance(value, str) and value.startswith("{"):
-            value = _TextArrayLoader(1009).load(value.encode())
         if isinstance(value, list) and element:
             return [_convert_value(item, element, None) for item in value]
     return value
 
 
-def _text_array(oid: int, spec: dict[str, Any] | None, encoding: str | None) -> bool:
+def _text_array(oid: int, spec: dict[str, Any] | None) -> bool:
     """Whether a typed read parses this column's PostgreSQL array text.
 
     An array field read from a text column (a view, or a column that was never
-    migrated to an array type) holds array text such as ``{a,b}``. Only the
-    wire encoding skips that parse in `_convert_value`.
+    migrated to an array type) holds array text such as ``{a,b}``. Wire
+    encoding also needs to parse it before converting the items.
     """
     return (
-        encoding != "wire" and oid in _TEXT_OIDS and (spec or {}).get("kind") == "array"
+        oid in _TEXT_OIDS
+        and spec is not None
+        and spec.get("parse_array", spec.get("kind") == "array")
     )
 
 
@@ -614,7 +617,7 @@ def _native_rows(
             oid in _PLAIN_OIDS
             and kind is None
             and encoding is None
-            and not _text_array(oid, spec, encoding)
+            and not _text_array(oid, spec)
         ):
             continue
         # Related rows are grouped by their wire keys (including packed lists).
@@ -642,7 +645,7 @@ def _native_rows(
         for row in data:
             value = row[i]
             if not (json_column and isinstance(value, list)):
-                row[i] = _wire(_convert_value(value, spec, encoding))
+                row[i] = _wire(_convert_value(value, spec, encoding, oids[i]))
     for i in arrays:
         for row in data:
             row[i] = _native_array(row[i], utc=oids[i] == 1185)
@@ -695,7 +698,7 @@ def _columnar(
                 or col.type_code in {1082, 1083, 1114, 1186, 1266, 1700, 2950}
             )
             and kind == _COLUMN_KINDS.get(col.type_code)
-            and not _text_array(col.type_code, spec, encoding)
+            and not _text_array(col.type_code, spec)
             for col, (spec, encoding), kind in zip(
                 columns, transforms, kinds, strict=True
             )
@@ -706,7 +709,7 @@ def _columnar(
         col.type_code in _PLAIN_OIDS
         and kind is None
         and (encoding is None or (encoding == "wire" and col.type_code in _TEXT_OIDS))
-        and not (typed and _text_array(col.type_code, spec, encoding))
+        and not (typed and _text_array(col.type_code, spec))
         for col, (spec, encoding), kind in zip(columns, transforms, kinds, strict=True)
     ):
         return [names, rows, None, kinds] if typed else [names, rows]
@@ -725,9 +728,9 @@ def _columnar(
             [
                 value
                 if is_json and (encoding is None or isinstance(value, list))
-                else _wire(_convert_value(value, spec, encoding))
-                for value, (spec, encoding), is_json in zip(
-                    row, transforms, json_columns, strict=True
+                else _wire(_convert_value(value, spec, encoding, col.type_code))
+                for value, (spec, encoding), is_json, col in zip(
+                    row, transforms, json_columns, columns, strict=True
                 )
             ]
             for row in rows
@@ -735,8 +738,10 @@ def _columnar(
     elif typed:
         data = [
             [
-                _wire(_convert_value(value, spec, encoding))
-                for value, (spec, encoding) in zip(row, transforms, strict=True)
+                _wire(_convert_value(value, spec, encoding, col.type_code))
+                for value, (spec, encoding), col in zip(
+                    row, transforms, columns, strict=True
+                )
             ]
             for row in rows
         ]
@@ -768,49 +773,63 @@ class _RetryRead(Exception):
     """Return the broken connection before acquiring another one."""
 
 
-@overload
+@dataclass(frozen=True, slots=True)
+class _Mutation:
+    wire_columns: frozenset[str]
+
+
+type _ResultMode = Literal["bytes", "rows"] | _Mutation
+type _QueryResult = PostgresResultSet | bytes | dict[str, Any]
+
+
+def _mutation_result(
+    cursor: AsyncRawCursor[Any],
+    rows: list[tuple[Any, ...]],
+    metadata: dict[str, Any],
+    mode: _Mutation,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {"affected": cursor.rowcount}
+    if not metadata["returning"] and not (
+        metadata["op"] == "insert" and metadata["has_pk"]
+    ):
+        return result
+
+    # Reuse SELECT conversions, including UTC normalization, array dimensions
+    # and fields that require text even when PostgreSQL returns a native type.
+    projection = {
+        "types": metadata["types"],
+        "encodings": dict.fromkeys(mode.wire_columns, "wire"),
+        "relations": [],
+    }
+    names, values, _, kinds = _columnar(
+        cursor, rows, projection, typed=True, native=True
+    )
+    if kinds is not None:
+        convert_rows(values, kinds, standard_tz=True)
+    if metadata["returning"]:
+        result.update(columns=names, rows=values)
+    else:
+        result["inserted_ids"] = [row[0] for row in values]
+    return result
+
+
 async def _query(
     connection: AsyncConnection[Any],
     ir_bytes: bytes,
     *,
-    native: Literal[True],
+    mode: _ResultMode,
     allow_retry: bool = False,
-) -> PostgresResultSet: ...
-
-
-@overload
-async def _query(
-    connection: AsyncConnection[Any],
-    ir_bytes: bytes,
-    *,
-    native: Literal[False],
-    allow_retry: bool = False,
-) -> bytes: ...
-
-
-@overload
-async def _query(
-    connection: AsyncConnection[Any],
-    ir_bytes: bytes,
-    *,
-    native: bool,
-    allow_retry: bool = False,
-) -> PostgresResultSet | bytes: ...
-
-
-async def _query(
-    connection: AsyncConnection[Any],
-    ir_bytes: bytes,
-    *,
-    native: bool,
-    allow_retry: bool = False,
-) -> PostgresResultSet | bytes:
-
+) -> _QueryResult:
     # Rust already decoded the IR to compile the statement. Keep the full
     # payload (including large bulk writes) out of Python's execution metadata.
     statement, tagged, metadata = wrapper.prepare_postgres(ir_bytes)
+    if isinstance(ir_bytes, ArrayRequest):
+        ir_bytes.apply(metadata)
     operation = metadata["op"]
     is_read = operation in {"select", "raw"}
+    native = mode == "rows"
+    if isinstance(mode, _Mutation) and is_read:
+        raise ValueError("Mutation execution requires a write operation")
     if native and not is_read:
         raise ValueError("Native row execution requires a SELECT or Raw operation")
     if required := metadata["required_server_version"]:
@@ -834,7 +853,6 @@ async def _query(
                     if ir.get("retry_safe") is True and not ir.get("lock"):
                         raise _RetryRead from error
                 raise
-            columns = [column.name for column in cursor.description or ()]
             rows = await cursor.fetchall() if cursor.description is not None else []
             if is_read:
                 data = _columnar(
@@ -849,70 +867,66 @@ async def _query(
                     if native
                     else cast(bytes, msgpack.packb(data))
                 )
+            if isinstance(mode, _Mutation):
+                return _mutation_result(cursor, rows, metadata, mode)
+            columns = list(cursor.description or ())
             result: dict[str, Any] = {"affected": cursor.rowcount}
+            specs = metadata["types"] or {}
             if metadata["returning"]:
-                specs = metadata["types"] or {}
-                json_columns = [
-                    column.type_code in _JSON_OIDS
-                    for column in cursor.description or ()
-                ]
-                if any(json_columns):
-                    converted = [
-                        (i, specs.get(name))
-                        for i, (name, is_json) in enumerate(
-                            zip(columns, json_columns, strict=True)
-                        )
-                        if not is_json
-                    ]
-                    returned = []
-                    for fetched in rows:
-                        values = list(fetched)
-                        for i, spec in converted:
-                            value = values[i]
-                            values[i] = (
-                                _wire(_convert_value(value, spec, None))
-                                if isinstance(value, str) and value.startswith("{")
-                                else _wire(value)
-                            )
-                        returned.append(values)
-                else:
-                    returned = [
-                        [
-                            _wire(_convert_value(value, specs.get(name), None))
-                            if isinstance(value, str) and value.startswith("{")
-                            else _wire(value)
-                            for name, value in zip(columns, row, strict=True)
-                        ]
-                        for row in rows
-                    ]
-                result.update(columns=columns, rows=returned)
+                returned = [list(row) for row in rows]
+                for i, column in enumerate(columns):
+                    if column.type_code in _JSON_OIDS:
+                        continue
+                    spec = specs.get(column.name)
+                    parse = _text_array(column.type_code, spec)
+                    for values in returned:
+                        value = values[i]
+                        if parse:
+                            value = _convert_value(value, spec, None, column.type_code)
+                        values[i] = _wire(value)
+                result.update(columns=[col.name for col in columns], rows=returned)
             elif operation == "insert" and metadata["has_pk"]:
-                result["inserted_ids"] = [_wire(row[0]) for row in rows]
+                result["inserted_ids"] = [
+                    _wire(
+                        _convert_value(
+                            row[0],
+                            specs.get(columns[0].name),
+                            None,
+                            columns[0].type_code,
+                        )
+                    )
+                    for row in rows
+                ]
             return cast(bytes, msgpack.packb(result))
 
 
 async def _pooled_query(
-    pool_name: str, ir_bytes: bytes, *, native: bool
-) -> PostgresResultSet | bytes:
+    pool_name: str, ir_bytes: bytes, *, mode: _ResultMode
+) -> _QueryResult:
     pool = _pool(pool_name).pool
     with _database_errors():
         try:
             async with pool.connection() as connection:
-                return await _query(
-                    connection, ir_bytes, native=native, allow_retry=True
-                )
+                return await _query(connection, ir_bytes, mode=mode, allow_retry=True)
         except _RetryRead:
             pass
         async with pool.connection() as connection:
-            return await _query(connection, ir_bytes, native=native)
+            return await _query(connection, ir_bytes, mode=mode)
+
+
+async def execute_mutation(
+    pool_name: str, ir_bytes: bytes, wire_columns: frozenset[str]
+) -> dict[str, Any]:
+    result = await _pooled_query(pool_name, ir_bytes, mode=_Mutation(wire_columns))
+    return cast(dict[str, Any], result)
 
 
 async def execute(pool_name: str, ir_bytes: bytes) -> bytes:
-    return cast(bytes, await _pooled_query(pool_name, ir_bytes, native=False))
+    return cast(bytes, await _pooled_query(pool_name, ir_bytes, mode="bytes"))
 
 
 async def execute_rows(pool_name: str, ir_bytes: bytes) -> ResultSet:
-    return cast("ResultSet", await _pooled_query(pool_name, ir_bytes, native=True))
+    return cast("ResultSet", await _pooled_query(pool_name, ir_bytes, mode="rows"))
 
 
 async def _expire_transaction(tx_id: _TimedTransactionId) -> None:
@@ -1031,9 +1045,26 @@ async def rollback_transaction(tx_id: int) -> None:
     await _finish_transaction(tx_id, "ROLLBACK")
 
 
+async def execute_mutation_in_transaction(
+    pool_name: str,
+    tx_id: int,
+    ir_bytes: bytes,
+    *,
+    wire_columns: frozenset[str],
+    savepoint: bool,
+) -> dict[str, Any]:
+    async with _transaction(tx_id, pool_name) as connection:
+        async with AsyncExitStack() as stack:
+            if savepoint:
+                stack.enter_context(_database_errors())
+                await stack.enter_async_context(connection.transaction())
+            result = await _query(connection, ir_bytes, mode=_Mutation(wire_columns))
+            return cast(dict[str, Any], result)
+
+
 async def execute_in_transaction(pool_name: str, tx_id: int, ir_bytes: bytes) -> bytes:
     async with _transaction(tx_id, pool_name) as connection:
-        return await _query(connection, ir_bytes, native=False)
+        return cast(bytes, await _query(connection, ir_bytes, mode="bytes"))
 
 
 async def execute_in_savepoint(pool_name: str, tx_id: int, ir_bytes: bytes) -> bytes:
@@ -1042,14 +1073,14 @@ async def execute_in_savepoint(pool_name: str, tx_id: int, ir_bytes: bytes) -> b
     async with _transaction(tx_id, pool_name) as connection:
         with _database_errors():
             async with connection.transaction():
-                return await _query(connection, ir_bytes, native=False)
+                return cast(bytes, await _query(connection, ir_bytes, mode="bytes"))
 
 
 async def execute_rows_in_transaction(
     pool_name: str, tx_id: int, ir_bytes: bytes
 ) -> ResultSet:
     async with _transaction(tx_id, pool_name) as connection:
-        return await _query(connection, ir_bytes, native=True)
+        return cast("ResultSet", await _query(connection, ir_bytes, mode="rows"))
 
 
 async def _savepoint(tx_id: int, template: LiteralString, name: str) -> None:

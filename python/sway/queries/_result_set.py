@@ -252,22 +252,47 @@ class PostgresResultSet(MsgpackResultSet):
         return columns, rows, compact, _RootRefs(root_refs)
 
 
-def _supports_capability(client: SupportsExecute, name: str) -> bool:
+def _supports_capability(
+    client: SupportsExecute, name: str, *, method: str = "execute"
+) -> bool:
     """Report whether ``client`` offers the optional method ``name``.
 
     A subclass that overrides ``execute`` but inherits ``name`` does not
     qualify, so the optional method never bypasses a wrapper's ``execute``.
     """
     mro = type(client).__mro__
-    i_exec = next((i for i, cls in enumerate(mro) if "execute" in vars(cls)), None)
+    i_exec = next((i for i, cls in enumerate(mro) if method in vars(cls)), None)
     i_cap = next((i for i, cls in enumerate(mro) if name in vars(cls)), None)
     return (
         i_exec is not None
         and i_cap is not None
         and i_cap <= i_exec
         and callable(vars(mro[i_cap])[name])
-        and getattr(client.execute, "__func__", None) is vars(mro[i_exec])["execute"]
+        and getattr(getattr(client, method), "__func__", None)
+        is vars(mro[i_exec])[method]
     )
+
+
+async def fetch_mutation(
+    client: SupportsExecute,
+    ir: dict[str, Any],
+    wire_columns: frozenset[str] = frozenset(),
+    *,
+    savepoint: bool = False,
+) -> dict[str, Any]:
+    # Preserve custom wrappers, including overrides of just the savepoint method.
+    method = "execute_in_savepoint" if savepoint else "execute"
+    if _supports_capability(client, "_execute_mutation", method=method):
+        execute = getattr(client, "_execute_mutation", None)
+        if callable(execute):
+            if savepoint:
+                return await cast(
+                    "Awaitable[dict[str, Any]]",
+                    execute(ir, wire_columns, savepoint=True),
+                )
+            return await cast("Awaitable[dict[str, Any]]", execute(ir, wire_columns))
+    packed = await getattr(client, method)(ir)
+    return cast(dict[str, Any], msgpack.unpackb(packed, raw=False))
 
 
 def _supports_execute_rows(client: SupportsExecute) -> bool:
