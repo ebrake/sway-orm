@@ -2,7 +2,7 @@
 
 Use the project's Python environment and a release build. Run `join`,
 `flat-join`, `flat-chain`, `prefetch`, or `text-prefetch` as the first argument.
-Use `release-reads` for the standard workloads in the changelog comparison.
+Use `typed-reads` for UUID, numeric and timestamp columns. Use `release-reads` for the standard workloads in the changelog comparison.
 Add `--compare LABEL=PATH` for each baseline. PATH contains the baseline's
 `sway` package and its built extension. Use `--trials 6` for a balanced
 comparison of the current build and two baselines.
@@ -22,10 +22,13 @@ import resource
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+from datetime import datetime
+from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from statistics import median
 from time import perf_counter
+from uuid import UUID
 
 from sway import Field, Model
 from sway.db import AsyncDatabase
@@ -55,7 +58,7 @@ class Workload:
     def name(self) -> str:
         return (
             f"{self.kind}-{self.authors}"
-            if self.kind in ("join", "flat-join", "prefetch")
+            if self.kind in ("typed", "join", "flat-join", "prefetch")
             else self.kind
         )
 
@@ -68,6 +71,17 @@ RELEASE_READS = (
     Workload("join", 50_000, 1),
     Workload("prefetch", 50_000, 1, 8191),
 )
+
+
+class TypedRow(Model):
+    id: int = Field(db_pk=True)
+    token: UUID
+    price: Decimal
+    stamp: datetime
+
+    class Meta:
+        is_table = True
+        table_name = "bench_typed"
 
 
 class ChainNode(Model):
@@ -83,7 +97,15 @@ class ChainNode(Model):
 async def seed(db: AsyncDatabase, workloads: tuple[Workload, ...]) -> None:
     from sway.tests.integration.conftest import _ensure_tables
 
-    authors = max(w.authors for w in workloads)
+    if any(w.kind == "typed" for w in workloads):
+        await execute_raw(
+            "CREATE TABLE bench_typed AS SELECT i AS id, md5(i::text)::uuid AS token, "
+            "i::numeric / 10 AS price, timestamp '2026-01-01' AS stamp "
+            "FROM generate_series(1, 100000) i",
+            client=db,
+        )
+        await execute_raw("ALTER TABLE bench_typed ADD PRIMARY KEY (id)", client=db)
+    authors = max((w.authors for w in workloads if w.kind != "typed"), default=0)
     if authors:
         await _ensure_tables(db)
         for sql in (
@@ -120,7 +142,10 @@ async def measure(
     from sway.tests.integration.test_relations import CollatedChild, CollatedParent
 
     kind = workload.kind
-    if kind == "text-prefetch":
+    if kind == "typed":
+        expected_count = workload.authors
+        query = TypedRow.filter(id__lte=expected_count).order_by("id")
+    elif kind == "text-prefetch":
         for model in (CollatedParent, CollatedChild):
             register_table(model, overwrite=True)
         query = CollatedParent.prefetch("children").order_by("code")
@@ -158,7 +183,12 @@ async def measure(
             for index in (0, len(rows) // 2, len(rows) - 1):
                 row = rows[index]
                 expected = index + 1
-                if kind == "text-prefetch":
+                if kind == "typed":
+                    assert isinstance(row, TypedRow) and row.id == expected
+                    assert isinstance(row.token, UUID)
+                    assert row.price == Decimal(expected) / 10
+                    assert row.stamp == datetime(2026, 1, 1)
+                elif kind == "text-prefetch":
                     assert isinstance(row, CollatedParent)
                     assert len(row.children) == 40
                     assert all(
@@ -272,6 +302,7 @@ def main() -> None:
         "workload",
         choices=(
             "release-reads",
+            "typed-reads",
             "join",
             "flat-join",
             "flat-chain",
@@ -305,6 +336,11 @@ def main() -> None:
     workloads = (
         RELEASE_READS
         if args.workload == "release-reads"
+        else tuple(
+            Workload("typed", n, requests)
+            for n, requests in ((100, 25), (10000, 5), (100000, 1))
+        )
+        if args.workload == "typed-reads"
         else (Workload(args.workload, authors, args.requests, args.authors_per_batch),)
     )
     with PostgresContainer("postgres:18-alpine") as pg:

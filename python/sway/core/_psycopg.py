@@ -492,12 +492,77 @@ def _result_kind(
     return _COLUMN_KINDS.get(oid)
 
 
+def _native_array(value: Any, *, utc: bool) -> Any:
+    if not isinstance(value, list):
+        return value
+    if any(isinstance(item, list) for item in value):
+        return None
+    if utc:
+        return [
+            item.astimezone(UTC) if isinstance(item, datetime) else item
+            for item in value
+        ]
+    return value
+
+
+def _native_rows(
+    rows: list[tuple[Any, ...]],
+    oids: list[int],
+    transforms: list[tuple[dict[str, Any] | None, str | None]],
+    kinds: list[str | None],
+    join_keys: set[int],
+) -> list[list[Any]]:
+    """Plan conversions once per projection. Clear tags only for final values."""
+    converted: list[int] = []
+    arrays: list[int] = []
+    utc: list[int] = []
+    for i, (oid, (_, encoding)) in enumerate(zip(oids, transforms, strict=True)):
+        kind = kinds[i]
+        if oid in _PLAIN_OIDS and kind is None and encoding is None:
+            continue
+        # Related rows are grouped by their wire keys (including packed lists).
+        # Decode those keys once per distinct row after grouping.
+        if (
+            i in join_keys
+            or encoding in ("wire", "float", "integer_sum", "duration")
+            or kind != _COLUMN_KINDS.get(oid)
+            or kind is None
+        ):
+            converted.append(i)
+        elif kind.endswith("[]"):
+            arrays.append(i)
+            kinds[i] = None
+        else:
+            if oid == 1184:
+                utc.append(i)
+            kinds[i] = None
+
+    # Joined rows must be mutable for any remaining tagged key columns.
+    data = [list(row) for row in rows]
+    for i in converted:
+        spec, encoding = transforms[i]
+        json_column = oids[i] in _JSON_OIDS and kinds[i] is None
+        for row in data:
+            value = row[i]
+            if not (json_column and isinstance(value, list)):
+                row[i] = _wire(_convert_value(value, spec, encoding))
+    for i in arrays:
+        for row in data:
+            row[i] = _native_array(row[i], utc=oids[i] == 1185)
+    for i in utc:
+        for row in data:
+            if isinstance(row[i], datetime):
+                row[i] = row[i].astimezone(UTC)
+    return data
+
+
 def _columnar(
     cursor: AsyncRawCursor[Any],
     rows: list[tuple[Any, ...]],
     metadata: dict[str, Any],
     *,
     typed: bool,
+    native: bool = False,
 ) -> list[Any]:
     columns = list(cursor.description or ())
     names = [col.name for col in columns]
@@ -508,7 +573,9 @@ def _columnar(
     transforms: list[tuple[dict[str, Any] | None, str | None]] = [
         (types.get(col.name), encodings.get(col.name)) for col in columns[:width]
     ]
+    join_keys: set[int] = set()
     for relation in relations:
+        join_keys.add(len(transforms) + relation["pk_index"])
         wire = set(relation["wire_indices"])
         transforms.extend(
             (spec, "wire" if idx in wire else None)
@@ -518,6 +585,23 @@ def _columnar(
         _result_kind(col.type_code, spec, encoding)
         for col, (spec, encoding) in zip(columns, transforms, strict=True)
     ]
+    # A projection of native scalars can reuse the driver's tuples directly.
+    # TIMESTAMPTZ still needs conversion to UTC. Arrays need a dimension check.
+    if (
+        native
+        and typed
+        and not relations
+        and all(
+            encoding in (None, "runtime", "decimal")
+            and (
+                col.type_code in _PLAIN_OIDS
+                or col.type_code in {1082, 1083, 1114, 1186, 1266, 1700, 2950}
+            )
+            and kind == _COLUMN_KINDS.get(col.type_code)
+            for col, (_, encoding), kind in zip(columns, transforms, kinds, strict=True)
+        )
+    ):
+        return [names, rows, None, None]
     if not relations and all(
         col.type_code in _PLAIN_OIDS
         and kind is None
@@ -534,7 +618,11 @@ def _columnar(
         col.type_code in _JSON_OIDS and kind is None
         for col, kind in zip(columns, kinds, strict=True)
     ]
-    if typed and any(json_columns):
+    if native and typed:
+        data = _native_rows(
+            rows, [col.type_code for col in columns], transforms, kinds, join_keys
+        )
+    elif typed and any(json_columns):
         data = [
             [
                 value
@@ -634,7 +722,13 @@ async def _query(
             columns = [column.name for column in cursor.description or ()]
             rows = await cursor.fetchall() if cursor.description is not None else []
             if is_read:
-                data = _columnar(cursor, rows, metadata, typed=metadata["result_kinds"])
+                data = _columnar(
+                    cursor,
+                    rows,
+                    metadata,
+                    typed=metadata["result_kinds"],
+                    native=native,
+                )
                 return (
                     PostgresResultSet(data)
                     if native
