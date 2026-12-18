@@ -2,14 +2,10 @@
 
 ## 2.0.1
 
-- **Lower checkout latency**. Sway skips the network ping on fresh and recently used connections with quiet sockets. By default, it pings after 30 seconds idle, when the socket has pending events or when local inspection fails. Set `ping_before_acquire=True` to ping every time or `False` to skip both checks.
+- **Lower checkout latency**. Sway checks the PostgreSQL socket locally, saving one network round trip per checkout on fresh and recently used connections with quiet sockets. By default, it pings after 30 seconds of inactivity, when the socket has pending events or when local inspection fails.
 - **Read recovery**. Mark a side-effect-free query with `.retry_safe()` to retry it once on another pooled connection after a confirmed disconnect. Sway never retries raw SQL, writes, locking reads or statements in a transaction.
-- **Client-side timeouts**. Set `PoolSettings(query_timeout=5)` to limit a statement's network wait to five seconds. The default leaves query duration unrestricted. Checkout pings now respect the remaining acquisition budget. See [pool settings](docs/guide/connections.md#pool-settings).
-
-## 2.0.1b1
-
-- **Lower checkout latency**. By default, Sway checks the idle PostgreSQL socket locally. It pings the server only when the socket has pending events or the local check is unavailable. A healthy, quiet connection saves one round trip per checkout.
-- **Upgrading**. Set `PoolSettings(ping_before_acquire=True)` to keep the 2.0.0 behavior. A silent network failure can escape the local check and cause the first statement to fail. Sway never automatically replays that statement because a write may already have committed. Explicit `False` still disables both checks. See [pool settings](docs/guide/connections.md#pool-settings).
+- **Client-side timeouts**. Set `PoolSettings(query_timeout=5)` to limit a statement's network wait to five seconds. The default leaves query duration unrestricted. Checkout pings now respect the remaining acquisition budget.
+- **Upgrading from 2.0.0**. Set `PoolSettings(ping_before_acquire=True)` to keep pinging on every checkout. Explicit `False` skips both the local check and the ping. A silent network failure can escape the local check and cause the first statement to fail. If a write loses its response, verify whether it committed before retrying. See [pool settings](docs/guide/connections.md#pool-settings).
 
 ## 2.0.0
 
