@@ -38,6 +38,7 @@ from sway.queries._result_set import (
 from sway.queries.base import (
     SupportsExecute,
     _collect_model_columns,
+    _model_key,
     _primary_key_meta,
     _resolve_execution_client,
     _resolve_registered_model,
@@ -958,46 +959,66 @@ class ExecutionMixin(Generic[TModel]):
         if not parents or not relation.through:
             return
 
-        # Find through model in registry
-        through_model: type[Model] | None = None
         tables = registered_tables()
-        for key, model in tables.items():
-            if (
-                key.endswith(f".{relation.through}")
-                or model.__name__ == relation.through
-            ):
-                through_model = model
-                break
-
-        if through_model is None:
-            raise FieldLookupError(
-                f"Through model '{relation.through}' not found in registry"
-            )
-
         target_model = _resolve_registered_model(relation.target)
+        linked = {_model_key(source_model), _model_key(target_model)}
+        # Try the source model's own scope first, then each enclosing scope
+        # out to its module.
+        scopes = source_model.__qualname__.split(".")[:-1]
+        preferred = [relation.through] + [
+            ".".join([source_model.__module__, *scopes[:depth], relation.through])
+            for depth in range(len(scopes), -1, -1)
+        ]
 
-        # Find FK fields in through model
-        source_fk = target_fk = None
-        source_fk_column: str | None = None
-        target_fk_column: str | None = None
-        source_key = f".{source_model.__name__}"
-        target_key = f".{target_model.__name__}"
+        def links_both(model: type[Model]) -> bool:
+            return linked <= {
+                fk.target
+                for meta in model._db_meta.field_metadata.values()
+                if (fk := meta.foreign_key) is not None
+            }
 
-        for meta in through_model._db_meta.field_metadata.values():
-            if meta.foreign_key:
-                if meta.foreign_key.target.endswith(source_key):
-                    source_fk = meta.foreign_key
-                    source_fk_column = meta.foreign_key.column_name
-                elif meta.foreign_key.target.endswith(target_key):
-                    target_fk = meta.foreign_key
-                    target_fk_column = meta.foreign_key.column_name
+        # An exact or in-scope model wins only if it links both sides.
+        through_model = next(
+            (
+                model
+                for key in preferred
+                if (model := tables.get(key)) is not None and links_both(model)
+            ),
+            None,
+        )
+        if through_model is None:
+            # A bare class name or a trailing part of the dotted model path.
+            suffix = f".{relation.through}"
+            candidates = [
+                model
+                for key, model in tables.items()
+                if key.endswith(suffix) and links_both(model)
+            ]
+            if len(candidates) != 1:
+                raise FieldLookupError(
+                    f"Expected one registered through model named {relation.through!r} "
+                    f"linking {' and '.join(sorted(linked))}, found {len(candidates)}"
+                )
+            through_model = candidates[0]
 
-        if source_fk_column is None or target_fk_column is None:
-            raise FieldLookupError(
-                f"Through model '{relation.through}' must have FK fields "
-                f"to both '{source_model.__name__}' and '{target_model.__name__}'"
-            )
+        def link_to(model: type[Model]) -> ForeignKeyInfo:
+            links = [
+                fk
+                for meta in through_model._db_meta.field_metadata.values()
+                if (fk := meta.foreign_key) is not None
+                and fk.target == _model_key(model)
+            ]
+            if len(links) != 1:
+                raise FieldLookupError(
+                    f"Through model {relation.through!r} must have exactly one foreign "
+                    f"key to {_model_key(model)!r}, found {len(links)}"
+                )
+            return links[0]
 
+        source_fk = link_to(source_model)
+        target_fk = link_to(target_model)
+        source_fk_column = source_fk.column_name
+        target_fk_column = target_fk.column_name
         parent_pk = _prefetch_key(source_model, source_fk, parents)
         unique_ids = _prefetch_distinct(parents, parent_pk.name)
         if not unique_ids:

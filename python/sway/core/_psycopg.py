@@ -207,6 +207,8 @@ class _Transaction:
     connection: AsyncConnection[Any]
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     expiry: asyncio.TimerHandle | None = None
+    # Set when an EXPLAIN savepoint rollback did not complete.
+    rollback_only: bool = False
 
 
 _pools: dict[str, _Pool] = {}
@@ -786,6 +788,12 @@ async def _finish_transaction(tx_id: int, command: LiteralString) -> None:
                     raise TransactionTimeoutError(
                         f"Transaction {tx_id} exceeded pool timeout"
                     )
+                if command == "COMMIT" and transaction.rollback_only:
+                    await transaction.connection.execute("ROLLBACK")
+                    raise wrapper.DatabaseError(
+                        f"Transaction {tx_id} rolled back because an EXPLAIN "
+                        "savepoint rollback did not complete"
+                    )
                 await transaction.connection.execute(command)
             finally:
                 await transaction.pool.pool.putconn(transaction.connection)
@@ -829,12 +837,41 @@ async def release_savepoint(tx_id: int, savepoint_name: str) -> None:
     await _savepoint(tx_id, "RELEASE SAVEPOINT {}", savepoint_name)
 
 
+_EXPLAIN_UNDO: LiteralString = (
+    "ROLLBACK TO SAVEPOINT sway_explain; RELEASE SAVEPOINT sway_explain"
+)
+
+
+async def _undo_explain(transaction: _Transaction) -> None:
+    """Roll back the EXPLAIN savepoint, even if the caller is cancelled.
+
+    The caller holds the transaction lock until the rollback ends. A rollback
+    that does not complete keeps the transaction from committing.
+    """
+    undo = asyncio.create_task(
+        transaction.connection.execute(_EXPLAIN_UNDO, prepare=False)
+    )
+    cancelled: asyncio.CancelledError | None = None
+    while not undo.done():
+        try:
+            await asyncio.wait({undo})
+        except asyncio.CancelledError as error:
+            cancelled = error
+    if undo.cancelled() or undo.exception() is not None:
+        transaction.rollback_only = True
+    if cancelled is not None:
+        raise cancelled
+    undo.result()
+
+
 async def explain(
     pool_name: str,
     ir_bytes: bytes,
     analyze: bool = False,
     format: str = "text",
     io: bool = False,
+    *,
+    tx_id: int | None = None,
 ) -> Any:
     format = format.lower()
     if format not in ("text", "json"):
@@ -848,18 +885,47 @@ async def explain(
         options.append("IO TRUE")
     statement, tagged = wrapper.render_sql_debug(ir_bytes, with_types=True)
     with _database_errors():
-        async with _pool(pool_name).pool.connection() as connection:
+        context = (
+            _transaction(tx_id, pool_name)
+            if tx_id is not None
+            else _pool(pool_name).pool.connection()
+        )
+        async with context as connection:
             if io and connection.info.server_version < 190_000:
                 raise wrapper.UnsupportedServerVersionError(
                     "EXPLAIN IO requires PostgreSQL 19 or newer"
                 )
-            async with AsyncRawCursor(connection) as cursor:
-                await cursor.execute(
-                    cast(LiteralString, f"EXPLAIN ({', '.join(options)}) {statement}"),
-                    [_bind(tag, value) for tag, value in tagged] or None,
-                    prepare=False,
-                )
-                rows = await cursor.fetchall()
+
+            async def plan() -> list[Any]:
+                async with AsyncRawCursor(connection) as cursor:
+                    await cursor.execute(
+                        cast(
+                            LiteralString, f"EXPLAIN ({', '.join(options)}) {statement}"
+                        ),
+                        [_bind(tag, value) for tag, value in tagged] or None,
+                        prepare=False,
+                    )
+                    return await cursor.fetchall()
+
+            if tx_id is None:
+                rows = await plan()
+            else:
+                # The plan sees the transaction's writes. Rolling back the
+                # savepoint keeps its errors and ANALYZE side effects out.
+                # _transaction() found this entry under the lock just now.
+                transaction = _transactions[tx_id]
+                await connection.execute("SAVEPOINT sway_explain")
+                try:
+                    rows = await plan()
+                except BaseException as error:
+                    try:
+                        await _undo_explain(transaction)
+                    except Exception as cleanup:
+                        error.add_note(
+                            f"Rolling back the EXPLAIN savepoint failed: {cleanup}"
+                        )
+                    raise
+                await _undo_explain(transaction)
     return rows[0][0] if format == "json" else "\n".join(row[0] for row in rows)
 
 
