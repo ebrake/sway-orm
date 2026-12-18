@@ -71,8 +71,9 @@ fn split_join_rows<'py>(
 
     let roots = PyList::empty(py);
     for row in rows.iter() {
-        let row = row.cast::<PyList>()?;
-        roots.append(row.get_slice(0, width))?;
+        // Native rows without pending conversions can still be tuples.
+        let row = row.cast::<PySequence>()?;
+        roots.append(row.get_slice(0, width)?)?;
         for join in &joins {
             let mut key = row.get_item(join.key)?;
             if key.is_instance_of::<PyList>() || key.is_instance_of::<PyDict>() {
@@ -80,7 +81,7 @@ fn split_join_rows<'py>(
             }
             if !key.is_none() && !join.data.contains(&key)? {
                 join.data
-                    .set_item(&key, row.get_slice(join.start, join.end))?;
+                    .set_item(&key, row.get_slice(join.start, join.end)?)?;
             }
             join.refs.append(key)?;
         }

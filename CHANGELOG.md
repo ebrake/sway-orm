@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### PostgreSQL reads
+
+Sway converts mixed rows and timestamp arrays in Rust. It reuses driver tuples when values are ready to use and copies rows that need conversion or deferred decoding. The core ABI advances from 9 to 10. Rebuild source checkouts with `make build-core`.
+
+### Latency benchmarks
+
+Together, the three changes below reduced median latency by **45%** for a filter returning 949 users and **54%** for a join returning 20,000 posts with their users. Each individual change was measured separately against Sway 2.0.1.
+
+| Build | Filter | Join |
+| --- | ---: | ---: |
+| Sway 2.0.1 | 3.366 ms | 120.27 ms |
+| [Compiled temporal decoding (#54)](https://github.com/ebrake/sway-orm/pull/54) | 2.561 ms | 85.99 ms |
+| [Tuple reuse for UTC timestamps and text (#56)](https://github.com/ebrake/sway-orm/pull/56) | 2.726 ms | 120.28 ms |
+| Rust row conversion | 2.618 ms | 89.26 ms |
+| **All three changes** | **1.845 ms** | **55.39 ms** |
+
+The [benchmark workloads](https://github.com/mr-fatalyst/oxyde-benchmarks/tree/cc4abdf95a861b1a7eafb1e6ddac8511d766f545) used 1,000 users, 20 posts per user, and a pool of 5 to 20 connections. Timings include query construction, database execution and model creation. Each cell is the median of five round medians with rotating run order. Each round measured 45 filtered reads and 12 joins after five warmups per workload. All builds used release optimizations, Python 3.15, binary Psycopg 3.3.10 and PostgreSQL 18.7 in UTC.
+
+In a separate in-memory measurement, converting 10,000 rows with a UTC timestamp and a timestamp array took 7.51 ms on 2.0.1 and 1.12 ms with all three changes. This measurement excludes database I/O and model creation.
+
 ## 2.0.1
 
 - **Lower checkout latency**. Sway checks the PostgreSQL socket locally, saving one network round trip per checkout on fresh and recently used connections with quiet sockets. By default, it pings after 30 seconds of inactivity, when the socket has pending events or when local inspection fails.
