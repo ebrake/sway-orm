@@ -52,6 +52,22 @@ def test_typed_native_scalars_reuse_psycopg_rows(monkeypatch):
         assert result.column(i)[0] is value
 
 
+@pytest.mark.parametrize("native", [True, False])
+def test_unregistered_enum_array_uses_field_type(native):
+    literal = '{"needs,review",published}'
+    data = project(
+        [50001, 50002, 3802],
+        [(literal, literal, literal)],
+        native=native,
+        types={
+            "v0": {"kind": "array"},
+            "v1": {"kind": "string"},
+            "v2": {"kind": "array"},
+        },
+    )
+    assert list(data[1][0]) == [["needs,review", "published"], literal, literal]
+
+
 def test_utc_and_wire_text_keep_driver_tuples():
     class AlreadyUTC(datetime):
         def astimezone(self, tz=None):

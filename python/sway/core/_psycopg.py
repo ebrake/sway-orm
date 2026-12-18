@@ -573,14 +573,14 @@ def _convert_value(
 def _text_array(oid: int, spec: dict[str, Any] | None) -> bool:
     """Whether a typed read parses this column's PostgreSQL array text.
 
-    An array field read from a text column (a view, or a column that was never
-    migrated to an array type) holds array text such as ``{a,b}``. Wire
-    encoding also needs to parse it before converting the items.
+    Psycopg returns array literals for text columns and for types it doesn't
+    recognize, including user-defined enum arrays. Known types such as JSON
+    can contain strings that look like array literals and must stay intact.
     """
     return (
-        oid in _TEXT_OIDS
-        and spec is not None
+        spec is not None
         and spec.get("parse_array", spec.get("kind") == "array")
+        and (oid in _TEXT_OIDS or psycopg.adapters.types.get(oid) is None)
     )
 
 
