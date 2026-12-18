@@ -141,8 +141,7 @@ def test_tagged_join_key_uses_wire_equality():
     assert read(True)[2] == [0, 1, 0]
 
 
-# A `list[str]` field reads its column as wire text, so this regression
-# reaches arrays of other item kinds.
+# Integer arrays exercise the non-wire path by default.
 INTEGER_ARRAY = {"kind": "array", "item": {"kind": "big_integer"}}
 
 
@@ -193,12 +192,47 @@ def test_array_field_in_text_relation_column_parses():
     assert refs == [0, 0, 1]
 
 
-def test_text_columns_without_array_parsing_keep_the_fast_paths():
+def test_text_columns_keep_fast_paths_unless_array_parsing_is_needed():
     rows = [(UUID(int=1), "{1,2}")]
     # No array field: psycopg's rows are reused as they are.
     assert project([2950, 25], rows)[1] is rows
-    # Wire text stays text, as on the wire path.
-    wire = project(
-        [2950, 25], rows, types={"v1": INTEGER_ARRAY}, encodings={"v1": "wire"}
-    )
-    assert MsgpackResultSet(wire).tuples([1]) == [("{1,2}",)]
+
+    # Wire encoding parses the array but keeps its items as strings.
+    def read(native):
+        wire = project(
+            [2950, 25], rows, native=native, types={"v1": INTEGER_ARRAY},
+            encodings={"v1": "wire"},
+        )
+        return MsgpackResultSet(wire).tuples([1])
+
+    assert read(True) == read(False) == [(["1", "2"],)]
+
+
+def test_array_result_intent_is_separate_from_binding():
+    from sway._msgpack import msgpack
+    from sway.core._result_arrays import ArrayRequest, ArrayResultSpec
+    from sway.db.pool import _pack_request
+
+    ir = {
+        "column_types": {
+            "v0": ArrayResultSpec({"kind": "string", "length": 50}, True),
+            "v1": ArrayResultSpec(INTEGER_ARRAY, False),
+        }
+    }
+    packed = _pack_request(ir)
+    assert msgpack.unpackb(packed) == {
+        "column_types": {
+            "v0": {"kind": "string", "length": 50},
+            "v1": INTEGER_ARRAY,
+        }
+    }
+    metadata = {"types": msgpack.unpackb(packed)["column_types"]}
+    assert isinstance(packed, ArrayRequest)
+    packed.apply(metadata)
+    for native in (True, False):
+        rows = [("{a,b}", '{"a":"b"}')]
+        result = project(
+            [1043, 25], rows, native=native, types=metadata["types"],
+            encodings={"v0": "wire", "v1": "wire"},
+        )
+        assert result[1] == [[["a", "b"], '{"a":"b"}']]

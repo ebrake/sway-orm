@@ -120,6 +120,7 @@ if TYPE_CHECKING:
     from sway.queries.select import Query
     from sway.queries.typed import FlatValuesListQuery, ValuesListQuery, ValuesQuery
 
+from sway.core._result_arrays import ArrayResultSpec
 from sway.exceptions import FieldError, ManagerError, NotFoundError
 from sway.models.db_schema import _HYDRATION_MODE, _capture_private_defaults
 from sway.models.field import Field, SwayFieldInfo
@@ -209,7 +210,7 @@ def _persisted_key_matches(key: Any, persisted: Any, column: ColumnMeta) -> bool
     if key == persisted:
         return True
 
-    # Mutation results use MessagePack scalar encodings for these SQL types.
+    # MessagePack clients return scalar encodings for these SQL types.
     # Decode only the wire type so application validators cannot mask a change.
     adapter = _RETURNING_KEY_ADAPTERS.get(type(key))
     if adapter is None or persisted is None:
@@ -1246,7 +1247,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
             # have no column of their own, nor a reverse mapping
             if not is_column_field(meta):
                 continue
-            python_type = meta.python_type
+            python_type, _ = _unwrap_annotated_optional(meta.python_type)
             is_list = get_origin(python_type) is list
             if is_list and (items := get_args(python_type)):
                 python_type, _ = _unwrap_annotated_optional(items[0])
@@ -1259,9 +1260,10 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                 kind = spec["item"]["kind"]
             native_types = _NATIVE_MODEL_TYPES.get(kind)
             field_info = model_fields.get(field_name)
+            json_text = field_info is not None and _requires_json_text(field_info)
             if (
                 kind == "unknown"
-                or (field_info is not None and _requires_json_text(field_info))
+                or json_text
                 or (
                     native_types is not None
                     and (
@@ -1272,6 +1274,9 @@ class Model(BaseModel, metaclass=SwayModelMeta):
             ):
                 model_wire_columns.add(meta.db_column)
             if spec is not None:
+                parse_array = is_list and not json_text
+                if parse_array != is_array or (parse_array and meta.primary_key):
+                    spec = ArrayResultSpec(spec, parse_array)
                 column_types[meta.db_column] = spec
             elif (hint := bind_type_for_meta(meta)) is not None:
                 bind_types[meta.db_column] = hint

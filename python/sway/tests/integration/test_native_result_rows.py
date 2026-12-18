@@ -16,12 +16,12 @@ from sway import Avg, Field, Max, Min, Model, Sum, atomic
 from sway._msgpack import msgpack
 from sway.core.ir import build_delete_ir, build_raw_sql_ir
 from sway.core.types import TYPE_REGISTRY, TypeDescriptor
-from sway.db import AsyncTransaction
+from sway.db import AsyncDatabase, AsyncTransaction
 from sway.models.registry import register_table
 from sway.queries._result_set import fetch_result
 from sway.queries.raw import execute_raw
 
-from .conftest import AllTypes
+from .conftest import AllTypes, Author
 
 
 @pytest.mark.asyncio
@@ -48,6 +48,98 @@ class BytesOnlyClient:
 
     async def execute(self, ir):
         return await self.client.execute(ir)
+
+
+@pytest.mark.asyncio
+async def test_mutations_pack_requests_only(db, monkeypatch):
+    pack = Mock(wraps=msgpack.packb)
+    unpack = Mock(wraps=msgpack.unpackb)
+    monkeypatch.setattr(msgpack, "packb", pack)
+    monkeypatch.setattr(msgpack, "unpackb", unpack)
+    token = UUID(int=42)
+    item = await AllTypes.create(
+        client=db, uuid_val=token, decimal_val=Decimal("1.23"),
+        json_val={"nested": [[1], [2]]},
+    )
+    assert item.uuid_val == token
+    assert item.decimal_val == Decimal("1.23")
+    assert item.json_val == {"nested": [[1], [2]]}
+    async with atomic(using=db.name) as tx:
+        batch = await AllTypes.bulk_create([AllTypes(), AllTypes()], client=tx)
+        assert all(row.id is not None for row in batch)
+        assert batch[0].id != batch[1].id
+        [changed] = await AllTypes.filter(id=item.id).update(
+            decimal_val=Decimal("2.34"), returning=True, client=tx.transaction
+        )
+        assert changed.decimal_val == Decimal("2.34")
+        assert changed.uuid_val == token
+        assert await AllTypes.filter(id=item.id).delete(client=tx) == 1
+        _, created = await Author.get_or_create(
+            email="native@test.com", defaults={"name": "Native"}, client=tx
+        )
+        assert created
+    assert [call.args[0]["op"] for call in pack.call_args_list] == [
+        "insert", "insert", "update", "delete", "select", "insert"
+    ]
+    unpack.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_mutation_respects_execute_override(db):
+    class WrappedDatabase(AsyncDatabase):
+        async def execute(self, ir):
+            calls.append(ir["op"])
+            return await db.execute(ir)
+
+    calls = []
+    client = WrappedDatabase(db.url, auto_register=False)
+    row = await AllTypes.create(client=client, uuid_val=UUID(int=7))
+    assert row.uuid_val == UUID(int=7)
+    assert calls == ["insert"]
+
+
+@pytest.mark.asyncio
+async def test_returning_passes_native_values_to_validation(db):
+    seen = []
+
+    class Returned(Model):
+        id: int = Field(db_pk=True)
+        token: UUID
+        amount: Decimal
+        stamp: datetime = Field(db_type="TIMESTAMPTZ")
+        label: str = Field(db_type="UUID")
+
+        @model_validator(mode="before")
+        @classmethod
+        def capture(cls, data):
+            seen.append(dict(data))
+            return data
+
+        class Meta:
+            is_table = True
+            table_name = "native_returned"
+
+    register_table(Returned, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_returned (id bigint PRIMARY KEY, token uuid, "
+        "amount numeric, stamp timestamptz, label uuid)", client=db
+    )
+    token = UUID(int=45)
+    stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    await Returned.create(
+        id=1, token=token, amount=Decimal("1.23"), stamp=stamp, label=str(token), client=db
+    )
+    assert seen[-1]["token"] == token
+    assert seen[-1]["stamp"] == stamp
+    assert seen[-1]["label"] == str(token)
+    seen.clear()
+    [row] = await Returned.filter(id=1).update(
+        amount=Decimal("2.34"), returning=True, client=db
+    )
+    assert row.amount == Decimal("2.34")
+    assert seen[-1]["amount"] == row.amount
+    assert seen[-1]["token"] == token
+    assert seen[-1]["label"] == str(token)
 
 
 class NativeResultChild(Model):
@@ -466,6 +558,39 @@ async def test_union_tags_widened_native_columns_and_textualizes_widened_numbers
 
 
 @pytest.mark.asyncio
+async def test_string_array_in_text_column_parses_on_writes_and_reads(db):
+    class StringTags(Model):
+        id: int = Field(db_pk=True)
+        tags: list[str] | None = None
+
+        class Meta:
+            is_table = True
+            table_name = "native_result_string_tags"
+
+    register_table(StringTags, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_result_string_tags (id bigint PRIMARY KEY, tags text)",
+        client=db,
+    )
+    row = await StringTags.create(id=1, tags=["a", "b"], client=db)
+    assert row.tags == ["a", "b"]
+    row.tags = ["c", "d"]
+    assert (await row.save(client=db)).tags == ["c", "d"]
+    [updated] = await StringTags.filter(id=1).update(
+        tags=["a", "b"], returning=True, client=db
+    )
+    assert updated.tags == ["a", "b"]
+    assert (await StringTags.create(id=2, tags=None, client=db)).tags is None
+
+    ordered = StringTags.query().order_by("id")
+    for client in (db, BytesOnlyClient(db)):
+        rows = await ordered.all(client=client)
+        assert [row.tags for row in rows] == [["a", "b"], None]
+        tags = await ordered.values_list("tags", flat=True).all(client=client)
+        assert tags == [["a", "b"], None]
+
+
+@pytest.mark.asyncio
 async def test_array_field_in_text_column_parses_with_any_sibling_columns(db):
     # A view, or a column never migrated to an array type, holds array text.
     class TextTags(Model):
@@ -734,3 +859,83 @@ async def test_raw_rows_preserve_wire_types_and_duplicate_labels(db):
         assert await execute_raw(count_sql, client=tx) == [{"n": 1}]
         assert await execute_raw("DELETE FROM raw_write RETURNING id", client=tx) == [{"id": 1}]
         assert await execute_raw(count_sql, client=tx) == [{"n": 0}]
+
+
+@pytest.mark.asyncio
+async def test_json_union_in_text_column_keeps_json_text(db):
+    class Document(Model):
+        id: int = Field(db_pk=True)
+        payload: Json[list[str] | dict[str, str]]
+        revision: int
+
+        class Meta:
+            is_table = True
+            table_name = "native_json_union"
+
+    register_table(Document, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_json_union (id bigint PRIMARY KEY, payload text, revision bigint)",
+        client=db,
+    )
+    await execute_raw(
+        """INSERT INTO native_json_union VALUES (1, '{"a":"b"}', 0)""", client=db
+    )
+    for client in (db, BytesOnlyClient(db)):
+        [row] = await Document.query().all(client=client)
+        assert row.payload == {"a": "b"}
+    [updated] = await Document.filter(id=1).update(
+        revision=1, returning=True, client=db
+    )
+    assert updated.payload == {"a": "b"}
+
+
+@pytest.mark.asyncio
+async def test_lists_with_text_override_on_reads_and_writes(db):
+    class Tags(Model):
+        id: int = Field(db_pk=True)
+        tags: list[str] = Field(default=None, db_type="TEXT", db_default="'{a,b}'")
+        numbers: list[int] = Field(default=None, db_type="TEXT", db_default="'{1,2}'")
+        revision: int
+
+        class Meta:
+            is_table = True
+            table_name = "native_text_override"
+
+    class Entry(Model):
+        id: int = Field(db_pk=True)
+        owner: Tags | None = None
+
+        class Meta:
+            is_table = True
+            table_name = "native_text_entry"
+
+    for model in (Tags, Entry):
+        register_table(model, overwrite=True)
+    await execute_raw(
+        "CREATE TABLE native_text_override "
+        "(id bigint PRIMARY KEY, tags text DEFAULT '{a,b}', "
+        "numbers text DEFAULT '{1,2}', revision bigint)",
+        client=db,
+    )
+    await execute_raw(
+        "CREATE TABLE native_text_entry (id bigint PRIMARY KEY, owner_id bigint)",
+        client=db,
+    )
+    await execute_raw("INSERT INTO native_text_entry VALUES (1, 1)", client=db)
+
+    def check(row):
+        assert row.tags == ["a", "b"]
+        assert row.numbers == [1, 2]
+
+    # The server supplies PostgreSQL array text. TEXT binding is unchanged.
+    row = await Tags.create(id=1, revision=0, client=db)
+    check(row)
+    row.revision = 1
+    check(await row.save(update_fields=["revision"], client=db))
+    [updated] = await Tags.filter(id=1).update(revision=2, returning=True, client=db)
+    check(updated)
+    for client in (db, BytesOnlyClient(db)):
+        [row] = await Tags.query().all(client=client)
+        check(row)
+        [entry] = await Entry.join("owner").all(client=client)
+        check(entry.owner)

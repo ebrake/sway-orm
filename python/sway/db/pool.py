@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 lazy import asyncio
 
 from sway._msgpack import msgpack
+from sway.core._result_arrays import ArrayRequest
 from sway.core.types import serialize_value
 from sway.db.registry import register_connection
 lazy from sway.core import close_all_pools, close_pool
@@ -20,6 +21,7 @@ lazy from sway.core import execute_rows as _execute_rows
 lazy from sway.core import init_pool as _init_pool
 lazy from sway.core import init_pool_overwrite as _init_pool_overwrite
 lazy from sway.core import pool_backend as _pool_backend
+lazy from sway.core._psycopg import execute_mutation as _execute_mutation
 
 if TYPE_CHECKING:
     from sway.queries._result_set import ResultSet
@@ -28,6 +30,11 @@ if TYPE_CHECKING:
 def _msgpack_encoder(obj: Any) -> Any:
     """Encode non-native types for msgpack via TYPE_REGISTRY."""
     return serialize_value(obj)
+
+
+def _pack_request(ir: dict[str, Any]) -> bytes:
+    packed = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
+    return ArrayRequest.attach(packed, ir)
 
 
 def _normalize_duration(value: float | int | timedelta | None) -> float | None:
@@ -213,6 +220,11 @@ class AsyncDatabase:
         if not self._connected:
             await self.connect()
 
+    async def _execute_mutation(
+        self, ir: dict[str, Any], wire_columns: frozenset[str]
+    ) -> dict[str, Any]:
+        return await _execute_mutation(self.name, self._pack_query(ir), wire_columns)
+
     async def execute(self, ir: dict[str, Any]) -> bytes:
         """
         Execute a query using the IR format against this database.
@@ -239,8 +251,7 @@ class AsyncDatabase:
             raise RuntimeError(
                 f"Database '{self.name}' not connected. Call connect() first."
             )
-        packed = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
-        return packed
+        return _pack_request(ir)
 
     async def __aenter__(self) -> AsyncDatabase:
         """Context manager entry."""

@@ -76,11 +76,11 @@ Rust Integration:
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, cast
+from functools import partial
+from typing import TYPE_CHECKING, Any
 lazy import asyncio
 
-from sway._msgpack import msgpack
-from sway.db.pool import _msgpack_encoder, _normalize_duration
+from sway.db.pool import _normalize_duration, _pack_request
 from sway.db.registry import get_connection
 lazy from sway.core import begin_transaction as _begin_transaction
 lazy from sway.core import commit_transaction as _commit_transaction
@@ -91,6 +91,7 @@ lazy from sway.core import release_savepoint as _release_savepoint
 lazy from sway.core import rollback_to_savepoint as _rollback_to_savepoint
 lazy from sway.core import rollback_transaction as _rollback_transaction
 lazy from sway.core._psycopg import execute_in_savepoint as _execute_in_savepoint
+lazy from sway.core._psycopg import execute_mutation_in_transaction
 lazy from sway.core.wrapper import DatabaseError
 lazy from sway.queries._result_set import fetch_raw_result, fetch_result
 
@@ -166,6 +167,20 @@ class AsyncTransaction:
         """Execute one statement in its own savepoint on this transaction."""
         return await self._run(_execute_in_savepoint, ir)
 
+    async def _execute_mutation(
+        self,
+        ir: dict[str, Any],
+        wire_columns: frozenset[str],
+        *,
+        savepoint: bool = False,
+    ) -> dict[str, Any]:
+        execute = partial(
+            execute_mutation_in_transaction,
+            wire_columns=wire_columns,
+            savepoint=savepoint,
+        )
+        return await self._run(execute, ir)
+
     async def _run[T](
         self,
         execute: Callable[[str, int, bytes], Awaitable[T]],
@@ -177,7 +192,7 @@ class AsyncTransaction:
                 "Transaction can no longer be used because its timeout elapsed"
             )
 
-        ir_bytes = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
+        ir_bytes = _pack_request(ir)
         remaining = self._remaining_timeout()
         if remaining is None:
             return await execute(self._database.name, tx_id, ir_bytes)
@@ -342,6 +357,19 @@ class AtomicTransactionContext:
             tx: AsyncTransaction = entry["transaction"]
             return tx
         raise RuntimeError("transaction.atomic context not entered")
+
+    async def _execute_mutation(
+        self,
+        ir: dict[str, Any],
+        wire_columns: frozenset[str],
+        *,
+        savepoint: bool = False,
+    ) -> dict[str, Any]:
+        from sway.queries._result_set import fetch_mutation
+
+        return await fetch_mutation(
+            self.transaction, ir, wire_columns, savepoint=savepoint
+        )
 
     async def execute(self, ir: dict[str, Any]) -> bytes:
         return await self.transaction.execute(ir)

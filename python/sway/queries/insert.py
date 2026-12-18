@@ -15,7 +15,6 @@ from collections.abc import Callable, Iterable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from sway._msgpack import msgpack
 from sway.core import ir, wrapper
 from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY
 from sway.models.metadata import (
@@ -23,6 +22,7 @@ from sway.models.metadata import (
     is_column_field,
     validate_conflict_target,
 )
+from sway.queries._result_set import fetch_mutation
 from sway.queries.base import (
     SupportsExecute,
     _build_bind_types,
@@ -253,10 +253,9 @@ class InsertQuery:
 
     async def execute(self, client: SupportsExecute) -> dict[str, Any]:
         """Execute insert query."""
-        ir = self.to_ir()
-        result_bytes = await client.execute(ir)
-        result: dict[str, Any] = msgpack.unpackb(result_bytes, raw=False)
-        return result
+        return await fetch_mutation(
+            client, self.to_ir(), self.model_class._db_meta.model_wire_columns
+        )
 
 
 __all__ = ["InsertQuery"]
