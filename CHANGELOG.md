@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
+
+**Upgrading from 2.0.1**. If you store plain scalar lists in text columns, [convert existing rows and defaults](#lists-in-text-columns) before using 2.1.0. The core ABI advances from 9 to 10. Rebuild source checkouts with `make build-core`, even if an earlier development build already reports ABI 10.
 
 ### Native UUID filters and MessagePack
 
@@ -8,11 +10,11 @@ Sway can pass multiple UUID lists directly to Psycopg in SELECT filters, includi
 
 In a local PostgreSQL 18 benchmark, `filter(id__in=left).exclude(id__in=right).count()` used 10,000 UUIDs on the left and 5,000 on the right. Compiler input shrank from **570,256 to 274 bytes**. Median preparation time fell from 11.77 to 1.54 ms, and end-to-end count time fell **34%**, from 28.02 to 18.44 ms. These are medians of six warmed trials alternating full payloads and slots on the same release build.
 
-Built-in model reads, [`execute_raw()` results](https://github.com/ebrake/sway-orm/pull/53) and [mutation results](https://github.com/ebrake/sway-orm/pull/55) skip MessagePack encoding. Sway still uses MessagePack for query structure, most parameters and results returned through `execute()`, including `count()`, `exists()` and terminal aggregates. See [where Sway uses MessagePack](docs/advanced/internals.md#where-sway-uses-messagepack).
+Built-in model reads, [`execute_raw()` results](https://github.com/ebrake/sway-orm/pull/53) and [mutation results](https://github.com/ebrake/sway-orm/pull/55) skip MessagePack encoding. Sway still uses MessagePack for query structure, most parameters and results returned through `execute()`, including `count()`, `exists()` and terminal aggregates. See [where Sway uses MessagePack](https://github.com/ebrake/sway-orm/blob/f4392bbd8446793bc4a81bc6ccef19e038ae6260/docs/advanced/internals.md#where-sway-uses-messagepack).
 
 ### PostgreSQL reads
 
-Sway converts mixed rows and timestamp arrays in Rust. It reuses driver tuples when values are ready to use and copies rows that need conversion or deferred decoding. The core ABI advances from 9 to 11. Rebuild source checkouts with `make build-core`.
+Sway converts mixed rows and timestamp arrays in Rust. It reuses driver tuples when values are ready to use and copies rows that need conversion or deferred decoding.
 
 ### Lists in text columns
 
@@ -25,6 +27,8 @@ UPDATE t SET col = ARRAY(SELECT jsonb_array_elements_text(col::jsonb))::text WHE
 Also replace legacy defaults such as `DEFAULT '[]'` with `ALTER TABLE t ALTER COLUMN col SET DEFAULT '{}'`.
 
 The query assumes valid JSON. Quotes and backslashes round-trip, but invalid escapes such as `\u{1b}` abort the statement. For boolean lists, map `true` and `false` to `t` and `f` to match Sway’s filters.
+
+### PostgreSQL enum arrays
 
 Sway now decodes PostgreSQL enum arrays into lists on typed reads and writes with `RETURNING`, even when Psycopg returns the array as text. This fixes a validation error when creating a model with an enum array.
 
