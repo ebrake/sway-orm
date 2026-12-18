@@ -45,3 +45,9 @@ pyo3::create_exception!(
     IntegrityError,
     "A CHECK constraint was violated."
 );
+pyo3::create_exception!(
+    sway._sway_core,
+    ExclusionViolationError,
+    IntegrityError,
+    "An EXCLUDE constraint was violated."
+);

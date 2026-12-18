@@ -79,6 +79,10 @@ fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "CheckViolationError",
         m.py().get_type::<errors::CheckViolationError>(),
     )?;
+    m.add(
+        "ExclusionViolationError",
+        m.py().get_type::<errors::ExclusionViolationError>(),
+    )?;
 
     Ok(())
 }

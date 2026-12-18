@@ -329,10 +329,24 @@ values remain, Sway raises `ManagerError`.
 
 Sway uses a plain `INSERT`. Inside a Sway transaction, a savepoint protects
 the insert so a conflict leaves the transaction usable. If the insert raises
-a unique or exclusion violation and the second lookup finds no row, Sway
-re-raises the original error with its constraint details. Constraints deferred
+`UniqueViolationError` or `ExclusionViolationError` and the second lookup
+finds no row, Sway re-raises that error with its constraint details. Other
+integrity errors propagate without a second lookup. Constraints deferred
 until commit can still fail at commit. At higher isolation levels you may
 need to retry the transaction.
+
+A custom `client` that runs inside a transaction gets the same protection only
+if it implements `async def execute_in_savepoint(self, ir) -> bytes`, which
+runs one statement in its own savepoint. A wrapper around a Sway transaction
+can forward the call to the transaction's `execute_in_savepoint()`. Sway uses
+the method only when it is defined in the same class as `execute` or in a
+subclass of it. Any subclass that overrides `execute()`, including a subclass
+of `AsyncTransaction` or `AtomicTransactionContext`, must also override
+`execute_in_savepoint()`. Sway's `execute_in_savepoint()` bypasses `execute()`,
+so a subclass that logs in `execute()` should also log in its
+`execute_in_savepoint()` override. Without savepoint support, a lost race
+aborts the transaction. Sway still re-raises the original violation with its
+constraint details.
 
 If a `BEFORE INSERT` trigger redirects the insert and returns `NULL`, Sway
 reports `created=True` and runs `post_save` on the submitted instance. No

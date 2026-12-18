@@ -447,7 +447,7 @@ async def execute_raw[M: BaseModel](
         params: Query parameters (use these to prevent SQL injection!)
         model: A Pydantic model to validate each row as, by column name.
         using: Connection alias (default: "default")
-        client: Explicit client (AsyncDatabase or AsyncTransaction)
+        client: Explicit client (AsyncDatabase, AsyncTransaction or any SupportsExecute)
 
     Returns:
         List of dicts for SELECT queries, or of `model` instances.

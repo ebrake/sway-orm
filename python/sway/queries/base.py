@@ -65,6 +65,7 @@ from sway.db.transaction import (
 )
 from sway.exceptions import (
     CheckViolationError,
+    ExclusionViolationError,
     FieldLookupError,
     ForeignKeyViolationError,
     IntegrityError,
@@ -89,6 +90,7 @@ _CORE_ERROR_MAP: tuple[tuple[type[BaseException], type[IntegrityError]], ...] = 
     (_core.ForeignKeyViolationError, ForeignKeyViolationError),
     (_core.NotNullViolationError, NotNullViolationError),
     (_core.CheckViolationError, CheckViolationError),
+    (_core.ExclusionViolationError, ExclusionViolationError),
     (_core.IntegrityError, IntegrityError),
 )
 
@@ -97,9 +99,7 @@ def _translate_core_error(exc: BaseException) -> ManagerError | None:
     """Map backend exception types onto the public Sway hierarchy."""
     for core_cls, sway_cls in _CORE_ERROR_MAP:
         if isinstance(exc, core_cls):
-            error = sway_cls(str(exc))
-            error.sqlstate = getattr(exc.__cause__, "sqlstate", None)
-            return error
+            return sway_cls(str(exc))
     return None
 
 
@@ -123,6 +123,26 @@ class SupportsExecuteRows(Protocol):
     """
 
     async def execute_rows(self, ir: dict[str, Any]) -> ResultSet: ...
+
+
+class SupportsExecuteInSavepoint(Protocol):
+    """Optional capability for clients that run a statement in its own savepoint.
+
+    `get_or_create()` uses it so a failed insert leaves an open transaction
+    usable. The same method resolution rule as `SupportsExecuteRows` applies.
+    """
+
+    async def execute_in_savepoint(self, ir: dict[str, Any]) -> bytes: ...
+
+
+class _SavepointClient:
+    """Run each statement through the wrapped client's savepoint method."""
+
+    def __init__(self, client: SupportsExecuteInSavepoint) -> None:
+        self._client = client
+
+    async def execute(self, ir: dict[str, Any]) -> bytes:
+        return await self._client.execute_in_savepoint(ir)
 
 
 # TypeVar for query builders (covariant for subclassing)
@@ -288,6 +308,7 @@ def _resolve_pool_name(
 
 __all__ = [
     "SupportsExecute",
+    "SupportsExecuteInSavepoint",
     "TQuery",
     "_model_key",
     "_resolve_registered_model",

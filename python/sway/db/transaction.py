@@ -159,6 +159,10 @@ class AsyncTransaction:
         """Execute a SELECT on this transaction and return its decoded rows."""
         return await self._run(_execute_rows_in_transaction, ir)
 
+    async def execute_in_savepoint(self, ir: dict[str, Any]) -> bytes:
+        """Execute one statement in its own savepoint on this transaction."""
+        return await self._run(_execute_in_savepoint, ir)
+
     async def _run[T](
         self,
         execute: Callable[[str, int, bytes], Awaitable[T]],
@@ -218,16 +222,6 @@ class AsyncTransaction:
                 raise TransactionTimeoutError(f"Transaction {tx_id} exceeded timeout")
         else:
             await _commit_transaction(tx_id)
-
-
-class _SavepointClient:
-    """Execute each statement in its own savepoint on the supplied transaction."""
-
-    def __init__(self, transaction: AsyncTransaction) -> None:
-        self._transaction = transaction
-
-    async def execute(self, ir: dict[str, Any]) -> bytes:
-        return await self._transaction._run(_execute_in_savepoint, ir)
 
 
 class AtomicTransactionContext:
@@ -348,6 +342,9 @@ class AtomicTransactionContext:
 
     async def execute(self, ir: dict[str, Any]) -> bytes:
         return await self.transaction.execute(ir)
+
+    async def execute_in_savepoint(self, ir: dict[str, Any]) -> bytes:
+        return await self.transaction.execute_in_savepoint(ir)
 
     async def execute_rows(self, ir: dict[str, Any]) -> ResultSet:
 

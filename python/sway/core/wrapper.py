@@ -220,6 +220,16 @@ except ImportError, AttributeError:  # pragma: no cover - extension missing or o
         """Stub: Rust core does not expose feature version checks."""
 
 
+try:
+    ExclusionViolationError = importlib.import_module(
+        "sway._sway_core"
+    ).ExclusionViolationError
+except ImportError, AttributeError:  # pragma: no cover - extension missing or older
+
+    class ExclusionViolationError(IntegrityError):  # type: ignore[no-redef]
+        """Stub: Rust core does not expose exclusion violations."""
+
+
 __all__ = [
     "listen",
     "execute",
@@ -256,4 +266,5 @@ __all__ = [
     "ForeignKeyViolationError",
     "NotNullViolationError",
     "CheckViolationError",
+    "ExclusionViolationError",
 ]

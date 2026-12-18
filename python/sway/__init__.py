@@ -66,6 +66,7 @@ lazy from sway.db import (
 )
 lazy from sway.exceptions import (
     CheckViolationError,
+    ExclusionViolationError,
     FieldError,
     FieldLookupError,
     FieldLookupValueError,
@@ -142,6 +143,7 @@ __all__ = [
     "ForeignKeyViolationError",
     "NotNullViolationError",
     "CheckViolationError",
+    "ExclusionViolationError",
     "atomic",
     "F",
     "Q",

@@ -29,7 +29,8 @@ SwayError (base)
         ├── UniqueViolationError     - UNIQUE / PRIMARY KEY constraint
         ├── ForeignKeyViolationError - FOREIGN KEY constraint
         ├── NotNullViolationError    - NOT NULL constraint
-        └── CheckViolationError      - CHECK constraint
+        ├── CheckViolationError      - CHECK constraint
+        └── ExclusionViolationError  - EXCLUDE constraint
 ```
 
 ## Base Exception
@@ -278,13 +279,14 @@ user, created = await User.get_or_create(
 
 ### Constraint-Specific Errors
 
-`IntegrityError` has four subclasses, one per constraint kind:
+`IntegrityError` has five subclasses, one per constraint kind:
 
 ```python
 class UniqueViolationError(IntegrityError):     # UNIQUE / PRIMARY KEY
 class ForeignKeyViolationError(IntegrityError): # FOREIGN KEY
 class NotNullViolationError(IntegrityError):    # NOT NULL
 class CheckViolationError(IntegrityError):      # CHECK
+class ExclusionViolationError(IntegrityError):  # EXCLUDE
 ```
 
 Sway maps Psycopg's PostgreSQL constraint exceptions to the corresponding Sway exception classes.
@@ -301,7 +303,7 @@ except ForeignKeyViolationError:
 ```
 
 !!! note "Existing code keeps working"
-    All four are subclasses of `IntegrityError`, so `except IntegrityError` still catches every constraint violation.
+    All five are subclasses of `IntegrityError`, so `except IntegrityError` still catches every constraint violation.
 
 ## Error Handling Patterns
 
@@ -383,6 +385,7 @@ from sway import (
     ForeignKeyViolationError,
     NotNullViolationError,
     CheckViolationError,
+    ExclusionViolationError,
 )
 ```
 
@@ -402,6 +405,7 @@ from sway.exceptions import (
     ForeignKeyViolationError,
     NotNullViolationError,
     CheckViolationError,
+    ExclusionViolationError,
 )
 ```
 

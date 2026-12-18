@@ -77,6 +77,7 @@ _ERROR_TYPES = (
     (psycopg.errors.ForeignKeyViolation, wrapper.ForeignKeyViolationError),
     (psycopg.errors.NotNullViolation, wrapper.NotNullViolationError),
     (psycopg.errors.CheckViolation, wrapper.CheckViolationError),
+    (psycopg.errors.ExclusionViolation, wrapper.ExclusionViolationError),
     (psycopg.IntegrityError, wrapper.IntegrityError),
 )
 _PG_TYPES = frozendict(
