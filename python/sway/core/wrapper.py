@@ -31,7 +31,7 @@ Functions Exported:
         execute, execute_in_transaction, execute_rows, execute_rows_in_transaction
 
     Write-value serialization:
-        serialize_column_values
+        serialize_column_values, serialize_bulk_insert, serialize_bulk_update
 
     Transactions:
         begin_transaction, commit_transaction, rollback_transaction
@@ -89,6 +89,8 @@ _FUNCTIONS = (
     "_prefetch_reverse",
     "_prefetch_many",
     "serialize_column_values",
+    "serialize_bulk_insert",
+    "serialize_bulk_update",
     "render_sql_debug",
     "prepare_postgres",
     "_split_join_rows",
@@ -204,6 +206,8 @@ _resolve_filter = _exports.get("_resolve_filter")
 _finish_filter = _exports.get("_finish_filter")
 serialize_filter_list = _exports.get("serialize_filter_list")
 serialize_column_values = _exports["serialize_column_values"]
+serialize_bulk_insert = _exports["serialize_bulk_insert"]
+serialize_bulk_update = _exports["serialize_bulk_update"]
 
 
 # The Python backend uses these exception types to report PostgreSQL errors.
@@ -264,6 +268,8 @@ __all__ = [
     "execute_rows",
     "execute_rows_in_transaction",
     "serialize_column_values",
+    "serialize_bulk_insert",
+    "serialize_bulk_update",
     "init_pool",
     "init_pool_overwrite",
     "close_pool",

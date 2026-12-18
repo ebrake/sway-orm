@@ -25,7 +25,7 @@ from typing_extensions import TypeForm  # noqa: UP035
 
 from sway._msgpack import msgpack
 from sway.core import ir, wrapper
-from sway.core.types import serialize_value
+from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY, serialize_value
 from sway.exceptions import ManagerError, UnsupportedServerVersionError
 from sway.models.db_schema import (
     _PRIVATE_DEFAULTS,
@@ -778,30 +778,19 @@ class MutationMixin(Generic[TModel]):
 
         exec_client = await _resolve_execution_client(using, client)
 
-        # Build bulk_update payload
-        column_map = _field_columns(self.model_class)
-        bulk_entries: list[dict[str, Any]] = []
-        written: list[tuple[TModel, dict[str, Any]]] = []
+        # Dumps stay lazy so serializer callbacks keep their row order.
         dumps = _update_dumps(self.model_class, objects_list, columns, pk_field)
-        for obj, pk_value, all_values in dumps:
-            # Extract requested fields and map to db_column names
-            values = {
-                field_name: all_values[field_name]
-                for field_name in columns
-                if field_name in all_values
-            }
-            mapped_values = _serialize_column_values(
-                values, column_map, _serialize_value_for_ir, map_first=False
-            )
-
-            if mapped_values:
-                written.append((obj, values))
-                bulk_entries.append(
-                    {
-                        "filters": {pk_column: pk_value},
-                        "values": mapped_values,
-                    }
-                )
+        bulk_entries: list[dict[str, Any]]
+        written: list[tuple[TModel, dict[str, Any]]]
+        bulk_entries, written = wrapper.serialize_bulk_update(
+            dumps,
+            columns,
+            pk_column,
+            _field_columns(self.model_class),
+            _serialize_value_for_ir,
+            TYPE_REGISTRY,
+            _BUILTIN_TYPE_REGISTRY,
+        )
 
         if not bulk_entries:
             return 0

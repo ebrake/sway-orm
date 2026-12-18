@@ -16,7 +16,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from sway._msgpack import msgpack
-from sway.core import ir
+from sway.core import ir, wrapper
+from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY
 from sway.models.metadata import (
     db_column_for,
     is_column_field,
@@ -197,10 +198,13 @@ class InsertQuery:
             if not self._bulk_values:
                 raise ValueError("Bulk INSERT requires at least one row")
 
-            serialized_bulk = [
-                self._serialize_values(row, columns, fallback)
-                for row in self._bulk_values
-            ]
+            serialized_bulk = wrapper.serialize_bulk_insert(
+                self._bulk_values,
+                columns,
+                fallback,
+                TYPE_REGISTRY,
+                _BUILTIN_TYPE_REGISTRY,
+            )
             if on_conflict is not None:
                 # The outcome flag needs full-row RETURNING, which bulk skips.
                 on_conflict = {

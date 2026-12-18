@@ -147,3 +147,82 @@ pub(crate) fn serialize_filter_list<'py>(
     }
     Ok(output)
 }
+
+/// Use an exact dict as is. Build one from any other mapping's items(),
+/// which a custom mapping may override or yield as non-tuple pairs.
+fn mapping_as_dict<'py>(row: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+    if let Ok(dict) = row.cast_exact::<PyDict>() {
+        return Ok(dict.clone());
+    }
+    PyDict::from_sequence(&row.call_method0(intern!(row.py(), "items"))?)
+}
+
+/// Convert one batch after the complete insert has passed payload checks.
+/// Keep unaliased fields and input order intact for generated key assignment.
+#[pyfunction]
+pub(crate) fn serialize_bulk_insert<'py>(
+    rows: &Bound<'py, PyList>,
+    columns: &Bound<'py, PyDict>,
+    fallback: &Bound<'py, PyAny>,
+    registry: &Bound<'py, PyDict>,
+    builtins: &Bound<'py, PyDict>,
+) -> PyResult<Bound<'py, PyList>> {
+    let output = PyList::empty(rows.py());
+    for row in rows.try_iter()? {
+        // Preserve custom mappings' items(), just like _serialize_column_values.
+        let values = mapping_as_dict(&row?)?;
+        output.append(serialize_column_values(
+            &values, columns, fallback, registry, builtins, true,
+        )?)?;
+    }
+    Ok(output)
+}
+
+type UpdateDump<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+/// Build the bulk update IR alongside the original fields used to mark writes.
+/// Consume each dump and run its serializers before requesting the next one.
+#[pyfunction]
+pub(crate) fn serialize_bulk_update<'py>(
+    dumps: &Bound<'py, PyAny>,
+    selected: &Bound<'py, PyDict>,
+    pk_column: &Bound<'py, PyString>,
+    columns: &Bound<'py, PyDict>,
+    fallback: &Bound<'py, PyAny>,
+    registry: &Bound<'py, PyDict>,
+    builtins: &Bound<'py, PyDict>,
+) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
+    let py = dumps.py();
+    let entries = PyList::empty(py);
+    let written = PyList::empty(py);
+    for dump in dumps.try_iter()? {
+        let (instance, key, row): UpdateDump<'_> = dump?.extract()?;
+        let values = PyDict::new(py);
+        selected.locked_for_each(|field, _| {
+            if let Ok(data) = row.cast_exact::<PyDict>() {
+                if let Some(value) = data.get_item(&field)? {
+                    values.set_item(field, value)?;
+                }
+            } else if row.contains(&field)? {
+                values.set_item(&field, row.get_item(&field)?)?;
+            }
+            Ok(())
+        })?;
+        if values.is_empty() {
+            continue;
+        }
+        let mapped =
+            serialize_column_values(&values, columns, fallback, registry, builtins, false)?;
+        if mapped.is_empty() {
+            continue;
+        }
+        let filters = PyDict::new(py);
+        filters.set_item(pk_column, key)?;
+        let entry = PyDict::new(py);
+        entry.set_item(intern!(py, "filters"), filters)?;
+        entry.set_item(intern!(py, "values"), mapped)?;
+        entries.append(entry)?;
+        written.append((instance, values))?;
+    }
+    Ok((entries, written))
+}

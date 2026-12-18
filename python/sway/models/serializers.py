@@ -36,7 +36,7 @@ Functions:
         Used by bulk_create() to accept mixed input.
 """
 
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any, TypeVar
 
 from pydantic_core import PydanticUndefined
@@ -112,7 +112,13 @@ def _dump_insert_data(instance: Model) -> dict[str, Any]:
     data = _dump_db_fields(instance, exclude=excluded)
     if pk_field and pk_value is not PydanticUndefined and pk_value is not None:
         data.setdefault(pk_field, pk_value)
-    explicitly_set = instance.model_fields_set
+    return _omit_unset_nulls(data, instance.model_fields_set)
+
+
+def _omit_unset_nulls(
+    data: Mapping[str, Any], explicitly_set: set[str]
+) -> dict[str, Any]:
+    """Drop None values the caller never set, keeping explicit NULLs."""
     return {
         name: value
         for name, value in data.items()
@@ -128,12 +134,7 @@ def _insert_payloads(model: type[TModel], batch: list[TModel]) -> list[dict[str,
             _prepare_fk_columns(instance, None)
             payload = _dump_insert_data(instance)
         else:
-            explicitly_set = instance.model_fields_set
-            payload = {
-                key: value
-                for key, value in dumps[index].items()
-                if value is not None or key in explicitly_set
-            }
+            payload = _omit_unset_nulls(dumps[index], instance.model_fields_set)
         if not payload:
             raise ManagerError("bulk_create() encountered an empty payload")
         payloads.append(payload)
