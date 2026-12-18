@@ -6,6 +6,10 @@
 
 Sway converts mixed rows and timestamp arrays in Rust. It reuses driver tuples when values are ready to use and copies rows that need conversion or deferred decoding. The core ABI advances from 9 to 10. Rebuild source checkouts with `make build-core`.
 
+Sway now decodes PostgreSQL enum arrays into lists on typed reads and writes with `RETURNING`, even when Psycopg returns the array as text. This fixes a validation error when creating a model with an enum array.
+
+Checking Psycopg’s text loaders reduced median conversion time for 100 enum-array rows by **13%** compared with the initial fix that queried the type registry (322 µs to 281 µs). This in-memory benchmark used a development build and excluded database I/O and model creation.
+
 ### Latency benchmarks
 
 Together, the three changes below reduced median latency by **45%** for a filter returning 949 users and **54%** for a join returning 20,000 posts with their users. Each individual change was measured separately against Sway 2.0.1.
