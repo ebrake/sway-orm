@@ -764,6 +764,7 @@ dependencies = [
  "mimalloc",
  "once_cell",
  "pyo3",
+ "rmpv",
  "sea-query",
  "serde_json",
  "sway-codec",

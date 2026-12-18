@@ -450,8 +450,15 @@ pub(crate) fn prepare_postgres<'py>(
 ) -> PyResult<Bound<'py, PyTuple>> {
     // PyBytes is immutable and stays alive until the detached work finishes.
     let ir_data = ir_bytes.as_bytes();
+    prepare_with(py, || decode_ir(ir_data))
+}
+
+pub(crate) fn prepare_with(
+    py: Python<'_>,
+    decode: impl FnOnce() -> PyResult<QueryIR> + Send,
+) -> PyResult<Bound<'_, PyTuple>> {
     let (sql, params, metadata) = py.detach(|| {
-        let ir = decode_ir(ir_data)?;
+        let ir = decode()?;
         if !ir.has_valid_map_keys() {
             return Err(PyValueError::new_err(
                 "Non-string, non-bytes type is not allowed for map key",
