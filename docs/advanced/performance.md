@@ -104,7 +104,7 @@ settings = PoolSettings(
     acquire_timeout=30,     # Don't wait forever
     idle_timeout=300,       # Close idle after 5 min
     max_lifetime=3600,      # Refresh connections hourly
-    test_before_acquire=True,  # Ping before use
+    ping_before_acquire=True,  # Ping before use
 )
 ```
 

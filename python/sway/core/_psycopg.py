@@ -317,7 +317,7 @@ async def _init_pool(name: str, url: str, settings: Any, *, overwrite: bool) -> 
             max_lifetime=settings.get("max_lifetime", 1800.0),
             check=(
                 AsyncConnectionPool.check_connection
-                if settings.get("test_before_acquire", True)
+                if settings.get("ping_before_acquire", True)
                 else None
             ),
             configure=configure,

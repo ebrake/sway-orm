@@ -63,7 +63,7 @@ class PoolSettings:
     acquire_timeout: float | int | timedelta | None = None
     idle_timeout: float | int | timedelta | None = None
     max_lifetime: float | int | timedelta | None = None
-    test_before_acquire: bool | None = None
+    ping_before_acquire: bool | None = None
 
     # Transaction cleanup settings
     transaction_timeout: float | int | timedelta | None = None
@@ -99,8 +99,8 @@ class PoolSettings:
             payload["connect_timeout"] = value
         if (value := _normalize_duration(self.max_lifetime)) is not None:
             payload["max_lifetime"] = value
-        if self.test_before_acquire is not None:
-            payload["test_before_acquire"] = bool(self.test_before_acquire)
+        if self.ping_before_acquire is not None:
+            payload["ping_before_acquire"] = bool(self.ping_before_acquire)
 
         # Add transaction cleanup settings
         if (value := _normalize_duration(self.transaction_timeout)) is not None:

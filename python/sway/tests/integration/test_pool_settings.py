@@ -65,12 +65,11 @@ class TestPoolSettings:
         assert rows[0]["application_name"] == "sway-test"
 
     @pytest.mark.asyncio
-    async def test_test_before_acquire(self, pool_db):
-        pool_db.settings = PoolSettings(test_before_acquire=True)
+    async def test_ping_before_acquire(self, pool_db):
+        pool_db.settings = PoolSettings(ping_before_acquire=True)
         await pool_db.connect()
 
-        # If test_before_acquire works, the pool pings before returning
-        # connections. Verify the pool is functional.
+        # Verify that a connection is usable with ping_before_acquire enabled.
         rows = await execute_raw("SELECT 1 AS ok", using=pool_db.name)
         assert rows[0]["ok"] == 1
 

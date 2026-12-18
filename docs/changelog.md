@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking change** — `PoolSettings(test_before_acquire=...)` is renamed to `ping_before_acquire`. The default is unchanged: the pool pings each connection before handing it out.
 - INSERT and UPDATE bind JSON objects containing `__expr__` as data. Only Sway expressions can supply SQL.
 - CHECK constraints and `drop_tables()` quote identifiers, including reserved words and mixed-case names. `add_check()` and `drop_check()` accept `schema.table`.
 - Dropping or changing a mixed-case CHECK constraint created by 1.4.1 or earlier falls back to the lowercase name PostgreSQL stored.

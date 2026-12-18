@@ -139,7 +139,7 @@ settings = PoolSettings(
     max_lifetime=1800.0,          # Max connection age (seconds)
 
     # Health check
-    test_before_acquire=True,     # Ping before using connection
+    ping_before_acquire=True,     # Ping before using connection
 
     # Transaction cleanup
     transaction_timeout=None,     # No pool-level transaction age limit
