@@ -29,6 +29,9 @@ const ABI_VERSION: u32 = 11;
 fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__abi_version__", ABI_VERSION)?;
 
+    m.add_function(wrap_pyfunction!(prefetch::prefetch_attach, m)?)?;
+    m.add_function(wrap_pyfunction!(prefetch::prefetch_keys_loaded, m)?)?;
+    m.add_function(wrap_pyfunction!(prefetch::prefetch_nested, m)?)?;
     m.add_function(wrap_pyfunction!(prefetch::prefetch_distinct, m)?)?;
     m.add_function(wrap_pyfunction!(prefetch::prefetch_reverse, m)?)?;
     m.add_function(wrap_pyfunction!(prefetch::prefetch_many, m)?)?;

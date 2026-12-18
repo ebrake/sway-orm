@@ -10,6 +10,7 @@ comparison of the current build and two baselines.
 For a 50,000-author prefetch, use `--authors 50000 --requests 1`. Prefetch
 binds its keys as one array parameter, so no batch size is needed; add
 `--authors-per-batch N` to bound the rows held per query.
+Use `many-prefetch` for eight posts per author with four shared tags per post.
 """
 
 from __future__ import annotations
@@ -114,6 +115,16 @@ async def seed(db: AsyncDatabase, workloads: tuple[Workload, ...]) -> None:
             f"INSERT INTO comments (id,post_id,body) SELECT i,1+(i-1)/8,'comment' FROM generate_series(1,{authors * 64}) i",
         ):
             await execute_raw(sql, client=db)
+    if any(w.kind == "many-prefetch" for w in workloads):
+        await execute_raw(
+            "INSERT INTO tags (id,name) SELECT i, i::text FROM generate_series(1,1024) i",
+            client=db,
+        )
+        await execute_raw(
+            "INSERT INTO post_tags (post_id,tag_id) "
+            "SELECT id, 1+(id-1+i)%1024 FROM posts CROSS JOIN generate_series(0,3) i",
+            client=db,
+        )
     if any(w.kind == "flat-chain" for w in workloads):
         await execute_raw(
             "CREATE TABLE bench_chain_nodes (id bigint PRIMARY KEY, label text, parent_id bigint)",
@@ -138,7 +149,7 @@ async def seed(db: AsyncDatabase, workloads: tuple[Workload, ...]) -> None:
 async def measure(
     url: str, workload: Workload, fixture_authors: int
 ) -> dict[str, float]:
-    from sway.tests.integration.conftest import Author, Comment
+    from sway.tests.integration.conftest import Author, Comment, Post
     from sway.tests.integration.test_relations import CollatedChild, CollatedParent
 
     kind = workload.kind
@@ -154,6 +165,9 @@ async def measure(
         register_table(ChainNode, overwrite=True)
         query = ChainNode.join("__".join(["parent"] * 8)).order_by("id")
         expected_count = 64_000
+    elif kind == "many-prefetch":
+        query = Post.prefetch("tags").order_by("id")
+        expected_count = workload.authors * 8
     elif kind == "prefetch":
         query = Author.prefetch("posts__comments").order_by("id")
         expected_count = workload.authors
@@ -211,6 +225,11 @@ async def measure(
                     assert row["id"] == expected
                     assert row["post__id"] == 1 + index // 8
                     assert row["post__author__id"] == 1 + index // 64
+                elif kind == "many-prefetch":
+                    assert isinstance(row, Post) and row.id == expected
+                    assert sorted(tag.id or 0 for tag in row.tags) == sorted(
+                        1 + (index + offset) % 1024 for offset in range(4)
+                    )
                 elif kind == "prefetch":
                     assert isinstance(row, Author) and row.id == expected
                     assert sorted(post.id or 0 for post in row.posts) == list(
@@ -308,6 +327,7 @@ def main() -> None:
             "flat-chain",
             "prefetch",
             "text-prefetch",
+            "many-prefetch",
         ),
     )
     parser.add_argument("--authors", type=int, default=500)

@@ -274,3 +274,67 @@ pub(crate) fn prefetch_many<'py>(
     }
     parent_groups(parents, parent_field, &groups)
 }
+
+/// Partial models may have a default for the key without having loaded it.
+/// Check every projection before reading key values or querying children.
+#[pyfunction(name = "_prefetch_keys_loaded")]
+pub(crate) fn prefetch_keys_loaded(
+    parents: &Bound<'_, PyList>,
+    field: &Bound<'_, PyString>,
+    partial: &Bound<'_, PyType>,
+) -> PyResult<bool> {
+    let fields = pyo3::intern!(parents.py(), "model_fields_set");
+    for parent in parents.iter() {
+        let loaded = parent.getattr(fields)?;
+        if loaded.is_instance(partial)? && !parent.getattr(fields)?.contains(field)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Copy each list, including empty lists and repeated keys. The hydrated
+/// objects inside the lists remain shared. Descriptors have their own path.
+#[pyfunction(name = "_prefetch_attach")]
+pub(crate) fn prefetch_attach(
+    parents: &Bound<'_, PyList>,
+    groups: &Bound<'_, PyList>,
+    relation: &Bound<'_, PyString>,
+) -> PyResult<()> {
+    if parents.len() != groups.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Expected one prefetch group per parent",
+        ));
+    }
+    let dict = pyo3::intern!(parents.py(), "__dict__");
+    for (parent, group) in parents.iter().zip(groups.iter()) {
+        let values = group.cast::<PyList>()?;
+        parent
+            .getattr(dict)?
+            .set_item(relation, values.get_slice(0, values.len()))?;
+    }
+    Ok(())
+}
+
+/// Reverse relations recurse once per distinct group. Many-to-many relations
+/// recurse over the attached attributes, which a setter might have replaced.
+#[pyfunction(name = "_prefetch_nested", signature = (rows, relation=None))]
+pub(crate) fn prefetch_nested<'py>(
+    rows: &Bound<'py, PyList>,
+    relation: Option<&Bound<'py, PyString>>,
+) -> PyResult<Bound<'py, PyList>> {
+    let output = PyList::empty(rows.py());
+    let extend = pyo3::intern!(rows.py(), "extend");
+    for row in rows.iter() {
+        let group = if let Some(name) = relation {
+            let Some(value) = row.getattr_opt(name)? else {
+                continue;
+            };
+            value
+        } else {
+            row
+        };
+        output.call_method1(extend, (group,))?;
+    }
+    Ok(output)
+}
