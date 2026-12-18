@@ -865,7 +865,9 @@ class ExecutionMixin(Generic[TModel]):
             )
             # Handle nested prefetch for M2M
             if len(segments) > 1:
-                target_model = _resolve_registered_model(relation.target)
+                target_model = _resolve_registered_model(
+                    relation.target, relation.target_model
+                )
                 all_targets: list[Model] = [
                     *getattr(parent, relation_name, [])  # pyright: ignore (PEP 798, microsoft/pyright#11876)
                     for parent in parents
@@ -885,30 +887,33 @@ class ExecutionMixin(Generic[TModel]):
             raise FieldLookupError(
                 f"Relation '{relation_name}' is missing a remote_field definition"
             )
-        target_model = _resolve_registered_model(relation.target)
+        target_model = _resolve_registered_model(relation.target, relation.target_model)
         remote = target_model._db_meta.field_metadata.get(relation.remote_field)
         if remote is not None and not remote.foreign_key:
             link = target_model._db_meta.fk_links.get(remote.name)
             if link:
                 remote = target_model._db_meta.field_metadata[link[0]]
-        parent_pk = _prefetch_key(
-            current_model, remote.foreign_key if remote else None, parents
-        )
+        fk = remote.foreign_key if remote else None
+        if fk is not None:
+            parent_key = _model_key(current_model)
+            targets_parent = (
+                issubclass(current_model, fk.target_model)
+                if fk.target_model is not None
+                else fk.target == parent_key
+            )
+            if not targets_parent:
+                raise FieldLookupError(
+                    f"Relation '{relation_name}' uses field '{relation.remote_field}' "
+                    f"whose foreign key targets '{fk.target}', expected '{parent_key}'"
+                )
+        parent_pk = _prefetch_key(current_model, fk, parents)
         unique_ids = _prefetch_distinct(parents, parent_pk.name)
-        fk_column = (
-            remote.foreign_key.column_name
-            if remote and remote.foreign_key
-            else relation.remote_field
-        )
+        fk_column = fk.column_name if fk else relation.remote_field
         children: list[Model] = []
         matched_keys: list[Any] | None = None
         if unique_ids:
             local_key = target_model._db_meta.field_metadata.get(fk_column)
-            if (
-                remote
-                and remote.foreign_key
-                and _needs_database_key(parent_pk, local_key)
-            ):
+            if fk and _needs_database_key(parent_pk, local_key):
                 payload = target_model._query_manager._query()._build_ir(
                     for_models=True, result_kinds=True
                 )
@@ -960,7 +965,7 @@ class ExecutionMixin(Generic[TModel]):
             return
 
         tables = registered_tables()
-        target_model = _resolve_registered_model(relation.target)
+        target_model = _resolve_registered_model(relation.target, relation.target_model)
         linked = {_model_key(source_model), _model_key(target_model)}
         # Try the source model's own scope first, then each enclosing scope
         # out to its module.

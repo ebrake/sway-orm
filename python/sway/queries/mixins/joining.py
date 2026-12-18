@@ -126,7 +126,9 @@ class JoiningMixin(Generic[TModel]):
                         f"{current_model.__name__}.{segment} is not a joinable relation"
                     )
                 foreign_key = column_meta.foreign_key
-                target_model = _resolve_registered_model(foreign_key.target)
+                target_model = _resolve_registered_model(
+                    foreign_key.target, foreign_key.target_model
+                )
                 alias = _truncate_identifier(path_key, _POSTGRES_IDENTIFIER_BYTES)
                 suffix_number = 2
                 while alias in taken:

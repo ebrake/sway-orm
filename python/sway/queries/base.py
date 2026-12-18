@@ -16,8 +16,8 @@ Helper Functions:
     _model_key(model_class) -> str:
         Returns "{module}.{qualname}" for model identification.
 
-    _resolve_registered_model(key) -> type[Model]:
-        Look up model by key or class name in registry.
+    _resolve_registered_model(key, target_model=None) -> type[Model]:
+        Resolve a class by exact key or a string by unambiguous name.
 
     _primary_key_meta(model_class) -> ColumnMeta:
         Get metadata for primary key field.
@@ -149,17 +149,29 @@ class _SavepointClient:
 TQuery = TypeVar("TQuery", bound="Query")
 
 
-def _resolve_registered_model(model_key: str) -> type[Model]:
-    """Resolve a model by its fully qualified key or simple class name."""
+def _resolve_registered_model(
+    model_key: str, target_model: type[Model] | None = None
+) -> type[Model]:
+    """Resolve classes by exact registry key and strings by exact or unique suffix."""
     tables = registered_tables()
-    # Try exact match first
+    if target_model is not None:
+        model_key = _model_key(target_model)
     model = tables.get(model_key)
     if model is not None:
         return model
-    # Fallback: search by simple class name (for forward refs and test classes)
-    for key, table_model in tables.items():
-        if key.endswith(f".{model_key}") or table_model.__name__ == model_key:
-            return table_model
+    if target_model is not None:
+        raise FieldLookupError(f"Related model '{model_key}' is not registered")
+
+    # Only string references can name a model by a partial path.
+    suffix = f".{model_key}"
+    matches = [key for key in tables if key.endswith(suffix)]
+    if len(matches) == 1:
+        return tables[matches[0]]
+    if matches:
+        raise FieldLookupError(
+            f"Related model {model_key!r} matches {len(matches)} registered models: "
+            f"{', '.join(sorted(matches))}. Use the module-qualified name."
+        )
     raise FieldLookupError(f"Related model '{model_key}' is not registered")
 
 

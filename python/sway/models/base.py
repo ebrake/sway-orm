@@ -1456,6 +1456,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
 
                 fk_info = ForeignKeyInfo(
                     target=target_key,
+                    target_model=python_type,
                     column_name=column_name,
                     target_field=target_field,
                     nullable=nullable,
@@ -1491,6 +1492,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
             if db_reverse_fk or db_m2m:
                 # Extract target model from list[X] type
                 target_name: str | None = None
+                target_model: type[Model] | None = None
                 origin = get_origin(python_type)
                 if origin is list:
                     list_args = get_args(python_type)
@@ -1499,10 +1501,9 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                         if isinstance(element_type, str):
                             target_name = element_type
                         elif isinstance(element_type, type):
+                            target_model = element_type
                             target_name = (
                                 f"{element_type.__module__}.{element_type.__qualname__}"
-                                if db_m2m
-                                else element_type.__name__
                             )
 
                 if target_name:
@@ -1512,6 +1513,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                             name=field_name,
                             kind="one_to_many",
                             target=target_name,
+                            target_model=target_model,
                             remote_field=db_reverse_fk,
                             through=None,
                         )
@@ -1521,6 +1523,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                             name=field_name,
                             kind="many_to_many",
                             target=target_name,
+                            target_model=target_model,
                             remote_field=None,
                             through=db_through,
                         )

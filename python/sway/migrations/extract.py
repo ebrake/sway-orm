@@ -15,7 +15,7 @@ from sway.core.column_types import compute_column_type
 from sway.core.types import serialize_value
 from sway.models.base import Model
 from sway.models.metadata import db_column_for
-from sway.models.registry import iter_tables, registered_tables
+from sway.models.registry import _model_key, iter_tables, registered_tables
 from sway.queries.expressions import (
     _Expression,
     _map_expression_columns,
@@ -25,7 +25,9 @@ lazy from sway.migrations.utils import validate_dialect
 
 
 def _resolve_fk_target(
-    target_key: str, target_field: str | None = None
+    target_key: str,
+    target_field: str | None = None,
+    target_model: type[Model] | None = None,
 ) -> tuple[str, str]:
     """Resolve FK target to (table_name, column_name).
 
@@ -33,33 +35,47 @@ def _resolve_fk_target(
         target_key: Model key like "__main__.User" or table name for primitive FK
         target_field: Target field name (for model FK) or column name
                       (for primitive FK). If None, auto-detects PK.
+        target_model: Resolved class, also used when absent from the registry.
 
     Returns:
         Tuple of (table_name, column_name)
     """
-    # Get all registered tables
     tables = registered_tables()
+    model_cls: type[Model] | None
+    if target_model is not None:
+        model_cls = tables.get(_model_key(target_model), target_model)
+    else:
+        model_cls = tables.get(target_key)
+    if model_cls is None:
+        # Legacy targets such as __main__.User may use a different module.
+        name = target_key.rsplit(".", 1)[-1]
+        matches = [key for key, model in tables.items() if model.__name__ == name]
+        if len(matches) > 1:
+            raise ValueError(
+                f"Foreign key target {target_key!r} matches multiple registered models: "
+                f"{', '.join(sorted(matches))}. Use the module-qualified name."
+            )
+        if matches:
+            model_cls = tables[matches[0]]
 
-    # Try to find by full key or class name
-    for key, model_cls in tables.items():
-        if key == target_key or model_cls.__name__ == target_key.split(".")[-1]:
-            table_name = model_cls._db_meta.table_name or model_cls.__name__.lower()
+    if model_cls is not None:
+        table_name = model_cls._db_meta.table_name or model_cls.__name__.lower()
 
-            if target_field:
-                # Look up the specified field's db_column
-                for field_name, field_meta in model_cls._db_meta.field_metadata.items():
-                    if field_name == target_field:
-                        return table_name, field_meta.db_column
-                # Field not found in metadata - use target_field as column name
-                return table_name, target_field
-            else:
-                # Find PK column (fallback for backwards compatibility)
-                pk_column = "id"  # default
-                for field_name, field_meta in model_cls._db_meta.field_metadata.items():
-                    if field_meta.primary_key:
-                        pk_column = field_meta.db_column
-                        break
-                return table_name, pk_column
+        if target_field:
+            # Look up the specified field's db_column
+            for field_name, field_meta in model_cls._db_meta.field_metadata.items():
+                if field_name == target_field:
+                    return table_name, field_meta.db_column
+            # Field not found in metadata - use target_field as column name
+            return table_name, target_field
+        else:
+            # Find PK column (fallback for backwards compatibility)
+            pk_column = "id"  # default
+            for field_name, field_meta in model_cls._db_meta.field_metadata.items():
+                if field_meta.primary_key:
+                    pk_column = field_meta.db_column
+                    break
+            return table_name, pk_column
 
     # No matching model found - target_key is likely a plain table name (primitive FK)
     # Use target_key as table name and target_field as column name
@@ -416,7 +432,9 @@ def _extract_models_schema(
             if field_meta.foreign_key:
                 fk = field_meta.foreign_key
                 # Resolve target model to actual table name and column
-                ref_table, ref_column = _resolve_fk_target(fk.target, fk.target_field)
+                ref_table, ref_column = _resolve_fk_target(
+                    fk.target, fk.target_field, fk.target_model
+                )
                 # Generate FK constraint name
                 fk_name = f"fk_{meta.table_name}_{field_meta.db_column}"
                 foreign_keys.append(

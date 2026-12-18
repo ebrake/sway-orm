@@ -305,7 +305,9 @@ def _resolve_field_path(
             )
 
         # Resolve target model
-        target_model = _resolve_registered_model(meta.foreign_key.target)
+        target_model = _resolve_registered_model(
+            meta.foreign_key.target, meta.foreign_key.target_model
+        )
         joins.append((field_name, target_model))
         current_model = target_model
 
