@@ -23,25 +23,31 @@ A model defined inside a class or function stays in that scope. Refer to it as
 `Catalog.Shelf` or bind the result of a factory to a local variable. Sway does
 not create a module-level `Shelf` or replace an existing one.
 
-String annotations use names from the immediate defining function or class
-body, then registered tables from the next enclosing scope, then the module.
-A pending reference can resolve when a later sibling is
-defined in the same scope. If a sibling has already resolved that name to an
-enclosing or module-level table, defining a local model with the same name
-raises `ValueError`. Define the local model first or pass the intended type
-under a distinct name. For other outer names, pass the type into
-the factory or use an unquoted annotation that Python can resolve. Sway does
-not search the call stack.
+A string annotation looks in its defining function or class body, then the
+module. An unquoted annotation can also see enclosing functions through
+Python closures. Capturing a name elsewhere in the function does not make
+it visible to a string annotation.
+
+A pending reference can resolve when a later sibling is defined in the same
+body. If a sibling already bound the name to an outer table, defining a local
+model with that name raises `ValueError`. Define the local model first or
+pass the intended type under a distinct name.
 
 If a table annotation still cannot resolve on the first query or when you run
 `makemigrations`, Sway raises an error identifying the unresolved reference.
 
+With `from __future__ import annotations`, Python stores every annotation as
+a string. Sway checks the defining body and captured names first, then
+registered tables in the next enclosing scope, then the module.
+
 Table registration uses the module and qualified class name. **The latest
 registration wins**, even when a factory returns a function that you call
-later. For example, suppose `make_app(prefix)` defines an `Item` table and
+later. For example, in a module with postponed annotations, suppose
+`make_app(prefix)` defines an `Item` table and
 returns `make_order`, which defines `Order` with `item: "Item"`. After
 `a = make_app("a")` and `b = make_app("b")`, calling `a()` resolves that
-string to the second app's `Item` if `make_order` has no local `Item` binding.
+string to the second app's `Item` if `make_order` has no local or captured
+`Item` binding.
 
 To capture the original type for validation, bind it in the inner function
 with `def make_order(Item=Item):`. Joins still look up tables by module and

@@ -225,7 +225,29 @@ def test_local_model_does_not_replace_module_class():
     assert key is not None and key.target_field == "code"
 
 
-def test_nested_factory_prefers_enclosing_table_over_module_name():
+def test_nested_factory_sees_enclosing_table_through_closure():
+    class Item(Model):
+        code: str = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    def make_order():
+        class Order(Model):
+            id: int = Field(db_pk=True)
+            item: Item
+
+            class Meta:
+                is_table = True
+
+        return Order
+
+    order = make_order()
+    assert order.model_fields["item"].annotation is Item
+    assert order._db_meta.field_metadata["item"].foreign_key.target_field == "code"
+
+
+def test_nested_factory_string_does_not_see_enclosing_function():
     class Item(Model):
         code: str = Field(db_pk=True)
 
@@ -242,9 +264,12 @@ def test_nested_factory_prefers_enclosing_table_over_module_name():
 
         return Order
 
+    # As in Python, a string cannot see an enclosing function's locals.
     order = make_order()
-    assert order.model_fields["item"].annotation is Item
-    assert order._db_meta.field_metadata["item"].foreign_key.target_field == "code"
+    module_item = sys.modules[__name__].Item
+    assert order.model_fields["item"].annotation is module_item
+    key = order._db_meta.field_metadata["item"].foreign_key
+    assert key.target == f"{module_item.__module__}.Item"
 
 
 def test_delayed_factory_uses_explicit_binding_before_latest_registration():
@@ -477,7 +502,7 @@ def test_later_sibling_cannot_shadow_module_table_in_factory(factory):
         factory()
 
 
-def test_later_sibling_cannot_shadow_enclosing_table():
+def test_later_sibling_ignores_enclosing_table():
     class Item(Model):
         id: int = Field(db_pk=True)
 
@@ -497,9 +522,10 @@ def test_later_sibling_cannot_shadow_enclosing_table():
             class Meta:
                 is_table = True
 
+    # The string cannot see the enclosing Item, so it bound the module table.
     with pytest.raises(
         ValueError,
-        match=r"Order.item already resolved to .*Item.*make_order.<locals>.Item first",
+        match=r"Order.item already resolved to [\w.]*test_nested_models\.Item\. ",
     ):
         make_order()
 
@@ -860,3 +886,129 @@ def test_migration_prefers_exact_factory_key():
     fk = extract_current_schema()["tables"]["order"]["foreign_keys"][0]
     assert fk["ref_table"] == "factory_items"
     assert fk["ref_columns"] == ["code"]
+
+
+def test_enclosing_table_hint_on_first_query():
+    class Widget(Model):
+        code: str = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    def make_order():
+        class Order(Model):
+            widget: "Widget"
+
+            class Meta:
+                is_table = True
+
+        return Order
+
+    order = make_order()
+    with pytest.raises(RuntimeError, match=r"Order.*widget.*Widget") as error:
+        order.filter(widget_code="abc").sql()
+    assert Widget.__qualname__ in str(error.value)
+    assert "def make_order(Widget=Widget):" in str(error.value)
+    assert "unquoted annotation" in str(error.value)
+
+
+def test_unrelated_capture_does_not_change_string_binding():
+    class Item(Model):
+        code: str = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    def make_order():
+        class Order(Model):
+            item: "Item"
+            other: Item | None = None
+
+            class Meta:
+                is_table = True
+
+        return Order
+
+    order = make_order()
+    assert order.model_fields["item"].annotation is sys.modules[__name__].Item
+    assert order.model_fields["other"].annotation == Item | None
+    assert {"item_id", "other_code"} <= order.model_fields.keys()
+
+
+def test_later_sibling_captured_by_inner_function():
+    def get_widget():
+        return Widget
+
+    class Order(Model):
+        widget: "Widget"
+
+        class Meta:
+            is_table = True
+
+    class Widget(Model):
+        code: str = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    class Receipt(Model):
+        widget: "Widget"
+
+        class Meta:
+            is_table = True
+
+    assert Order.model_fields["widget"].annotation is get_widget()
+    assert Receipt.model_fields["widget"].annotation is get_widget()
+    assert '"widget_code"' in Order.query().sql()[0]
+
+
+def test_class_binding_survives_method_capture():
+    class Item(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    class Catalog:
+        class Item(Model):
+            code: str = Field(db_pk=True)
+
+            class Meta:
+                is_table = True
+
+        def outer_item(self):
+            return Item
+
+        class Order(Model):
+            item: "Item"
+
+            class Meta:
+                is_table = True
+
+    assert Catalog().outer_item() is Item
+    assert Catalog.Order.model_fields["item"].annotation is Catalog.Item
+    assert "item_code" in Catalog.Order.model_fields
+
+
+def test_class_scope_hint_on_first_query():
+    class App:
+        class Widget(Model):
+            id: int = Field(db_pk=True)
+
+            class Meta:
+                is_table = True
+
+        class Catalog:
+            class Order(Model):
+                widget: "Widget"
+
+                class Meta:
+                    is_table = True
+
+    with pytest.raises(RuntimeError, match=r"Order.*widget.*Widget") as error:
+        App.Catalog.Order.query()
+    message = str(error.value)
+    assert "Class bodies do not share names with nested classes" in message
+    assert f"Pass {App.Widget.__qualname__} explicitly" in message
+    assert "def Catalog" not in message
+    assert "unquoted" not in message

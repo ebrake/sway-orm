@@ -56,6 +56,8 @@ Example:
     await user.delete()  # DELETE (pre_delete → DELETE → post_delete)
 """
 
+import __future__
+
 import ast
 import sys
 import typing as typing_module
@@ -72,7 +74,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
 from functools import wraps
-from inspect import Parameter, signature
+from inspect import CO_OPTIMIZED, Parameter, signature
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -551,17 +553,30 @@ class SwayModelMeta(ModelMetaclass):
             and "__pydantic_reset_parent_namespace__" not in kwargs
         ):
             parent = dict(parent_frame_namespace() or {})
-            # A nested factory can reference a table in the enclosing scope
-            # without capturing it in a closure (e.g. postponed annotations).
-            scope = namespace["__qualname__"].rpartition(".")[0]
-            outer = scope.removesuffix(".<locals>").rpartition(".")[0]
-            if outer:
-                for table in iter_tables():
-                    if (
-                        table.__module__ == namespace.get("__module__")
-                        and table.__qualname__.rpartition(".")[0] == outer
-                    ):
-                        parent.setdefault(table.__name__, table)
+            # Match parent_frame_namespace's handling of generic classes.
+            frame = sys._getframe(1)
+            if frame.f_code.co_name.startswith("<generic parameters of"):
+                assert frame.f_back is not None
+                frame = frame.f_back
+            code = frame.f_code
+            del frame
+            if code.co_flags & __future__.annotations.compiler_flag:
+                # Postponed annotations create no closures. Keep captured
+                # bindings and fill missing names from the enclosing tables.
+                scope = namespace["__qualname__"].rpartition(".")[0]
+                outer = scope.removesuffix(".<locals>").rpartition(".")[0]
+                if outer:
+                    for table in iter_tables():
+                        if (
+                            table.__module__ == namespace.get("__module__")
+                            and table.__qualname__.rpartition(".")[0] == outer
+                        ):
+                            parent.setdefault(table.__name__, table)
+            elif code.co_flags & CO_OPTIMIZED:
+                # Unquoted annotations have their own closures. A string
+                # should not see a name captured by an unrelated expression.
+                for freevar in code.co_freevars:
+                    parent.pop(freevar, None)
             namespace["__pydantic_parent_namespace__"] = build_lenient_weakvaluedict(
                 parent
             )
@@ -782,9 +797,35 @@ def _resolve_declarations(owner: type, annotations: dict[str, Any]) -> dict[str,
     )
 
 
+def _enclosing_table_hint(model: type[Model], name: str | None) -> str:
+    scope = model.__qualname__.rpartition(".")[0]
+    if not name or not scope:
+        return ""
+    for table in iter_tables():
+        outer = table.__qualname__.rpartition(".")[0]
+        if (
+            table.__module__ == model.__module__
+            and table.__name__ == name
+            and outer
+            and scope.startswith(outer + ".")
+        ):
+            if not scope.endswith(".<locals>"):
+                return (
+                    ". Class bodies do not share names with nested classes. "
+                    f"Pass {table.__qualname__} explicitly."
+                )
+            factory = scope.removesuffix(".<locals>").rpartition(".")[2]
+            return (
+                f". To use {table.__qualname__}, use an unquoted annotation "
+                f"or bind it explicitly with def {factory}({name}={name}):"
+            )
+    return ""
+
+
 def _unresolved_annotations(model: type[Model]) -> str:
     # Only on failure, resolve one declaration at a time to report every field.
     problems = []
+    suggestions: dict[str, None] = {}
     for owner in model.__mro__:
         annotations = get_annotations(owner, format=Format.FORWARDREF)
         for field, annotation in annotations.items():
@@ -792,6 +833,8 @@ def _unresolved_annotations(model: type[Model]) -> str:
                 hint = _resolve_declarations(owner, {field: annotation})[field]
             except NameError as exc:
                 problems.append(f"{field} ({exc.name or exc})")
+                if hint_text := _enclosing_table_hint(model, exc.name):
+                    suggestions[hint_text] = None
             else:
                 inner, _ = _unwrap_annotated_optional(hint)
                 if isinstance(inner, (str, ForwardRef)):
@@ -807,7 +850,9 @@ def _unresolved_annotations(model: type[Model]) -> str:
                 _synthetic_fk_type(target, key, set())
             except NameError as exc:
                 problems.append(f"{field} ({target.__name__}.{key}: {exc.name or exc})")
-    return ", ".join(problems) or str(model.__pending_fk_fields__)
+    return ", ".join(problems) + "".join(suggestions) or str(
+        model.__pending_fk_fields__
+    )
 
 
 def _get_db_attr(field: FieldInfo, attr_name: str, default: Any = None) -> Any:
