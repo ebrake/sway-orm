@@ -45,7 +45,7 @@
 
 - Rust projects PostgreSQL rows, groups joined records and attaches ordinary relations in batches.
 - INSERT, UPDATE and explicit ON CONFLICT assignments preserve input order so repeated writes can reuse prepared statements.
-- Long AND and OR chains compile as balanced trees. Each WHERE or HAVING clause allows [16,384 conditions and 32 nested groups](guide/filtering.md#combining-q-objects).
+- Long AND and OR chains compile as balanced trees. Each WHERE or HAVING clause allows [16,384 conditions and 32 nested groups](guide/filtering.md#combining-q-objects). Rust walks ordinary `Q` expressions iteratively. Chaining filters shares earlier conditions until the query is compiled.
 - SQL compilation releases the GIL. The driver uses the compiler's execution metadata, avoids temporary type tags for array elements and reuses converted rows within each joined result.
 - Typed PostgreSQL reads keep native UUIDs, decimals and temporal values when the requested representation matches the driver’s output.
 

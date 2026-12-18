@@ -272,8 +272,8 @@ pub(crate) fn build_filter_node_with_scope(
 
 // Bound the whole WHERE or HAVING, including groups nested under NOT. Lists
 // passed to IN count as one condition. Keep in sync with queries/q.py.
-const MAX_FILTER_CONDITIONS: usize = 16_384;
-const MAX_FILTER_DEPTH: usize = 32;
+pub const MAX_FILTER_CONDITIONS: usize = 16_384;
+pub const MAX_FILTER_DEPTH: usize = 32;
 
 fn check_filter_size(node: &FilterNode, depth: usize, count: &mut usize) -> Result<()> {
     if depth > MAX_FILTER_DEPTH {
