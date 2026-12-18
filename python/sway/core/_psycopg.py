@@ -28,7 +28,7 @@ from weakref import WeakSet
 import psycopg
 from psycopg import AsyncConnection, AsyncRawCursor, sql
 from psycopg.abc import AdaptContext, PQGen
-from psycopg.adapt import Dumper, Loader
+from psycopg.adapt import AdaptersMap, Dumper, Loader
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.array import ArrayLoader
 from psycopg.types.datetime import (
@@ -132,11 +132,19 @@ class _NullDumper(Dumper):
         return None
 
 
-def _temporal_loader(implementation: type[Loader]) -> type[Loader]:
+def _temporal_loader(name: str, implementation: type[Loader]) -> type[Loader]:
+    # Register the built-in class before wrapping it so Psycopg can select
+    # its compiled implementation. Use a private map to avoid wrapping any
+    # application-defined loaders registered on the global adapter context.
+    adapters = AdaptersMap()
+    oid = psycopg.adapters.types[name].oid
+    adapters.register_loader(oid, implementation)
+    decoder = adapters.get_loader(oid, psycopg.pq.Format.TEXT) or implementation
+
     class PreservingLoader(Loader):
         def __init__(self, oid: int, context: Any = None) -> None:
             super().__init__(oid, context)
-            self._implementation = implementation(oid, context)
+            self._implementation = decoder(oid, context)
 
         def load(self, data: Any) -> Any:
             try:
@@ -155,7 +163,7 @@ def _temporal_loader(implementation: type[Loader]) -> type[Loader]:
 
 _TEMPORAL_LOADERS = frozendict(
     {  # pyright: ignore[reportCallIssue] (stale frozendict stub in pyright 1.1.414)
-        name: _temporal_loader(loader)
+        name: _temporal_loader(name, loader)
         for name, loader in (
             ("date", DateLoader),
             ("time", TimeLoader),
