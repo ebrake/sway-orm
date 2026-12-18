@@ -580,7 +580,10 @@ def _text_array(oid: int, spec: dict[str, Any] | None) -> bool:
     return (
         spec is not None
         and spec.get("parse_array", spec.get("kind") == "array")
-        and (oid in _TEXT_OIDS or psycopg.adapters.types.get(oid) is None)
+        and (
+            oid in _TEXT_OIDS
+            or psycopg.adapters.get_loader(oid, psycopg.pq.Format.TEXT) is None
+        )
     )
 
 
