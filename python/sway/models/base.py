@@ -136,6 +136,7 @@ from sway.models.metadata import (
 )
 from sway.models.registry import (
     _finalize_registration,
+    ensure_finalized,
     finalize_pending,
     iter_tables,
     register_table,
@@ -613,6 +614,11 @@ class SwayModelMeta(ModelMetaclass):
                     f"{cls.__qualname__}.Meta.primary_key: {key_field!r} is not a stored model field"
                 )
 
+        # Finalization can replace __annotations__ with forward references,
+        # so keep the annotations as written for the shadowing check.
+        cls.__annotation_source__ = {
+            field: text for field, text in annotations.items() if isinstance(text, str)
+        }
         cls.__pending_fk_fields__ = pending_fk_fields
         cls.__fk_fields_resolved__ = False
 
@@ -695,7 +701,7 @@ def _check_sibling_shadowing(cls: type[Model], siblings: list[type[Model]]) -> N
             and bound._is_table
         ):
             continue
-        for field, annotation in get_annotations(sibling, format=Format.STRING).items():
+        for field, annotation in sibling.__annotation_source__.items():
             info = sibling.model_fields.get(field)
             if info is None or not _references_type(
                 ast.Constant(annotation), cls.__name__
@@ -756,22 +762,52 @@ def _model_type_hints(cls: type[Model]) -> dict[str, Any]:
                 cls.__annotations__ = annotations
         if not annotations:
             continue
-        # A class without bases lets typing resolve even nested ForwardRefs
-        # and ClassVars without re-evaluating inherited hints in this scope.
-        declarations = type(
-            owner.__name__,
-            (),
-            {"__annotations__": annotations, "__type_params__": owner.__type_params__},
-        )
-        hints.update(
-            get_type_hints(
-                declarations,
-                include_extras=True,
-                globalns=_class_namespace(owner),
-                localns=dict(vars(owner)),
-            )
-        )
+        hints.update(_resolve_declarations(owner, annotations))
     return hints
+
+
+def _resolve_declarations(owner: type, annotations: dict[str, Any]) -> dict[str, Any]:
+    # Resolve even nested ForwardRefs and ClassVars without re-evaluating
+    # inherited hints in this scope.
+    declarations = type(
+        owner.__name__,
+        (),
+        {"__annotations__": annotations, "__type_params__": owner.__type_params__},
+    )
+    return get_type_hints(
+        declarations,
+        include_extras=True,
+        globalns=_class_namespace(owner),
+        localns=dict(vars(owner)),
+    )
+
+
+def _unresolved_annotations(model: type[Model]) -> str:
+    # Only on failure, resolve one declaration at a time to report every field.
+    problems = []
+    for owner in model.__mro__:
+        annotations = get_annotations(owner, format=Format.FORWARDREF)
+        for field, annotation in annotations.items():
+            try:
+                hint = _resolve_declarations(owner, {field: annotation})[field]
+            except NameError as exc:
+                problems.append(f"{field} ({exc.name or exc})")
+            else:
+                inner, _ = _unwrap_annotated_optional(hint)
+                if isinstance(inner, (str, ForwardRef)):
+                    problems.append(f"{field} ({inner})")
+    for field, hint, info in model.__pending_fk_fields__:
+        try:
+            target = _resolve_fk_annotation(model, hint)
+        except NameError:
+            continue  # Already reported above.
+        if isinstance(target, type) and issubclass(target, Model):
+            key = _get_db_attr(info, "db_fk") or _default_fk_target_field(target)
+            try:
+                _synthetic_fk_type(target, key, set())
+            except NameError as exc:
+                problems.append(f"{field} ({target.__name__}.{key}: {exc.name or exc})")
+    return ", ".join(problems) or str(model.__pending_fk_fields__)
 
 
 def _get_db_attr(field: FieldInfo, attr_name: str, default: Any = None) -> Any:
@@ -852,7 +888,9 @@ class Model(BaseModel, metaclass=SwayModelMeta):
     # resolves through _class_namespace() instead of raising NameError.
     _query_manager: ClassVar["QueryManager[Self]"]  # noqa: UP037
     _is_table: ClassVar[bool] = False
+    __annotation_source__: ClassVar[dict[str, str]] = {}
     __pending_fk_fields__: ClassVar[list[tuple[str, Any, Any]]] = []
+    __table_finalized__: ClassVar[bool] = False
     __fk_fields_resolved__: ClassVar[bool] = False
 
     if not TYPE_CHECKING:
@@ -1278,6 +1316,11 @@ class Model(BaseModel, metaclass=SwayModelMeta):
                 continue
 
             inner_type, is_optional = _unwrap_annotated_optional(hint)
+
+            # A residual forward reference is not a scalar column.
+            if isinstance(inner_type, (str, ForwardRef)):
+                cls.__fk_fields_resolved__ = False
+                return
 
             # Check if it's a Model subclass
             if not (isinstance(inner_type, type) and issubclass(inner_type, Model)):
@@ -1768,6 +1811,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         update_fields: Iterable[str] | None = None,
     ) -> Self:
         model_class = type(self)
+        ensure_finalized(model_class)
         manager = model_class._query_manager
         meta = model_class._db_meta
         pk_field = meta.pk_field
@@ -1884,6 +1928,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
         client: SupportsExecute | None = None,
         using: str | None = None,
     ) -> int:
+        ensure_finalized(type(self))
         manager = type(self)._query_manager
         key_filter = self._instance_key_filter("delete")
 
@@ -1935,6 +1980,7 @@ class Model(BaseModel, metaclass=SwayModelMeta):
             await user.refresh()  # Reload from DB
         """
         model_class = type(self)
+        ensure_finalized(model_class)
         key_filter = self._instance_key_filter("refresh")
         try:
             refreshed = await model_class._query_manager.filter(**key_filter).get(

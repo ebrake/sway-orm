@@ -358,10 +358,20 @@ async def test_create_tables_installs_extensions_first_and_drop_preserves_them(
 async def test_drop_tables_quotes_each_identifier(monkeypatch):
     execute = AsyncMock()
     monkeypatch.setattr("sway.db.schema.execute_raw", execute)
-    monkeypatch.setattr(
-        "sway.db.schema.extract_current_schema",
-        lambda **kwargs: {"tables": {"user": {}, 'Mixed"Case': {}}},
-    )
+
+    class User(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    class Mixed(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+            table_name = 'Mixed"Case'
+
     database = Mock(spec=AsyncDatabase)
     database.url = "postgresql://localhost/test"
     await drop_tables(database)

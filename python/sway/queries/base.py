@@ -74,7 +74,7 @@ from sway.exceptions import (
     UniqueViolationError,
 )
 from sway.models.metadata import ColumnMeta, db_column_for
-from sway.models.registry import registered_tables
+from sway.models.registry import ensure_finalized, registered_tables
 from sway.models.serializers import _get_virtual_fields
 
 if TYPE_CHECKING:
@@ -158,6 +158,7 @@ def _resolve_registered_model(
         model_key = _model_key(target_model)
     model = tables.get(model_key)
     if model is not None:
+        ensure_finalized(model)
         return model
     if target_model is not None:
         raise FieldLookupError(f"Related model '{model_key}' is not registered")
@@ -166,7 +167,9 @@ def _resolve_registered_model(
     suffix = f".{model_key}"
     matches = [key for key in tables if key.endswith(suffix)]
     if len(matches) == 1:
-        return tables[matches[0]]
+        model = tables[matches[0]]
+        ensure_finalized(model)
+        return model
     if matches:
         raise FieldLookupError(
             f"Related model {model_key!r} matches {len(matches)} registered models: "

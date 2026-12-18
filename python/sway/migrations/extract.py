@@ -15,7 +15,12 @@ from sway.core.column_types import compute_column_type
 from sway.core.types import serialize_value
 from sway.models.base import Model
 from sway.models.metadata import db_column_for
-from sway.models.registry import _model_key, iter_tables, registered_tables
+from sway.models.registry import (
+    _model_key,
+    ensure_finalized,
+    iter_tables,
+    registered_tables,
+)
 from sway.queries.expressions import (
     _Expression,
     _map_expression_columns,
@@ -280,7 +285,10 @@ def extract_current_schema(dialect: str = "postgres") -> dict[str, Any]:
             }
         }
     """
-    return _extract_models_schema(iter_tables(), dialect)
+    models = iter_tables()
+    for model in models:
+        ensure_finalized(model)
+    return _extract_models_schema(models, dialect)
 
 
 def _extract_models_schema(

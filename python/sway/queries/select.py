@@ -56,6 +56,7 @@ from typing import Any, Generic, Self, TypeVar
 
 from sway.core import ir
 from sway.models.lookups import _resolve_related_field
+from sway.models.registry import ensure_finalized
 from sway.models.utils import _unwrap_optional
 from sway.queries.base import _model_key
 from sway.queries.expressions import (
@@ -114,6 +115,7 @@ class Query(
     """
 
     def __init__(self, model_class: type[TModel]):
+        ensure_finalized(model_class)
         self.model_class = model_class
         # Filtering state
         self._filter_tree: ir.FilterNode | None = None

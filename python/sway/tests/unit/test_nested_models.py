@@ -27,7 +27,7 @@ class Author(Model):
 
 if TYPE_CHECKING:
     # The runtime test deliberately leaves these names out of module globals.
-    Shelf = Book = Appendix = Model
+    Shelf = Book = Appendix = Widget = Model
 
 
 class Catalog:
@@ -435,6 +435,48 @@ class Order(make_base()):
     assert "item_code" not in module.Order.model_fields
 
 
+def _order_then_local_item_unquoted():
+    class Order(Model):
+        item: Item
+
+        class Meta:
+            is_table = True
+
+    class Item(Model):
+        code: str = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+
+def _order_then_local_item_quoted():
+    class Order(Model):
+        item: "Item"
+
+        class Meta:
+            is_table = True
+
+    class Item(Model):
+        code: str = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+
+@pytest.mark.parametrize(
+    "factory", [_order_then_local_item_unquoted, _order_then_local_item_quoted]
+)
+def test_later_sibling_cannot_shadow_module_table_in_factory(factory):
+    # Python binds the local Item only after its class is created, so both
+    # forms first resolve to the module table.
+    with pytest.raises(
+        ValueError,
+        match=r"Order.item already resolved to [\w.]*test_nested_models\.Item\. "
+        r"Define .*_order_then_local_item_\w+.<locals>.Item first",
+    ):
+        factory()
+
+
 def test_later_sibling_cannot_shadow_enclosing_table():
     class Item(Model):
         id: int = Field(db_pk=True)
@@ -564,3 +606,257 @@ class Shop:
             module.Shop.Order._db_meta.field_metadata["item"].python_type
             is module.LegacyItem
         )
+
+
+@pytest.fixture
+def pending_order(monkeypatch):
+    module = ModuleType("pending_orders")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(
+        """
+from sway import Field, Model
+
+class Order(Model):
+    id: int = Field(db_pk=True)
+    widget: "Widget"
+
+    class Meta:
+        is_table = True
+""",
+        vars(module),
+    )
+    return module.Order
+
+
+@pytest.mark.asyncio
+async def test_unresolved_table_rejected_before_query_or_raw_execution(pending_order):
+    from sway import execute_raw
+
+    message = r"pending_orders.Order.*widget.*Widget"
+    with pytest.raises(RuntimeError, match=message):
+        pending_order.filter(id=1).sql()
+    with pytest.raises(RuntimeError, match=message):
+        await execute_raw("SELECT 1", model=pending_order)
+
+
+def test_makemigrations_rejects_unresolved_table(
+    pending_order, monkeypatch, tmp_path, capsys
+):
+    from types import SimpleNamespace
+
+    import typer
+
+    from sway.cli import migrations
+
+    config = SimpleNamespace(
+        models=["pending_orders"], dialect="postgres", migrations_dir=tmp_path
+    )
+    monkeypatch.setattr(migrations, "load_config_or_exit", lambda: config)
+    monkeypatch.setattr(migrations, "import_models", lambda models: 1)
+    with pytest.raises(typer.Exit) as error:
+        migrations.makemigrations("orders", dry_run=False)
+    assert error.value.exit_code == 1
+    assert (
+        "pending_orders.Order has unresolved annotations: widget (Widget)"
+        in capsys.readouterr().out
+    )
+    assert not list(tmp_path.iterdir())
+
+
+def test_first_query_retries_after_module_binding(pending_order, monkeypatch):
+    class Product(Model):
+        code: str = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    monkeypatch.setattr(sys.modules["pending_orders"], "Widget", Product, raising=False)
+    sql, _ = pending_order.filter(id=1).sql()
+    assert '"widget_code"' in sql
+    assert_no_pending_models()
+
+
+def test_unresolved_reference_is_not_finalized_as_a_scalar(monkeypatch):
+    from typing import ForwardRef
+
+    import sway.models.base as base
+
+    # Even a hint provider returning a residual ForwardRef must defer the FK.
+    original = base._model_type_hints
+
+    def hints(model):
+        if model.__name__ == "Order":
+            return {"widget": ForwardRef("Widget")}
+        return original(model)
+
+    monkeypatch.setattr(base, "_model_type_hints", hints)
+
+    class Order(Model):
+        widget: "Widget"
+
+        class Meta:
+            is_table = True
+
+    with pytest.raises(RuntimeError, match=r"Order.*widget.*Widget"):
+        Order.query()
+
+
+def test_superseded_pending_order_still_requires_finalization():
+    def factory():
+        class Order(Model):
+            widget: "Widget"
+
+            class Meta:
+                is_table = True
+
+        return Order
+
+    first = factory()
+    second = factory()
+    with pytest.raises(RuntimeError, match=r"Order.*widget.*Widget"):
+        first.query()
+    assert second in registered_tables().values()
+
+
+def test_query_only_retries_its_own_table(pending_order):
+    from sway.models.registry import _PENDING_MODELS
+
+    module = sys.modules["pending_orders"]
+    exec(
+        """
+class Invoice(Model):
+    label: "Label" = Field(db_nulls_distinct=False)
+
+    class Meta:
+        is_table = True
+
+Label = Widget = str
+""",
+        vars(module),
+    )
+    pending_order.query()
+    assert module.Invoice in _PENDING_MODELS
+    assert module.Invoice in registered_tables().values()
+    with pytest.raises(ValueError, match="db_nulls_distinct"):
+        module.Invoice.query()
+    assert module.Invoice not in registered_tables().values()
+
+
+def test_related_queries_reject_pending_replacement(pending_order):
+    module = sys.modules["pending_orders"]
+    exec(
+        """
+class Writer(Model):
+    id: int = Field(db_pk=True, db_column="author_key")
+
+    class Meta:
+        is_table = True
+
+class Post(Model):
+    id: int = Field(db_pk=True)
+    author: Writer
+
+    class Meta:
+        is_table = True
+
+class Writer(Model):
+    id: int = Field(db_pk=True)
+    missing: "Missing"
+
+    class Meta:
+        is_table = True
+""",
+        vars(module),
+    )
+    with pytest.raises(RuntimeError, match=r"Writer.*missing.*Missing"):
+        module.Post.join("author").sql()
+    with pytest.raises(RuntimeError, match=r"Writer.*missing.*Missing"):
+        module.Post.filter(author__id=1).sql()
+
+
+@pytest.mark.asyncio
+async def test_instance_and_atomic_operations_reject_pending_table(pending_order):
+    order = pending_order.model_construct(id=7)
+    for operation in (order.save, order.delete, order.refresh):
+        with pytest.raises(RuntimeError, match=r"Order.*widget.*Widget"):
+            await operation()
+    with pytest.raises(RuntimeError, match=r"Order.*widget.*Widget"):
+        await pending_order.get_or_create_atomic(conflict="id", id=7)
+
+
+@pytest.mark.asyncio
+async def test_save_retries_before_choosing_update(pending_order, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    order = pending_order.model_construct(id=7, widget="new")
+    monkeypatch.setattr(sys.modules["pending_orders"], "Widget", str, raising=False)
+    query = Mock(update=AsyncMock(return_value=[order]))
+    filtered = Mock(return_value=query)
+    monkeypatch.setattr(pending_order._query_manager, "filter", filtered)
+    await order.save()
+    filtered.assert_called_once_with(id=7)
+    query.update.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_drop_tables_only_needs_names(pending_order, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from sway.db import schema
+
+    execute = AsyncMock()
+    monkeypatch.setattr(schema, "execute_raw", execute)
+    database = AsyncMock()
+    await schema.drop_tables(database)
+    execute.assert_awaited_once_with(
+        'DROP TABLE IF EXISTS "order" CASCADE', client=database
+    )
+
+
+def test_pending_fk_reports_unresolved_target_key(pending_order):
+    module = sys.modules["pending_orders"]
+    exec(
+        """
+class Parent(Model):
+    code: "CodeType" = Field(db_pk=True)
+
+    class Meta:
+        is_table = True
+
+class Child(Model):
+    parent: Parent
+
+    class Meta:
+        is_table = True
+""",
+        vars(module),
+    )
+    with pytest.raises(RuntimeError, match=r"parent \(Parent.code: CodeType\)"):
+        module.Child.query()
+
+
+def test_migration_prefers_exact_factory_key():
+    from sway.migrations.extract import extract_current_schema
+    from sway.models.registry import register_table
+
+    register_table(Item)
+
+    def factory():
+        class Item(Model):
+            code: str = Field(db_pk=True)
+
+            class Meta:
+                is_table = True
+                table_name = "factory_items"
+
+        class Order(Model):
+            id: int = Field(db_pk=True)
+            item: "Item"
+
+            class Meta:
+                is_table = True
+
+    factory()
+    fk = extract_current_schema()["tables"]["order"]["foreign_keys"][0]
+    assert fk["ref_table"] == "factory_items"
+    assert fk["ref_columns"] == ["code"]

@@ -28,6 +28,7 @@ from sway.exceptions import (
     NotFoundError,
     UniqueViolationError,
 )
+from sway.models.registry import ensure_finalized
 from sway.models.serializers import _derive_create_data
 from sway.queries._result_set import _supports_capability
 from sway.queries.base import (
@@ -303,6 +304,7 @@ class QueryManager(Generic[TModel]):
 
         ``pre_save`` runs before the attempt. ``post_save`` runs on creation.
         """
+        ensure_finalized(self.model_class)
         fields = [conflict] if isinstance(conflict, str) else list(conflict)
         if not fields:
             raise ManagerError(

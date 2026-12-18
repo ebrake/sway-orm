@@ -125,6 +125,7 @@ def _finalize_model(model: type[Model]) -> bool:
             meta.hypertable_column = column(declaration.time_column, "hypertable")
             _extract_models_schema((model,), "postgres", emit_warnings=False)
 
+    model.__table_finalized__ = True
     return True
 
 
@@ -189,6 +190,7 @@ def register_table(model: type[Model], *, overwrite: bool = False) -> None:
         if not overwrite:
             raise ValueError(f"Table '{key}' is already registered")
         _PENDING_MODELS.discard(existing)
+    model.__table_finalized__ = False
     _TABLES[key] = model
     _PENDING_MODELS.add(model)
 
@@ -213,6 +215,27 @@ def clear_registry() -> None:
     """Reset the registry (intended for tests)."""
     _TABLES.clear()
     _PENDING_MODELS.clear()
+
+
+def ensure_finalized(model: type[Model]) -> None:
+    """Retry deferred annotations before using a table's metadata."""
+    if model.__table_finalized__:
+        return
+    try:
+        finalized = _finalize_model(model)
+    except ValueError, TypeError, RuntimeError:
+        if _TABLES.get(_model_key(model)) is model:
+            unregister_table(model)
+        raise
+    if finalized:
+        _PENDING_MODELS.discard(model)
+    else:
+        from sway.models.base import _unresolved_annotations
+
+        raise RuntimeError(
+            f"{_model_key(model)} has unresolved annotations: "
+            f"{_unresolved_annotations(model)}"
+        )
 
 
 def assert_no_pending_models() -> None:
