@@ -45,6 +45,8 @@ Migration Integration:
     and generate schema diffs.
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 lazy from sway.migrations.extract import _extract_models_schema
@@ -151,6 +153,26 @@ def finalize_pending() -> None:
             break
     if error is not None:
         raise error
+
+
+@contextmanager
+def _finalize_registration(model: type[Model]) -> Generator[None]:
+    """Try the new table first, restoring its predecessor on failure."""
+    key = _model_key(model)
+    previous = _TABLES.get(key)
+    was_pending = previous in _PENDING_MODELS
+    try:
+        yield
+        if _finalize_model(model):
+            _PENDING_MODELS.discard(model)
+    except Exception:
+        if _TABLES.get(key) is model:
+            unregister_table(model)
+        if previous is not None and key not in _TABLES:
+            _TABLES[key] = previous
+            if was_pending:
+                _PENDING_MODELS.add(previous)
+        raise
 
 
 def register_table(model: type[Model], *, overwrite: bool = False) -> None:

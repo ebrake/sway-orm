@@ -246,6 +246,40 @@ def test_mypy_accepts_model_source(
     )
 
 
+@pytest.mark.parametrize(
+    "check",
+    [
+        _run_mypy,
+        pytest.param(
+            _run_pyright,
+            marks=pytest.mark.skipif(
+                PYRIGHT_EXE is None, reason="pyright is not installed"
+            ),
+        ),
+        pytest.param(
+            _run_ty,
+            marks=pytest.mark.skipif(TY_EXE is None, reason="ty is not installed"),
+        ),
+    ],
+)
+def test_nested_model_stub(check, generate_stubs) -> None:
+    work_dir = generate_stubs(FIXTURES_DIR / "edges/forward_ref", "module")
+    (work_dir / "nested.py").write_text(
+        """from typing import assert_type
+from module import Catalog
+
+async def nested() -> None:
+    note = Catalog.Note(id=1, book_id=2)
+    assert_type(note.book_id, int)
+    assert_type(note.label(), str)
+    assert_type(await Catalog.Note.create(id=2, book_id=note.book_id), Catalog.Note)
+    assert_type(await Catalog.Note.filter(book_id__in=[2]).all(), list[Catalog.Note])
+"""
+    )
+    result = check(_stub_targets(work_dir, "nested.py"), work_dir)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("checker", ["mypy", "pyright", "ty"])
 def test_native_lazy_imports_generate_portable_stubs(
     checker: str, tmp_path: Path, generate_stubs

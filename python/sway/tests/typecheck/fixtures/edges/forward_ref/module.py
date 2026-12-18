@@ -21,3 +21,29 @@ class Item(Model):
 
     class Meta:
         is_table = True
+
+
+class Book(Model):
+    id: int = Field(db_pk=True)
+
+    class Meta:
+        is_table = True
+
+
+class NamedModel(Model):
+    def label(self) -> str:
+        return "note"
+
+
+class Catalog(Model):
+    id: int = Field(db_pk=True)
+
+    class Meta:
+        is_table = True
+
+    class Note(NamedModel):
+        id: int = Field(db_pk=True)
+        book: "Book" = Field(default=None)
+
+        class Meta:
+            is_table = True

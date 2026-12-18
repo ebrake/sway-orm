@@ -13,6 +13,10 @@
 - `create_tables()` runs all statements in one transaction so a failed statement rolls back earlier schema changes.
 - `migrate` and `showmigrations` close their connections before exiting. Closing a pool waits for expiry tasks and attempts every rollback even if one fails. `disconnect()` clears the connected flag on failure.
 
+### Models
+
+- Nested models no longer overwrite module attributes. String annotations use the defining scope, enclosing tables and module. Defining a local model after a sibling has bound its name to an outer table raises `ValueError`. Generated stubs include typed queries for class-nested models. See [nested models](guide/models.md#nested-models).
+
 ### Migrations
 
 - Concurrent migration commands wait for the advisory lock and re-read history. Ordinary upgrades and downgrades commit their SQL and history change together. Enum additions commit separately. Set `atomic = False` in a migration file for commands such as `CREATE INDEX CONCURRENTLY`. [Transaction boundaries](guide/migrations.md#schema-replay)
