@@ -431,6 +431,24 @@ class MutationMixin(Generic[TModel]):
         if not _skip_hooks:
             await instance.pre_save(is_create=True, update_fields=None)
 
+        created = await self._insert_new(
+            instance, using=using, client=client, in_place=in_place
+        )
+
+        if not _skip_hooks:
+            await created.post_save(is_create=True, update_fields=None)
+
+        return created
+
+    async def _insert_new(
+        self,
+        instance: TModel,
+        *,
+        using: str | None,
+        client: SupportsExecute | None,
+        in_place: bool,
+    ) -> TModel:
+        """Insert a new row for create(); the caller runs the save hooks."""
         created, _ = await self._insert_instance(
             instance,
             using=using,
@@ -438,10 +456,6 @@ class MutationMixin(Generic[TModel]):
             in_place=in_place,
             restore_relations=not in_place,
         )
-
-        if not _skip_hooks:
-            await created.post_save(is_create=True, update_fields=None)
-
         return created
 
     async def _insert_instance(

@@ -5,7 +5,8 @@ import asyncio
 import pytest
 
 from sway import Field, Model, atomic
-from sway.exceptions import IntegrityError, UniqueViolationError
+from sway.core.wrapper import DatabaseError
+from sway.exceptions import ExclusionViolationError, UniqueViolationError
 from sway.queries import execute_raw
 
 from .conftest import Author
@@ -13,10 +14,8 @@ from .conftest import Author
 pytestmark = pytest.mark.asyncio
 
 
-@pytest.mark.parametrize("transactional", [False, True])
-async def test_get_or_create_recovers_after_unique_violation(
-    db, monkeypatch, transactional
-):
+@pytest.fixture
+def unique_race(db, monkeypatch):
     async def insert_winner(self, *, is_create, update_fields):
         if self.name == "Loser":
             # Commit on the pool after the lookup, before our INSERT.
@@ -24,6 +23,26 @@ async def test_get_or_create_recovers_after_unique_violation(
 
     monkeypatch.setattr(Author, "pre_save", insert_winner)
 
+
+async def test_get_or_create_preserves_unique_violation_without_savepoint(
+    db, unique_race
+):
+    class Client:
+        async def execute(self, ir):
+            return await tx.execute(ir)
+
+    with pytest.raises(UniqueViolationError, match="email") as caught:
+        async with atomic(using=db.name) as tx:
+            await Author.get_or_create(
+                email="winner@test.com", defaults={"name": "Loser"}, client=Client()
+            )
+    assert isinstance(caught.value.__cause__, DatabaseError)
+
+
+@pytest.mark.parametrize("transactional", [False, True])
+async def test_get_or_create_recovers_after_unique_violation(
+    db, unique_race, transactional
+):
     async def race():
         author, created = await Author.get_or_create(
             email="winner@test.com", defaults={"name": "Loser"}, using=db.name
@@ -138,11 +157,10 @@ async def test_get_or_create_recovers_after_exclusion_violation(
             name="Carol", defaults={"email": "loser@test.com"}, client=client
         )
         assert not created and author.email == "winner@test.com"
-        with pytest.raises(IntegrityError, match="exclude_name") as caught:
+        with pytest.raises(ExclusionViolationError, match="exclude_name"):
             await Author.get_or_create(
                 email="other@test.com", defaults={"name": "Carol"}, client=client
             )
-        assert caught.value.sqlstate == "23P01"
         assert await Author.count(client=client) == 4
 
 

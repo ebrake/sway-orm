@@ -19,7 +19,8 @@ Exception hierarchy:
             ├── UniqueViolationError     - UNIQUE / PK constraint
             ├── ForeignKeyViolationError - FOREIGN KEY constraint
             ├── NotNullViolationError    - NOT NULL constraint
-            └── CheckViolationError      - CHECK constraint
+            ├── CheckViolationError      - CHECK constraint
+            └── ExclusionViolationError  - EXCLUDE constraint
 
 UnsupportedServerVersionError inherits from the Rust core's DatabaseError.
 """
@@ -58,8 +59,6 @@ class MultipleObjectsReturned(ManagerError):
 class IntegrityError(ManagerError):
     """Raised when database integrity constraints are violated."""
 
-    sqlstate: str | None = None
-
 
 class UniqueViolationError(IntegrityError):
     """Raised when a UNIQUE (or PRIMARY KEY) constraint is violated."""
@@ -77,6 +76,10 @@ class CheckViolationError(IntegrityError):
     """Raised when a CHECK constraint is violated."""
 
 
+class ExclusionViolationError(IntegrityError):
+    """Raised when an EXCLUDE constraint is violated."""
+
+
 __all__ = [
     "SwayError",
     "FieldError",
@@ -90,5 +93,6 @@ __all__ = [
     "ForeignKeyViolationError",
     "NotNullViolationError",
     "CheckViolationError",
+    "ExclusionViolationError",
     "UnsupportedServerVersionError",
 ]

@@ -18,21 +18,23 @@ Example:
 """
 
 from collections.abc import Coroutine, Iterable, Sequence
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
-from sway.db.transaction import (
-    AsyncTransaction,
-    AtomicTransactionContext,
-    _SavepointClient,
-)
+from sway.core.wrapper import DatabaseError
 from sway.exceptions import (
+    ExclusionViolationError,
     IntegrityError,
     ManagerError,
     NotFoundError,
     UniqueViolationError,
 )
 from sway.models.serializers import _derive_create_data
-from sway.queries.base import _resolve_execution_client
+from sway.queries._result_set import _supports_capability
+from sway.queries.base import (
+    SupportsExecuteInSavepoint,
+    _resolve_execution_client,
+    _SavepointClient,
+)
 from sway.queries.select import Query
 
 if TYPE_CHECKING:
@@ -240,9 +242,11 @@ class QueryManager(Generic[TModel]):
         Returns:
             Tuple of (instance, created) where created is True if new object was made
 
-        Protect the insert with a savepoint inside a Sway transaction.
-        Retry the lookup after a unique or exclusion violation, preserving
-        the original error if the lookup still finds no row.
+        Protect the insert with a savepoint when the client implements
+        `execute_in_savepoint`, as Sway transactions do. Retry the lookup
+        after a unique or exclusion violation, preserving the original error
+        if the retry lookup fails because the transaction is aborted, or
+        finds no row.
         """
         try:
             return await self.get(using=using, client=client, **filters), False
@@ -252,28 +256,26 @@ class QueryManager(Generic[TModel]):
         if not data:
             raise ManagerError("get_or_create() requires field values or defaults")
         instance = self.model_class(**data)
+        # Run the hooks outside the handler, unlike create(), so that a hook's
+        # own unique violation is never mistaken for a lost insert race.
         await instance.pre_save(is_create=True, update_fields=None)
         executor = await _resolve_execution_client(using, client)
-        if isinstance(executor, AtomicTransactionContext):
-            executor = executor.transaction
         insert_client = (
-            _SavepointClient(executor)
-            if isinstance(executor, AsyncTransaction)
+            _SavepointClient(cast(SupportsExecuteInSavepoint, executor))
+            if _supports_capability(executor, "execute_in_savepoint")
             else executor
         )
         try:
-            created, _ = await self._query()._insert_instance(
-                instance,
-                using=None,
-                client=insert_client,
-                in_place=False,
-                restore_relations=True,
+            created = await self._query()._insert_new(
+                instance, using=None, client=insert_client, in_place=False
             )
-        except IntegrityError as exc:
-            # PostgreSQL reports exclusion violations as SQLSTATE 23P01.
-            if not isinstance(exc, UniqueViolationError) and exc.sqlstate != "23P01":
+        except (UniqueViolationError, ExclusionViolationError) as exc:
+            try:
+                existing = await self.get_or_none(client=executor, **filters)
+            except DatabaseError as lookup_error:
+                if getattr(lookup_error.__cause__, "sqlstate", None) == "25P02":
+                    raise exc from lookup_error
                 raise
-            existing = await self.get_or_none(client=executor, **filters)
             if existing is None:
                 raise
             return existing, False

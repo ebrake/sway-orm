@@ -212,16 +212,26 @@ class PostgresResultSet(MsgpackResultSet):
         )
 
 
-def _supports_execute_rows(client: SupportsExecute) -> bool:
+def _supports_capability(client: SupportsExecute, name: str) -> bool:
+    """Report whether ``client`` offers the optional method ``name``.
+
+    A subclass that overrides ``execute`` but inherits ``name`` does not
+    qualify, so the optional method never bypasses a wrapper's ``execute``.
+    """
     mro = type(client).__mro__
     i_exec = next((i for i, cls in enumerate(mro) if "execute" in vars(cls)), None)
-    i_rows = next((i for i, cls in enumerate(mro) if "execute_rows" in vars(cls)), None)
+    i_cap = next((i for i, cls in enumerate(mro) if name in vars(cls)), None)
     return (
         i_exec is not None
-        and i_rows is not None
-        and i_rows <= i_exec
+        and i_cap is not None
+        and i_cap <= i_exec
+        and callable(vars(mro[i_cap])[name])
         and getattr(client.execute, "__func__", None) is vars(mro[i_exec])["execute"]
     )
+
+
+def _supports_execute_rows(client: SupportsExecute) -> bool:
+    return _supports_capability(client, "execute_rows")
 
 
 def _remap_columns(columns: list[str], model_class: type[Model]) -> list[str]:
