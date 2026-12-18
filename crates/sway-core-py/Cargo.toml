@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["extension-module"]
+bench-boundary = ["dep:rmpv"]
 extension-module = ["pyo3/extension-module"]
 mimalloc = ["dep:mimalloc"]
 jemalloc = ["dep:tikv-jemallocator"]
@@ -19,6 +20,7 @@ workspace = true
 
 [dependencies]
 serde_json.workspace = true
+rmpv = { version = "1.3.1", optional = true }
 anyhow.workspace = true
 pyo3 = { version = "0.30.1", default-features = false, features = ["macros", "anyhow", "serde"] }
 sway-codec = { path = "../sway-codec" }

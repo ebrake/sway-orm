@@ -79,6 +79,7 @@ nav:
     - Migrations: guide/migrations.md
   - Advanced:
     - Performance: advanced/performance.md
+    - Driver and compiler benchmarks: advanced/boundary-benchmarks.md
     - Raw Queries: advanced/raw-queries.md
     - Internals: advanced/internals.md
   - Cheatsheet: cheatsheet.md

@@ -13,6 +13,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 mod batch;
+#[cfg(feature = "bench-boundary")]
+mod benchmark;
 mod convert;
 mod errors;
 mod execute;
@@ -45,6 +47,8 @@ fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(execute::prepare_postgres, m)?)?;
 
     batch::register(m)?;
+    #[cfg(feature = "bench-boundary")]
+    m.add_function(wrap_pyfunction!(benchmark::prepare_fixture, m)?)?;
 
     // Migration functions
     m.add_class::<migration::SchemaReplay>()?;
