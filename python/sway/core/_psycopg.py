@@ -654,29 +654,11 @@ def _columnar(
             data.append(values)
     else:
         data = [[_wire(value) for value in row] for row in rows]
-    related = {}
-    start = width
-    for relation in relations:
-        fields = relation["fields"]
-        end = start + len(fields)
-        pk_index = relation["pk_index"]
-        by_key = {}
-        refs = []
-        for row in data:
-            key = row[start + pk_index]
-            packed = msgpack.packb(key) if isinstance(key, (list, dict)) else key
-            refs.append(packed)
-            if packed is not None and packed not in by_key:
-                by_key[packed] = row[start:end]
-        related[relation["prefix"]] = {
-            "columns": fields,
-            "data": by_key,
-            "refs": refs,
-            **({"kinds": kinds[start:end]} if typed else {}),
-        }
-        start = end
-    if related:
-        data = [row[:width] for row in data]
+    related = None
+    if relations:
+        data, related = wrapper._split_join_rows(
+            data, width, relations, kinds if typed else None, msgpack.packb
+        )
     if typed:
         return [names[:width], data, related or None, kinds[:width]]
     if related:
