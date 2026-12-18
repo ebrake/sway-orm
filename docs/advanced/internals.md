@@ -122,6 +122,16 @@ Raw SQL can write, so Sway never sends it through a custom client's SELECT-only
 `execute_rows()` method. Such clients continue to return MessagePack via
 `execute()`.
 
+For a SELECT with a single nonempty `__in` predicate on a UUID column, Sway
+can bind the original Python UUID objects directly. This requires exact
+`UUID` instances and the built-in serializer. The public IR and `.sql()`
+still contain every serialized value. Pool and transaction execution send
+a single representative UUID to the compiler, check that it produced one
+`UUID[]` parameter, then supply the complete array to Psycopg. Each execution
+keeps its own snapshot, including on a read retry. Mixed lists, modified
+IR values, compound predicates, annotations, HAVING, unions and writes use
+the full payload.
+
 ### sway-migrate
 
 **Purpose**: Schema replay, diffing, and migration SQL generation.

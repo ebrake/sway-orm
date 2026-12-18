@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -247,3 +248,39 @@ class TestTypedLists:
                 case = (column, value, len(values))
                 assert await _ids(TextOverride.filter(**lookup), db) == matched, case
                 assert await _ids(TextOverride.exclude(**lookup), db) == unmatched, case
+
+
+@pytest.mark.asyncio
+async def test_uuid_in_binds_complete_list_in_pool_and_transaction(db, monkeypatch):
+    from sway import atomic
+    from sway.core import _psycopg
+    from sway.core._parameters import UUIDQuery
+
+    ids = [UUID(int=i) for i in range(1, 1025)]
+    for value in (UUID(int=0), ids[0], ids[-1], None):
+        await AllTypes.create(uuid_val=value, using=db.name)
+
+    native_binds = []
+    bind_params = _psycopg._bind_params
+
+    def record_bind(packed, tagged):
+        native_binds.append(isinstance(packed, UUIDQuery))
+        return bind_params(packed, tagged)
+
+    monkeypatch.setattr(_psycopg, "_bind_params", record_bind)
+    query = AllTypes.filter(uuid_val__in=[*ids, None, ids[0]]).order_by("id")
+    assert [row.uuid_val for row in await query.all(using=db.name)] == [ids[0], ids[-1]]
+    assert native_binds == [True]
+    async with atomic(using=db.name):
+        native_binds.clear()
+        assert await query.count(using=db.name) == 2
+        assert native_binds == [True]
+        native_binds.clear()
+        plan: Any = await query.explain(analyze=True, format="json", using=db.name)
+        assert plan[0]["Plan"]["Actual Rows"] == 2
+        assert native_binds == [True]
+        native_binds.clear()
+        assert await query.values_list("uuid_val", flat=True).limit(1).offset(1).all(
+            using=db.name
+        ) == [ids[-1]]
+        assert native_binds == [True]

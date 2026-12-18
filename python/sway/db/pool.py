@@ -8,11 +8,10 @@ per-connection prepared statement cache.
 from dataclasses import dataclass
 from datetime import timedelta
 from math import isfinite
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 lazy import asyncio
 
-from sway._msgpack import msgpack
-from sway.core._result_arrays import ArrayRequest
+from sway.core._parameters import PackedQuery, pack_query
 from sway.core.types import serialize_value
 from sway.db.registry import register_connection
 lazy from sway.core import close_all_pools, close_pool
@@ -30,11 +29,6 @@ if TYPE_CHECKING:
 def _msgpack_encoder(obj: Any) -> Any:
     """Encode non-native types for msgpack via TYPE_REGISTRY."""
     return serialize_value(obj)
-
-
-def _pack_request(ir: dict[str, Any]) -> bytes:
-    packed = cast(bytes, msgpack.packb(ir, default=_msgpack_encoder))
-    return ArrayRequest.attach(packed, ir)
 
 
 def _normalize_duration(value: float | int | timedelta | None) -> float | None:
@@ -246,12 +240,12 @@ class AsyncDatabase:
     # Only the built-in backend also accepts raw statements that may write.
     _execute_raw_rows = execute_rows
 
-    def _pack_query(self, ir: dict[str, Any]) -> bytes:
+    def _pack_query(self, ir: dict[str, Any]) -> PackedQuery:
         if not self._connected:
             raise RuntimeError(
                 f"Database '{self.name}' not connected. Call connect() first."
             )
-        return _pack_request(ir)
+        return pack_query(ir)
 
     async def __aenter__(self) -> AsyncDatabase:
         """Context manager entry."""

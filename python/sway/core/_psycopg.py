@@ -50,6 +50,7 @@ lazy from sway.queries._result_set import PostgresResultSet
 lazy from sway.queries._result_types import convert_rows
 
 from . import wrapper
+from ._parameters import UUID_SAMPLE, PackedQuery, UUIDQuery
 
 if TYPE_CHECKING:
     from sway.queries._result_set import ResultSet
@@ -778,6 +779,31 @@ def _columnar(
     return [names, data]
 
 
+def _query_shape(query: PackedQuery) -> bytes:
+    return query.shape if isinstance(query, UUIDQuery) else query
+
+
+def _bind_params(query: PackedQuery, tagged: list[tuple[str, Any]]) -> list[Any]:
+    if not isinstance(query, UUIDQuery):
+        return [_bind(tag, value) for tag, value in tagged]
+
+    # Never infer bind order from SQL text. Verify the compiler's complete
+    # array signature before handing the original objects to Psycopg.
+    params: list[Any] = []
+    found = False
+    for tag, value in tagged:
+        if tag != "Array":
+            params.append(_bind(tag, value))
+        elif not found and value == ("Uuid", [UUID_SAMPLE]):
+            params.append(list(query.values))
+            found = True
+        else:
+            raise ValueError("Unexpected array bind in UUID query")
+    if not found:
+        raise ValueError("Missing UUID array bind")
+    return params
+
+
 class _RetryRead(Exception):
     """Return the broken connection before acquiring another one."""
 
@@ -824,16 +850,17 @@ def _mutation_result(
 
 async def _query(
     connection: AsyncConnection[Any],
-    ir_bytes: bytes,
+    ir_bytes: PackedQuery,
     *,
     mode: _ResultMode,
     allow_retry: bool = False,
 ) -> _QueryResult:
     # Rust already decoded the IR to compile the statement. Keep the full
     # payload (including large bulk writes) out of Python's execution metadata.
-    statement, tagged, metadata = wrapper.prepare_postgres(ir_bytes)
-    if isinstance(ir_bytes, ArrayRequest):
-        ir_bytes.apply(metadata)
+    shape = _query_shape(ir_bytes)
+    statement, tagged, metadata = wrapper.prepare_postgres(shape)
+    if isinstance(shape, ArrayRequest):
+        shape.apply(metadata)
     operation = metadata["op"]
     is_read = operation in {"select", "raw"}
     native = mode == "rows"
@@ -847,7 +874,7 @@ async def _query(
             raise wrapper.UnsupportedServerVersionError(
                 f"{feature} requires PostgreSQL {version // 10_000} or newer"
             )
-    params = [_bind(tag, value) for tag, value in tagged]
+    params = _bind_params(ir_bytes, tagged)
     with _database_errors():
         async with AsyncRawCursor(connection) as cursor:
             try:
@@ -858,7 +885,7 @@ async def _query(
                 # Only decode the opt-in on a failed SELECT. Raw SQL can
                 # perform writes even when it produces a result set.
                 if allow_retry and operation == "select" and connection.broken:
-                    ir = msgpack.unpackb(ir_bytes, raw=False, strict_map_key=False)
+                    ir = msgpack.unpackb(shape, raw=False, strict_map_key=False)
                     if ir.get("retry_safe") is True and not ir.get("lock"):
                         raise _RetryRead from error
                 raise
@@ -910,7 +937,7 @@ async def _query(
 
 
 async def _pooled_query(
-    pool_name: str, ir_bytes: bytes, *, mode: _ResultMode
+    pool_name: str, ir_bytes: PackedQuery, *, mode: _ResultMode
 ) -> _QueryResult:
     pool = _pool(pool_name).pool
     with _database_errors():
@@ -924,17 +951,17 @@ async def _pooled_query(
 
 
 async def execute_mutation(
-    pool_name: str, ir_bytes: bytes, wire_columns: frozenset[str]
+    pool_name: str, ir_bytes: PackedQuery, wire_columns: frozenset[str]
 ) -> dict[str, Any]:
     result = await _pooled_query(pool_name, ir_bytes, mode=_Mutation(wire_columns))
     return cast(dict[str, Any], result)
 
 
-async def execute(pool_name: str, ir_bytes: bytes) -> bytes:
+async def execute(pool_name: str, ir_bytes: PackedQuery) -> bytes:
     return cast(bytes, await _pooled_query(pool_name, ir_bytes, mode="bytes"))
 
 
-async def execute_rows(pool_name: str, ir_bytes: bytes) -> ResultSet:
+async def execute_rows(pool_name: str, ir_bytes: PackedQuery) -> ResultSet:
     return cast("ResultSet", await _pooled_query(pool_name, ir_bytes, mode="rows"))
 
 
@@ -1057,7 +1084,7 @@ async def rollback_transaction(tx_id: int) -> None:
 async def execute_mutation_in_transaction(
     pool_name: str,
     tx_id: int,
-    ir_bytes: bytes,
+    ir_bytes: PackedQuery,
     *,
     wire_columns: frozenset[str],
     savepoint: bool,
@@ -1071,12 +1098,16 @@ async def execute_mutation_in_transaction(
             return cast(dict[str, Any], result)
 
 
-async def execute_in_transaction(pool_name: str, tx_id: int, ir_bytes: bytes) -> bytes:
+async def execute_in_transaction(
+    pool_name: str, tx_id: int, ir_bytes: PackedQuery
+) -> bytes:
     async with _transaction(tx_id, pool_name) as connection:
         return cast(bytes, await _query(connection, ir_bytes, mode="bytes"))
 
 
-async def execute_in_savepoint(pool_name: str, tx_id: int, ir_bytes: bytes) -> bytes:
+async def execute_in_savepoint(
+    pool_name: str, tx_id: int, ir_bytes: PackedQuery
+) -> bytes:
     # BEGIN has already run. Keep Psycopg's nested transaction (a savepoint)
     # under the same lock as the statement, even when tasks share a handle.
     async with _transaction(tx_id, pool_name) as connection:
@@ -1086,7 +1117,7 @@ async def execute_in_savepoint(pool_name: str, tx_id: int, ir_bytes: bytes) -> b
 
 
 async def execute_rows_in_transaction(
-    pool_name: str, tx_id: int, ir_bytes: bytes
+    pool_name: str, tx_id: int, ir_bytes: PackedQuery
 ) -> ResultSet:
     async with _transaction(tx_id, pool_name) as connection:
         return cast("ResultSet", await _query(connection, ir_bytes, mode="rows"))
@@ -1139,7 +1170,7 @@ async def _undo_explain(transaction: _Transaction) -> None:
 
 async def explain(
     pool_name: str,
-    ir_bytes: bytes,
+    ir_bytes: PackedQuery,
     analyze: bool = False,
     format: str = "text",
     io: bool = False,
@@ -1156,7 +1187,9 @@ async def explain(
         options.append("ANALYZE TRUE")
     if io:
         options.append("IO TRUE")
-    statement, tagged = wrapper.render_sql_debug(ir_bytes, with_types=True)
+    statement, tagged = wrapper.render_sql_debug(
+        _query_shape(ir_bytes), with_types=True
+    )
     with _database_errors():
         context = (
             _transaction(tx_id, pool_name)
@@ -1175,7 +1208,7 @@ async def explain(
                         cast(
                             LiteralString, f"EXPLAIN ({', '.join(options)}) {statement}"
                         ),
-                        [_bind(tag, value) for tag, value in tagged] or None,
+                        _bind_params(ir_bytes, tagged) or None,
                         prepare=False,
                     )
                     return await cursor.fetchall()

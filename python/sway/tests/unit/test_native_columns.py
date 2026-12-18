@@ -273,8 +273,8 @@ def test_text_columns_keep_fast_paths_unless_array_parsing_is_needed():
 
 def test_array_result_intent_is_separate_from_binding():
     from sway._msgpack import msgpack
+    from sway.core._parameters import pack_query
     from sway.core._result_arrays import ArrayRequest, ArrayResultSpec
-    from sway.db.pool import _pack_request
 
     ir = {
         "column_types": {
@@ -282,7 +282,7 @@ def test_array_result_intent_is_separate_from_binding():
             "v1": ArrayResultSpec(INTEGER_ARRAY, False),
         }
     }
-    packed = _pack_request(ir)
+    packed = pack_query(ir)
     assert msgpack.unpackb(packed) == {
         "column_types": {
             "v0": {"kind": "string", "length": 50},
