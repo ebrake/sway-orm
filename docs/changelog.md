@@ -48,6 +48,7 @@
 - Long AND and OR chains compile as balanced trees. Each WHERE or HAVING clause allows [16,384 conditions and 32 nested groups](guide/filtering.md#combining-q-objects). Rust walks ordinary `Q` expressions iteratively. Chaining filters shares earlier conditions until the query is compiled.
 - SQL compilation releases the GIL. The driver uses the compiler's execution metadata, avoids temporary type tags for array elements and reuses converted rows within each joined result.
 - Typed PostgreSQL reads keep native UUIDs, decimals and temporal values when the requested representation matches the driver’s output.
+- Rust maps and encodes the values of each `bulk_create()` and `bulk_update()` batch in one call. Custom serializers still run in row order. With 40,000 rows on PostgreSQL 18, `bulk_update()` time fell from 228 ms to 195 ms and `bulk_create()` from 178 ms to 174 ms. Updates gain more because Rust also selects each row's fields and builds its key filter.
 
 ## 1.4.1
 

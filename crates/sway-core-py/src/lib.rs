@@ -38,6 +38,8 @@ fn sway_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(prefetch::prefetch_reverse, m)?)?;
     m.add_function(wrap_pyfunction!(prefetch::prefetch_many, m)?)?;
     m.add_function(wrap_pyfunction!(serialize::serialize_column_values, m)?)?;
+    m.add_function(wrap_pyfunction!(serialize::serialize_bulk_insert, m)?)?;
+    m.add_function(wrap_pyfunction!(serialize::serialize_bulk_update, m)?)?;
     m.add_function(wrap_pyfunction!(serialize::serialize_filter_list, m)?)?;
     m.add_function(wrap_pyfunction!(execute::render_sql_debug, m)?)?;
     m.add_function(wrap_pyfunction!(execute::prepare_postgres, m)?)?;
