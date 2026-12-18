@@ -19,6 +19,7 @@
 - The nested model shadowing check now uses annotations as written, even after forward reference resolution.
 - Queries and `makemigrations` now report unresolved table annotations before generating SQL or migrations.
 - Nested models no longer overwrite module attributes. String annotations use the defining scope, enclosing tables and module. Defining a local model after a sibling has bound its name to an outer table raises `ValueError`. Generated stubs include typed queries for class-nested models. See [nested models](guide/models.md#nested-models).
+- Sway validates ordinary joined rows and generated keys in batches and reuses compiled serializers for bulk writes on plain models.
 
 ### Migrations
 

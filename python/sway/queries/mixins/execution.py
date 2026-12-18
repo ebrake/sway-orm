@@ -10,7 +10,7 @@ from functools import cache
 from typing import Any, Generic, Self, TypeVar, cast
 from uuid import UUID
 
-from pydantic import AliasChoices, AliasPath, TypeAdapter
+from pydantic import AliasChoices, AliasPath, TypeAdapter, ValidationError
 
 from sway._msgpack import msgpack
 from sway.core import ir
@@ -778,13 +778,26 @@ class ExecutionMixin(Generic[TModel]):
             if relation is None:
                 continue
             columns, rows, refs = relation[:3]
-            if compact and rows:
-                # Validation can change links that earlier joins attached.
-                # Resolve this join and its descendants from the returned roots.
-                compact = _database_schemas(
+            plain = False
+            if rows:
+                # Validation can replace links that earlier joins attached.
+                # Follow the roots again after running application code.
+                plain = _database_schemas(
                     spec.target_model
                 ).can_validate_plain_join_row(columns)
-            instances = [_validate_db_row(spec.target_model, row) for row in rows]
+                compact = compact and plain
+            if rows and plain:
+                try:
+                    instances = _validate_db_rows(
+                        spec.target_model, rows, projected_fields=set(columns)
+                    )
+                except ValidationError as error:
+                    # A join has always reported the first failed related row.
+                    index = cast(int, error.errors()[0]["loc"][0])
+                    _validate_db_row(spec.target_model, rows[index])
+                    raise
+            else:
+                instances = [_validate_db_row(spec.target_model, row) for row in rows]
             instances_by_path[spec.path] = instances
             if len(relation) == 4:
                 parents = instances_by_path.get(spec.parent_path or "")
