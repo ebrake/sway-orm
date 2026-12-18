@@ -562,3 +562,25 @@ async def test_a_row_that_does_not_validate_raises_validation_error():
         await execute_raw(
             "SELECT ...", model=RawReport, client=SelectRowsClient(payload)
         )
+
+
+@pytest.mark.asyncio
+async def test_first_use_preserves_non_table_model_fields():
+    from sway.models.registry import ensure_finalized
+
+    class Author(Model):
+        id: int = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    class Dto(Model):
+        author: Author
+        total: int
+
+    ensure_finalized(Dto)
+    assert list(Dto.model_fields) == ["author", "total"]
+    client = SelectRowsClient(_payload(["author", "total"], [[{"id": 1}, 3]]))
+    rows = await execute_raw("SELECT ...", model=Dto, client=client)
+    assert list(Dto.model_fields) == ["author", "total"]
+    assert rows == [Dto(author=Author(id=1), total=3)]

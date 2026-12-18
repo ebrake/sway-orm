@@ -28,6 +28,7 @@ class Author(Model):
 if TYPE_CHECKING:
     # The runtime test deliberately leaves these names out of module globals.
     Shelf = Book = Appendix = Widget = Model
+    CodeType = Label = MissingValue = str
 
 
 class Catalog:
@@ -860,3 +861,149 @@ def test_migration_prefers_exact_factory_key():
     fk = extract_current_schema()["tables"]["order"]["foreign_keys"][0]
     assert fk["ref_table"] == "factory_items"
     assert fk["ref_columns"] == ["code"]
+
+
+@pytest.mark.parametrize("via_pending", [False, True])
+def test_failed_finalization_retries_all_fields(monkeypatch, via_pending):
+    from sway.models.registry import finalize_pending
+
+    class Invoice(Model):
+        id: int = Field(db_pk=True)
+        label: "Label" = Field(db_nulls_distinct=False)  # noqa: UP037 - test a string forward reference
+
+        class Meta:
+            is_table = True
+
+    monkeypatch.setitem(globals(), "Label", str)
+    with pytest.raises(ValueError, match="db_nulls_distinct"):
+        if via_pending:
+            finalize_pending()
+        else:
+            Invoice.query()
+    assert Invoice not in registered_tables().values()
+    assert not Invoice.__table_finalized__
+    assert not Invoice._db_meta.field_metadata
+    with pytest.raises(ValueError, match="db_nulls_distinct"):
+        Invoice.query()
+    assert not Invoice.__table_finalized__
+    assert not Invoice._db_meta.field_metadata
+
+
+def test_first_use_skips_unresolved_non_table():
+    from sway.models.registry import ensure_finalized
+
+    class Dto(Model):
+        value: "MissingValue"  # noqa: UP037 - intentionally unresolved string
+
+    ensure_finalized(Dto)
+
+
+def test_failed_fk_resolution_retries_target_type(monkeypatch):
+    class Parent(Model):
+        code: "int | CodeType" = Field(db_pk=True)
+
+        class Meta:
+            is_table = True
+
+    class Child(Model):
+        id: int = Field(db_pk=True)
+        parent: Parent
+
+        class Meta:
+            is_table = True
+
+    monkeypatch.setitem(globals(), "CodeType", 42)
+    for _ in range(2):
+        with pytest.raises(TypeError):
+            Child.query()
+        assert not Child.__table_finalized__
+        assert not Child.__fk_fields_resolved__
+        assert "parent_code" not in Child.model_fields
+
+
+def test_failed_fk_rebuild_removes_synthetic_fields(pending_order, monkeypatch):
+    from sway.models import base
+
+    monkeypatch.setattr(sys.modules["pending_orders"], "Widget", Author, raising=False)
+
+    def fail_rebuild(model):
+        assert "widget_id" in model.model_fields
+        raise TypeError("rebuild failed")
+
+    monkeypatch.setattr(base, "_rebuild_with_nested_validators", fail_rebuild)
+    with pytest.raises(TypeError, match="rebuild failed"):
+        pending_order.query()
+    assert not pending_order.__fk_fields_resolved__
+    assert "widget_id" not in pending_order.__annotations__
+    assert "widget_id" not in pending_order.model_fields
+
+
+@pytest.mark.parametrize("concurrent_use", ["same", "different", "pending"])
+def test_first_use_locks_only_its_model(pending_order, monkeypatch, concurrent_use):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from sway.models import registry
+
+    if concurrent_use == "different":
+        class Audit(Model):
+            id: int = Field(db_pk=True)
+            label: "Label"
+
+            class Meta:
+                is_table = True
+
+        assert not Audit.__table_finalized__
+        monkeypatch.setitem(globals(), "Label", str)
+
+    monkeypatch.setattr(sys.modules["pending_orders"], "Widget", Author, raising=False)
+    entered = Event()
+    release = Event()
+    started = Event()
+    calls = []
+    finalize = registry._finalize_model
+
+    def slow_finalize(model):
+        if model is pending_order:
+            calls.append(model)
+            assert len(calls) == 1
+            entered.set()
+            assert release.wait(timeout=10)
+        return finalize(model)
+
+    def first_use(model):
+        registry.ensure_finalized(model)
+        assert model.__table_finalized__
+        return set(model._db_meta.field_metadata)
+
+    def concurrent_attempt():
+        started.set()
+        if concurrent_use == "pending":
+            registry.finalize_pending()
+            assert pending_order in registry._PENDING_MODELS
+            assert not pending_order.__table_finalized__
+            return None
+        return first_use(Audit if concurrent_use == "different" else pending_order)
+
+    monkeypatch.setattr(registry, "_finalize_model", slow_finalize)
+    expected = {"id", "widget", "widget_id"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(first_use, pending_order)
+        try:
+            assert entered.wait(timeout=5)
+            second = pool.submit(concurrent_attempt)
+            assert started.wait(timeout=5)
+            if concurrent_use == "different":
+                assert second.result(timeout=5) == {"id", "label"}
+            elif concurrent_use == "pending":
+                assert second.result(timeout=5) is None
+            else:
+                assert not second.done()
+        finally:
+            release.set()
+        assert first.result(timeout=5) == expected
+        if concurrent_use == "same":
+            assert second.result(timeout=5) == expected
+    assert calls == [pending_order]
+    assert pending_order.__table_finalized__
+    assert set(pending_order._db_meta.field_metadata) == expected
