@@ -72,10 +72,8 @@ def _prefetch_key(
         raise FieldLookupError(
             f"Prefetch for {model.__name__} needs a foreign key referencing an individually unique field"
         )
-    if parents and any(
-        isinstance(row.model_fields_set, _LoadedFieldsSet)
-        and field.name not in row.model_fields_set
-        for row in parents
+    if parents and not wrapper._prefetch_keys_loaded(
+        parents, field.name, _LoadedFieldsSet
     ):
         raise FieldLookupError(
             f"Prefetch for {model.__name__} requires selecting {field.name!r}, the referenced foreign key field"
@@ -275,11 +273,11 @@ def _attach_prefetch(
 ) -> None:
     descriptor = getattr(model, relation, None)
     setter = getattr(descriptor, "__set__", None)
+    if setter is None:
+        wrapper._prefetch_attach(parents, groups, relation)
+        return
     for parent, values in zip(parents, groups, strict=True):
-        if setter is not None:
-            setter(parent, list(values))
-        else:
-            parent.__dict__[relation] = list(values)  # pyright: ignore[reportIndexIssue] (https://github.com/microsoft/pyright/issues/11548)
+        setter(parent, list(values))
 
 
 def _merge_relation_columns(
@@ -891,10 +889,7 @@ class ExecutionMixin(Generic[TModel]):
                 target_model = _resolve_registered_model(
                     relation.target, relation.target_model
                 )
-                all_targets: list[Model] = [
-                    *getattr(parent, relation_name, [])  # pyright: ignore (PEP 798, microsoft/pyright#11876)
-                    for parent in parents
-                ]
+                all_targets = wrapper._prefetch_nested(parents, relation_name)
                 if all_targets:
                     await self._prefetch_path(
                         all_targets, client, segments[1:], target_model
@@ -967,10 +962,7 @@ class ExecutionMixin(Generic[TModel]):
         )
         _attach_prefetch(parents, attached, current_model, relation_name)
         if nested_groups:
-            nested_children = [
-                *group  # pyright: ignore (PEP 798, microsoft/pyright#11876)
-                for group in nested_groups
-            ]
+            nested_children = wrapper._prefetch_nested(nested_groups)
             await self._prefetch_path(
                 nested_children, client, segments[1:], target_model
             )

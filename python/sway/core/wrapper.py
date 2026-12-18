@@ -82,6 +82,9 @@ EXPECTED_ABI_VERSION = 11
 _REINSTALL_CORE = "Reinstall sway-orm, or run make build-core-dev in a source checkout."
 
 _FUNCTIONS = (
+    "_prefetch_attach",
+    "_prefetch_keys_loaded",
+    "_prefetch_nested",
     "_prefetch_distinct",
     "_prefetch_reverse",
     "_prefetch_many",
@@ -170,6 +173,9 @@ def _load_functions() -> dict[str, Callable[..., Any]]:
 _exports = _load_functions()
 
 # Export individual functions for IDE support and type checking
+_prefetch_attach = _exports["_prefetch_attach"]
+_prefetch_keys_loaded = _exports["_prefetch_keys_loaded"]
+_prefetch_nested = _exports["_prefetch_nested"]
 _prefetch_distinct = _exports["_prefetch_distinct"]
 _prefetch_reverse = _exports["_prefetch_reverse"]
 _prefetch_many = _exports["_prefetch_many"]
