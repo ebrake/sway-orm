@@ -83,6 +83,13 @@ def test_native_mixed_projection_matches_wire_and_preserves_scale():
     assert actual[9] == "1.200"
 
 
+@pytest.mark.parametrize("native", [True, False], ids=["native", "msgpack"])
+def test_wire_encoded_record_array_is_converted_once(native):
+    rows = [([("2", "b")],)]
+    data = project([2287], rows, native=native, encodings={"v0": "wire"})
+    assert data[1][0][0] == [["2", "b"]]
+
+
 def test_tagged_join_key_uses_wire_equality():
     relation = {
         "fields": ["id", "uuid"],

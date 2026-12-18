@@ -325,6 +325,16 @@ async def fetch_result(client: SupportsExecute, ir: dict[str, Any]) -> ResultSet
     return await fetch_msgpack_result(client, ir)
 
 
+async def fetch_raw_result(client: SupportsExecute, ir: dict[str, Any]) -> ResultSet:
+    # A custom execute_rows() may only support SELECT. Never probe with a
+    # statement that could write, or retry it through the bytes interface.
+    if _supports_capability(client, "_execute_raw_rows"):
+        execute = getattr(client, "_execute_raw_rows", None)
+        if callable(execute):
+            return await cast("Awaitable[ResultSet]", execute(ir))
+    return await fetch_msgpack_result(client, ir, strict_raw=True)
+
+
 async def fetch_msgpack_result(
     client: SupportsExecute, ir: dict[str, Any], *, strict_raw: bool = False
 ) -> MsgpackResultSet:

@@ -116,8 +116,11 @@ pub enum Dialect {
 Sway's Python execution layer adapts the compiled parameters to Psycopg
 types, then executes the SQL with PostgreSQL's native `$1` placeholders.
 The result metadata controls how Sway returns projections and assembles
-related rows. Clients that implement the `execute()` protocol can still
-return MessagePack.
+related rows. The built-in pool and transactions return decoded rows for
+model queries and `execute_raw()`, including raw statements with `RETURNING`.
+Raw SQL can write, so Sway never sends it through a custom client's SELECT-only
+`execute_rows()` method. Such clients continue to return MessagePack via
+`execute()`.
 
 ### sway-migrate
 

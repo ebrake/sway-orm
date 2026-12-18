@@ -489,6 +489,8 @@ def _wire(value: Any) -> Any:
         if any(isinstance(item, list) for item in value):
             return None
         return [_wire(item) for item in value]
+    if isinstance(value, tuple):
+        return [_wire(item) for item in value]
     if isinstance(value, datetime) and value.tzinfo is not None:
         return value.astimezone(UTC).isoformat()
     if isinstance(value, (date, time)):
@@ -549,7 +551,7 @@ def _convert_value(
             and not isinstance(value, bool)
         ):
             return str(value)
-        return _wire(value)
+        return value
     if encoding == "duration" or kind == "timedelta":
         if isinstance(value, (int, Decimal)):
             return timedelta(microseconds=int(round(value)))

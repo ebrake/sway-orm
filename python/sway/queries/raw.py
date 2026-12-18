@@ -38,8 +38,9 @@ from sway.models.registry import ensure_finalized
 from sway.models.utils import _LoadedFieldsSet
 from sway.queries._result_set import (
     MsgpackResultSet,
+    ResultSet,
     _remap_columns,
-    fetch_msgpack_result,
+    fetch_raw_result,
     project_rows,
 )
 from sway.queries.base import _resolve_execution_client
@@ -169,21 +170,19 @@ async def execute_raw(
     if model is not None:
         # Kinds let the result restore values to their native types.
         ir["result_kinds"] = True
-    # Always through `execute`: `execute_rows` only promises SELECT rows, and
-    # raw SQL may write.
-    result = await fetch_msgpack_result(execution_client, ir, strict_raw=True)
+    result = await fetch_raw_result(execution_client, ir)
     if model is None:
         return result.dicts(result.columns)
     return _validate_rows(model, result)
 
 
-def _validate_rows(model: type[BaseModel], result: MsgpackResultSet) -> list[Any]:
+def _validate_rows(model: type[BaseModel], result: ResultSet) -> list[Any]:
     if not issubclass(model, Model):
         return _rows_adapter(model).validate_python(result.dicts(result.columns))
     rows, projected_fields = project_rows(result, model, result.columns)
     # A row that lacks some of the model's columns loads it as `.only()` does.
     columns = model.model_fields.keys() - model._db_meta.virtual_fields
-    if result.legacy_rows is None:
+    if not isinstance(result, MsgpackResultSet) or result.legacy_rows is None:
         partial = not columns <= set(_remap_columns(result.columns, model))
     else:
         # Legacy dict rows keep their column names, and can differ in keys.
