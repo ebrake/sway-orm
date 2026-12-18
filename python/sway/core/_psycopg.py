@@ -492,7 +492,7 @@ def _wire(value: Any) -> Any:
     if isinstance(value, tuple):
         return [_wire(item) for item in value]
     if isinstance(value, datetime) and value.tzinfo is not None:
-        return value.astimezone(UTC).isoformat()
+        return (value if value.tzinfo is UTC else value.astimezone(UTC)).isoformat()
     if isinstance(value, (date, time)):
         return value.isoformat()
     if isinstance(value, (Decimal, UUID)):
@@ -693,22 +693,33 @@ def _columnar(
         for col, (spec, encoding) in zip(columns, transforms, strict=True)
     ]
     # A projection of native scalars can reuse the driver's tuples directly.
-    # TIMESTAMPTZ still needs conversion to UTC. Arrays need a dimension check.
+    # Wire text is already text. For TIMESTAMPTZ inspect the actual values:
+    # a zero offset alone doesn't guarantee the canonical UTC tzinfo.
     if (
         native
         and typed
         and not relations
         and all(
-            encoding in (None, "runtime", "decimal")
+            (
+                encoding in (None, "runtime", "decimal")
+                or (encoding == "wire" and col.type_code in _TEXT_OIDS)
+            )
             and (
                 col.type_code in _PLAIN_OIDS
-                or col.type_code in {1082, 1083, 1114, 1186, 1266, 1700, 2950}
+                or col.type_code in {1082, 1083, 1114, 1184, 1186, 1266, 1700, 2950}
             )
             and kind == _COLUMN_KINDS.get(col.type_code)
             and not _text_array(col.type_code, spec, encoding)
             for col, (spec, encoding), kind in zip(
                 columns, transforms, kinds, strict=True
             )
+        )
+        # Check the whole projection before scanning any timestamp column.
+        and all(
+            not isinstance(row[i], datetime) or row[i].tzinfo is UTC
+            for i, col in enumerate(columns)
+            if col.type_code == 1184
+            for row in rows
         )
     ):
         return [names, rows, None, None]
