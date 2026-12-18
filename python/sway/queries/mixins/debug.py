@@ -4,6 +4,7 @@ from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast
 
 from sway._msgpack import msgpack
+from sway.core._parameters import PackedQuery, pack_query
 from sway.db.pool import _msgpack_encoder
 from sway.queries.base import SupportsExecute, _query_transaction, _resolve_pool_name
 lazy from sway.core.wrapper import explain_query, render_sql_debug
@@ -108,7 +109,7 @@ class DebugMixin(Generic[TModel]):
             if transaction is not None:
 
                 async def explain_in_transaction(
-                    pool: str, tx_id: int, payload: bytes
+                    pool: str, tx_id: int, payload: PackedQuery
                 ) -> str:
                     plan: str = await explain_query(
                         pool,
@@ -122,7 +123,7 @@ class DebugMixin(Generic[TModel]):
 
                 return await transaction._run(explain_in_transaction, query_ir)
             pool_name = _resolve_pool_name(using, client)
-            ir_bytes = cast(bytes, msgpack.packb(query_ir, default=_msgpack_encoder))
+            ir_bytes = pack_query(query_ir)
             plan: str = await explain_query(
                 pool_name, ir_bytes, analyze=analyze, format=format, io=io
             )

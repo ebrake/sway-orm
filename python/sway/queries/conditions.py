@@ -48,8 +48,10 @@ IR Format:
 """
 
 from typing import Any
+from uuid import UUID
 
 from sway.core import ir
+from sway.core._parameters import UUIDStrings
 from sway.core.ir import FilterNode
 from sway.core.types import _BUILTIN_TYPE_REGISTRY, TYPE_REGISTRY, serialize_value
 from sway.core.wrapper import serialize_filter_list
@@ -87,9 +89,17 @@ class Condition:
             and type(self.value) is list
             and serialize_filter_list is not None
         ):
+            native = (
+                bool(self.value)
+                and type(self.value[0]) is UUID
+                and TYPE_REGISTRY.get(UUID) is _BUILTIN_TYPE_REGISTRY[UUID]
+                and all(type(item) is UUID for item in self.value)
+            )
             value = serialize_filter_list(
                 self.value, serialize_value, TYPE_REGISTRY, _BUILTIN_TYPE_REGISTRY
             )
+            if native:
+                value = UUIDStrings(value, self.value)
         else:
             value = serialize_value(self.value)
         return ir.filter_condition(

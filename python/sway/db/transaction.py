@@ -80,7 +80,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 lazy import asyncio
 
-from sway.db.pool import _normalize_duration, _pack_request
+from sway.core._parameters import PackedQuery, pack_query
+from sway.db.pool import _normalize_duration
 from sway.db.registry import get_connection
 lazy from sway.core import begin_transaction as _begin_transaction
 lazy from sway.core import commit_transaction as _commit_transaction
@@ -183,7 +184,7 @@ class AsyncTransaction:
 
     async def _run[T](
         self,
-        execute: Callable[[str, int, bytes], Awaitable[T]],
+        execute: Callable[[str, int, PackedQuery], Awaitable[T]],
         ir: dict[str, Any],
     ) -> T:
         tx_id = self.id
@@ -192,7 +193,7 @@ class AsyncTransaction:
                 "Transaction can no longer be used because its timeout elapsed"
             )
 
-        ir_bytes = _pack_request(ir)
+        ir_bytes = pack_query(ir)
         remaining = self._remaining_timeout()
         if remaining is None:
             return await execute(self._database.name, tx_id, ir_bytes)
