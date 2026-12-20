@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0
+
+This release updates development tooling and generated-stub tests. The runtime API, native ABI and database schema are unchanged.
+
+- Sway now checks generated stubs with [ty 1.5.0](https://github.com/astral-sh/ty/releases/tag/1.5.0) and [mypy 2.5.0](https://github.com/python/mypy/blob/v2.5.0/CHANGELOG.md#mypy-25). The new mypy release improves generic type inference for calls with an expected result type.
+- The repository's [ty configuration](ty.toml) enables return type inference for unannotated generators and reports incomplete matches and discarded coroutines as errors. A new test verifies that ty identifies a missing enum case when an async generator yields a field from a query result.
+
 ## 2.1.0
 
 **Upgrading from 2.0.1**. If you store plain scalar lists in text columns, [convert existing rows and defaults](#lists-in-text-columns) before using 2.1.0. The core ABI advances from 9 to 10. Rebuild source checkouts with `make build-core`, even if an earlier development build already reports ABI 10.

@@ -1,0 +1,6 @@
+[analysis]
+return-type-inference = "always"
+
+[rules]
+non-exhaustive-match = "error"
+unused-coroutine = "error"

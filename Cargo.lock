@@ -745,7 +745,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "sway-codec"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "sway-core-py"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "mimalloc",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "sway-migrate"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "serde_json",
  "sway-codec",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "sway-sql"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "chrono",

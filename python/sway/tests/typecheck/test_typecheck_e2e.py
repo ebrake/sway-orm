@@ -19,6 +19,7 @@ SWAY_PARENT = str(Path(sway.__file__).parent.parent)
 
 PYRIGHT_EXE = shutil.which("pyright")
 TY_EXE = shutil.which("ty")
+TY_CONFIG = Path(__file__).resolve().parents[4] / "ty.toml"
 
 
 FIXTURES: list[tuple[str, str, str, str]] = [
@@ -93,6 +94,8 @@ def _run_ty(
         [
             TY_EXE,
             "check",
+            "--config-file",
+            str(TY_CONFIG),
             *(["--output-format", "concise"] if concise else []),
             "--python",
             sys.prefix,
@@ -107,6 +110,34 @@ def _run_ty(
         text=True,
         cwd=cwd,
     )
+
+
+@pytest.mark.skipif(TY_EXE is None, reason="ty is not installed")
+def test_ty_infers_enum_from_async_generator(generate_stubs) -> None:
+    work_dir = generate_stubs(FIXTURES_DIR / "edges/enums", "module")
+    usage = work_dir / "incomplete.py"
+    usage.write_text(
+        """\
+from module import Color, Shirt
+from typing import assert_type
+
+async def colors():
+    for shirt in await Shirt.all():
+        yield shirt.color
+
+async def display() -> None:
+    async for color in colors():
+        assert_type(color, Color)
+        match color:
+            case Color.RED | Color.GREEN:
+                print(color.label())
+"""
+    )
+    result = _run_ty([usage], work_dir, concise=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    errors = re.findall(r"error\[([\w-]+)\]", result.stdout)
+    assert errors == ["non-exhaustive-match"], result.stdout
+    assert "Color.BLUE" in result.stdout, result.stdout
 
 
 @pytest.mark.skipif(TY_EXE is None, reason="ty is not installed")

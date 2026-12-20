@@ -139,7 +139,10 @@ Tests are split into suites under `python/sway/tests/`:
 - `unit/` — no database needed
 - `smoke/` — quick end-to-end sanity on PostgreSQL
 - `integration/` — real PostgreSQL via testcontainers (needs Docker)
-- `typecheck/` — mypy against generated stubs
+- `typecheck/` — mypy, pyright, and ty against generated stubs and example queries.
+  The tests pass the repository's `ty.toml` to ty because they run in temporary
+  directories. It enables return type inference for unannotated generators and
+  treats incomplete matches and discarded coroutines as errors.
 
 ```bash
 make test          # all (database tests require Docker or SWAY_TEST_POSTGRES_URL)
