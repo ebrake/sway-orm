@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0
+## 2.1.1
 
 This release updates development tooling and generated-stub tests. The runtime API, native ABI and database schema are unchanged.
 
